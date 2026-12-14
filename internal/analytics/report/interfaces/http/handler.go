@@ -155,6 +155,9 @@ func parseAuthAndSite(c *echo.Context) (auth.Principal, uuid.UUID, error) {
 	if !ok {
 		return auth.Principal{}, uuid.Nil, apperr.New(apperr.CodeUnauthorized, nil)
 	}
+	if !principal.HasScope("analytics:read") {
+		return auth.Principal{}, uuid.Nil, apperr.New(apperr.CodeForbidden, nil)
+	}
 	siteID, err := uuid.Parse(c.Param("website_id"))
 	if err != nil {
 		return auth.Principal{}, uuid.Nil, apperr.New(apperr.CodeInvalidRequest, err)

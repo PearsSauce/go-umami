@@ -12,6 +12,7 @@ import (
 
 	analyticsrollup "umami-go/internal/analytics/rollup"
 	rollupcmd "umami-go/internal/analytics/rollup/application/command"
+	iamapikey "umami-go/internal/iam/apikey"
 	iamauthn "umami-go/internal/iam/authn"
 	authndomain "umami-go/internal/iam/authn/domain"
 	iamteam "umami-go/internal/iam/team"
@@ -21,6 +22,7 @@ import (
 	eventcmd "umami-go/internal/ingest/event/application/command"
 	eventdomain "umami-go/internal/ingest/event/domain"
 	platformsettings "umami-go/internal/platform/settings"
+	workspacesegment "umami-go/internal/workspace/segment"
 	workspacewebsite "umami-go/internal/workspace/website"
 	websitedomain "umami-go/internal/workspace/website/domain"
 	"umami-go/shared/infrastructure/database"
@@ -32,7 +34,9 @@ func OrderedSeatMigrations() []database.SeatMigrations {
 		{Seat: "iam.user", FS: iamuser.Migrations},
 		{Seat: "iam.team", FS: iamteam.Migrations},
 		{Seat: "iam.authn", FS: iamauthn.Migrations},
+		{Seat: "iam.apikey", FS: iamapikey.Migrations},
 		{Seat: "workspace.website", FS: workspacewebsite.Migrations},
+		{Seat: "workspace.segment", FS: workspacesegment.Migrations},
 		{Seat: "ingest.event", FS: ingestevent.Migrations},
 		{Seat: "analytics.rollup", FS: analyticsrollup.Migrations},
 		{Seat: "platform.settings", FS: platformsettings.Migrations},

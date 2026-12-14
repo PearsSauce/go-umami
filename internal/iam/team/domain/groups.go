@@ -37,7 +37,9 @@ var Groups = map[string]GroupSpec{
 	"admin.platform.config": {Key: "admin.platform.config", Domain: "platform", Surface: SurfaceAdmin, Name: "平台运行配置"},
 	"me.iam.authn":          {Key: "me.iam.authn", Domain: "iam", Surface: SurfaceMe, Name: "个人会话管理"},
 	"me.iam.team":           {Key: "me.iam.team", Domain: "iam", Surface: SurfaceMe, Name: "团队协作与成员权限"},
+	"me.iam.apikey":         {Key: "me.iam.apikey", Domain: "iam", Surface: SurfaceMe, Name: "开放 API 密钥管理"},
 	"me.workspace.website":  {Key: "me.workspace.website", Domain: "workspace", Surface: SurfaceMe, Name: "站点管理"},
+	"me.workspace.segment":  {Key: "me.workspace.segment", Domain: "workspace", Surface: SurfaceMe, Name: "分段与时间线标注"},
 	"me.analytics.overview": {Key: "me.analytics.overview", Domain: "analytics", Surface: SurfaceMe, Name: "概览分析"},
 	"me.analytics.report":   {Key: "me.analytics.report", Domain: "analytics", Surface: SurfaceMe, Name: "高级分析报表"},
 }
@@ -51,8 +53,12 @@ var Actions = map[string]ActionSpec{
 	"me.iam.authn.logout":        {Code: "me.iam.authn.logout", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.authn"},
 	"me.iam.team.read":           {Code: "me.iam.team.read", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.team"},
 	"me.iam.team.write":          {Code: "me.iam.team.write", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.team"},
+	"me.iam.apikey.read":         {Code: "me.iam.apikey.read", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.apikey"},
+	"me.iam.apikey.write":        {Code: "me.iam.apikey.write", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.apikey"},
 	"me.workspace.website.read":  {Code: "me.workspace.website.read", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
 	"me.workspace.website.write": {Code: "me.workspace.website.write", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
+	"me.workspace.segment.read":  {Code: "me.workspace.segment.read", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.segment"},
+	"me.workspace.segment.write": {Code: "me.workspace.segment.write", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.segment"},
 	"me.analytics.overview.read": {Code: "me.analytics.overview.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.overview"},
 	"me.analytics.report.read":   {Code: "me.analytics.report.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.report"},
 }

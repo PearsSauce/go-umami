@@ -86,6 +86,9 @@ func (h *Handler) ListTeams(c *echo.Context) error {
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
+	if !principal.HasScope("teams:read") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
 	items, err := h.listTeams.Handle(c.Request().Context(), principal.ID)
 	if err != nil {
 		return response.FailErr(c, mapTeamError(err))
@@ -97,6 +100,9 @@ func (h *Handler) CreateTeam(c *echo.Context) error {
 	principal, ok := auth.PrincipalFromContext(c)
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if principal.AuthKind == "apikey" {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	var req createTeamReq
 	if err := c.Bind(&req); err != nil {

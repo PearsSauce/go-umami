@@ -99,6 +99,66 @@ paths:
       responses:
         "200":
           description: 最新团队视图
+  /v1/iam/apikey/me:
+    get:
+      operationId: listMyAPIKeys
+      summary: 查询当前账号签发的全部开放 API Key 元数据（不含明文与摘要）
+      responses:
+        "200":
+          description: API Key 列表
+    post:
+      operationId: createMyAPIKey
+      summary: 签发开放生态 Bearer API Key（仅本次返回明文，落库仅存 SHA-256）
+      responses:
+        "200":
+          description: 签发结果（含一次性 raw_key）
+  /v1/iam/apikey/me/{id}:
+    delete:
+      operationId: revokeMyAPIKey
+      summary: 即时吊销指定 API Key（鉴权热路径无存活缓存）
+      responses:
+        "200":
+          description: 吊销结果
+  /v1/workspace/segment/me/{website_id}/segments:
+    get:
+      operationId: listWebsiteSegments
+      summary: 查询站点保存的筛选分段（Segment）与分群（Cohort）
+      responses:
+        "200":
+          description: 分段列表
+    post:
+      operationId: createWebsiteSegment
+      summary: 创建经白名单列与 RE2 校验的筛选分段或 Cohort
+      responses:
+        "200":
+          description: 新建分段本体
+  /v1/workspace/segment/me/{website_id}/segments/{id}:
+    delete:
+      operationId: deleteWebsiteSegment
+      summary: 删除指定分段或 Cohort
+      responses:
+        "200":
+          description: 删除结果
+  /v1/workspace/segment/me/{website_id}/annotations:
+    get:
+      operationId: listWebsiteAnnotations
+      summary: 按日期区间查询站点时间线标注（Annotation）
+      responses:
+        "200":
+          description: 时间线标注列表
+    post:
+      operationId: createWebsiteAnnotation
+      summary: 创建站点时间线标注节点（YYYY-MM-DD）
+      responses:
+        "200":
+          description: 新建标注本体
+  /v1/workspace/segment/me/{website_id}/annotations/{id}:
+    delete:
+      operationId: deleteWebsiteAnnotation
+      summary: 删除指定时间线标注
+      responses:
+        "200":
+          description: 删除结果
   /v1/workspace/website/me:
     get:
       operationId: listMyWebsites

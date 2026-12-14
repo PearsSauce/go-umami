@@ -71,6 +71,9 @@ func (h *Handler) List(c *echo.Context) error {
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
+	if !principal.HasScope("websites:read") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
 	items, err := h.list.Handle(c.Request().Context(), websitequery.ListWebsitesInput{
 		UserID: principal.ID,
 		Limit:  50,
@@ -85,6 +88,9 @@ func (h *Handler) Create(c *echo.Context) error {
 	principal, ok := auth.PrincipalFromContext(c)
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if !principal.HasScope("websites:write") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	var req createWebsiteReq
 	if err := c.Bind(&req); err != nil {
@@ -107,6 +113,9 @@ func (h *Handler) UpdateShare(c *echo.Context) error {
 	principal, ok := auth.PrincipalFromContext(c)
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if !principal.HasScope("websites:write") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	siteID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -131,6 +140,9 @@ func (h *Handler) AssignTeam(c *echo.Context) error {
 	principal, ok := auth.PrincipalFromContext(c)
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if !principal.HasScope("websites:write") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	siteID, err := uuid.Parse(c.Param("id"))
 	if err != nil {

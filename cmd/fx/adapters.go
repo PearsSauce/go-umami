@@ -3,6 +3,7 @@ package fxapp
 import (
 	"context"
 	"errors"
+	"strings"
 	"sync"
 	"time"
 
@@ -12,12 +13,15 @@ import (
 	overviewdomain "umami-go/internal/analytics/overview/domain"
 	reportdomain "umami-go/internal/analytics/report/domain"
 	rollupdomain "umami-go/internal/analytics/rollup/domain"
+	apikeyquery "umami-go/internal/iam/apikey/application/query"
+	apikeydomain "umami-go/internal/iam/apikey/domain"
 	authndomain "umami-go/internal/iam/authn/domain"
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
 	teamdomain "umami-go/internal/iam/team/domain"
 	userdomain "umami-go/internal/iam/user/domain"
 	eventdomain "umami-go/internal/ingest/event/domain"
 	webembeddomain "umami-go/internal/platform/webembed/domain"
+	segmentdomain "umami-go/internal/workspace/segment/domain"
 	websitedomain "umami-go/internal/workspace/website/domain"
 	"umami-go/shared/infrastructure/database"
 	"umami-go/shared/infrastructure/http/auth"
@@ -53,15 +57,36 @@ func (a *userCredentialAdapter) FindCredentialByUsername(ctx context.Context, us
 }
 
 type tokenVerifierAdapter struct {
-	verifier *authncrypto.Verifier
+	verifier       *authncrypto.Verifier
+	apiKeyVerifier *apikeyquery.VerifyAPIKey
 }
 
-// NewAuthMiddleware 将 iam.authn.Verifier 绑定至 shared/http/auth 鉴权中间件。
-func NewAuthMiddleware(v *authncrypto.Verifier) echo.MiddlewareFunc {
-	return auth.Middleware(&tokenVerifierAdapter{verifier: v})
+// NewAuthMiddleware 将 iam.authn.Verifier（ES256 JWT）与 iam.apikey.VerifyAPIKey（umk_* 开放密钥）统一绑定至鉴权中间件。
+func NewAuthMiddleware(v *authncrypto.Verifier, keyVerifier *apikeyquery.VerifyAPIKey) echo.MiddlewareFunc {
+	return auth.Middleware(&tokenVerifierAdapter{
+		verifier:       v,
+		apiKeyVerifier: keyVerifier,
+	})
 }
 
 func (a *tokenVerifierAdapter) Verify(ctx context.Context, rawToken string, now time.Time) (auth.Principal, error) {
+	if strings.HasPrefix(strings.TrimSpace(rawToken), apikeydomain.KeyPrefixMarker) {
+		if a.apiKeyVerifier == nil {
+			return auth.Principal{}, apikeydomain.ErrKeyInvalid
+		}
+		verified, err := a.apiKeyVerifier.Handle(ctx, rawToken, now)
+		if err != nil {
+			return auth.Principal{}, err
+		}
+		return auth.Principal{
+			ID:        verified.UserID,
+			SessionNo: "apikey:" + verified.KeyID.String(),
+			ClientID:  "apikey",
+			Role:      verified.Role,
+			AuthKind:  "apikey",
+			Scopes:    verified.Scopes,
+		}, nil
+	}
 	claims, err := a.verifier.VerifyActiveToken(ctx, rawToken, now)
 	if err != nil {
 		return auth.Principal{}, err
@@ -71,6 +96,7 @@ func (a *tokenVerifierAdapter) Verify(ctx context.Context, rawToken string, now 
 		SessionNo: claims.SessionNo,
 		ClientID:  claims.ClientID,
 		Role:      claims.Role,
+		AuthKind:  "jwt",
 	}, nil
 }
 
@@ -414,4 +440,67 @@ func (a *reportWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, princ
 		WebsiteID:      site.ID,
 		ReportTimezone: site.ReportTimezone,
 	}, nil
+}
+
+type apiKeyUserStatusAdapter struct {
+	users userdomain.Repository
+}
+
+// NewAPIKeyUserStatusAdapter 将 iam.user 仓储绑定至 iam.apikey 归属用户启用状态窄口。
+func NewAPIKeyUserStatusAdapter(users userdomain.Repository) apikeydomain.UserStatusReader {
+	return &apiKeyUserStatusAdapter{users: users}
+}
+
+func (a *apiKeyUserStatusAdapter) GetActiveUserRole(ctx context.Context, userID uuid.UUID) (string, bool, error) {
+	u, err := a.users.FindByID(ctx, userID)
+	if err != nil {
+		if errors.Is(err, userdomain.ErrUserNotFound) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if u.Disabled {
+		return "", false, nil
+	}
+	return u.Role, true, nil
+}
+
+type segmentWebsitePermissionAdapter struct {
+	sites websitedomain.Repository
+	teams teamdomain.Repository
+}
+
+// NewSegmentWebsitePermissionAdapter 将 workspace.website 与 iam.team 绑定至 workspace.segment 多租户权限窄口。
+func NewSegmentWebsitePermissionAdapter(sites websitedomain.Repository, teams teamdomain.Repository) segmentdomain.WebsitePermissionReader {
+	return &segmentWebsitePermissionAdapter{sites: sites, teams: teams}
+}
+
+func (a *segmentWebsitePermissionAdapter) CheckWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (segmentdomain.AccessLevel, error) {
+	site, err := a.sites.FindByID(ctx, websiteID)
+	if err != nil {
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return segmentdomain.AccessNone, nil
+		}
+		return segmentdomain.AccessNone, err
+	}
+	if site.UserID == principalID {
+		return segmentdomain.AccessWrite, nil
+	}
+	if site.TeamID == nil {
+		return segmentdomain.AccessNone, nil
+	}
+	member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+	if mErr != nil {
+		if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+			return segmentdomain.AccessNone, nil
+		}
+		return segmentdomain.AccessNone, mErr
+	}
+	if teamdomain.CanWriteWebsite(member.Role) {
+		return segmentdomain.AccessWrite, nil
+	}
+	if teamdomain.CanReadWebsite(member.Role) {
+		return segmentdomain.AccessRead, nil
+	}
+	return segmentdomain.AccessNone, nil
 }

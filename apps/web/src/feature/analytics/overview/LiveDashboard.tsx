@@ -3,6 +3,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react
 
 import {
   type ActiveVisitorsResponse,
+  type AnnotationItem,
   type EventDetailItem,
   fetchActiveVisitors,
   fetchOverviewEvents,
@@ -10,6 +11,7 @@ import {
   fetchOverviewSessions,
   fetchOverviewStats,
   fetchOverviewTimeSeries,
+  listAnnotations,
   listWebsites,
   loginWithPassword,
   logoutSession,
@@ -31,6 +33,18 @@ const TeamWorkspace = lazy(() =>
 const ReportWorkbench = lazy(() =>
   import("../report/ReportWorkbench").then((m) => ({
     default: m.ReportWorkbench,
+  })),
+);
+
+const ApiKeyManager = lazy(() =>
+  import("../../iam/apikey/ApiKeyManager").then((m) => ({
+    default: m.ApiKeyManager,
+  })),
+);
+
+const SegmentAnnotationManager = lazy(() =>
+  import("../../workspace/segment/SegmentAnnotationManager").then((m) => ({
+    default: m.SegmentAnnotationManager,
   })),
 );
 
@@ -67,7 +81,7 @@ export function LiveDashboard() {
   const [token, setToken] = useState<string | null>(null);
   const [principalId, setPrincipalId] = useState<string>("");
   const [sessionNo, setSessionNo] = useState<string>("");
-  const [workspaceView, setWorkspaceView] = useState<"analytics" | "reports" | "teams">("analytics");
+  const [workspaceView, setWorkspaceView] = useState<"analytics" | "reports" | "segments" | "teams" | "apikeys">("analytics");
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -82,6 +96,7 @@ export function LiveDashboard() {
   const [metrics, setMetrics] = useState<MetricItem[]>([]);
   const [sessions, setSessions] = useState<SessionSummaryItem[]>([]);
   const [events, setEvents] = useState<EventDetailItem[]>([]);
+  const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
   const [beaconNote, setBeaconNote] = useState<string>("");
   const [sharePending, setSharePending] = useState(false);
 
@@ -93,13 +108,14 @@ export function LiveDashboard() {
       setLoading(true);
       setAuthError(null);
       try {
-        const [st, ts, act, met, ses, evs] = await Promise.all([
+        const [st, ts, act, met, ses, evs, anns] = await Promise.all([
           fetchOverviewStats(authToken, siteId, { ...windowBounds, tz }),
           fetchOverviewTimeSeries(authToken, siteId, { ...windowBounds, tz }),
           fetchActiveVisitors(authToken, siteId),
           fetchOverviewMetrics(authToken, siteId, { ...windowBounds, dimension: dim }),
           fetchOverviewSessions(authToken, siteId, windowBounds),
           fetchOverviewEvents(authToken, siteId, windowBounds),
+          listAnnotations(authToken, siteId).catch(() => ({ items: [] as AnnotationItem[] })),
         ]);
         setStats(st);
         setSeries(ts.series);
@@ -107,6 +123,7 @@ export function LiveDashboard() {
         setMetrics(met.items);
         setSessions(ses.items);
         setEvents(evs.items);
+        setAnnotations(anns.items);
       } catch (err) {
         setAuthError(err instanceof Error ? err.message : "加载大盘数据失败");
       } finally {
@@ -300,10 +317,24 @@ export function LiveDashboard() {
           </Button>
           <Button
             size="sm"
+            variant={workspaceView === "segments" ? "primary" : "secondary"}
+            onPress={() => setWorkspaceView("segments")}
+          >
+            分段与标注（segment）
+          </Button>
+          <Button
+            size="sm"
             variant={workspaceView === "teams" ? "primary" : "secondary"}
             onPress={() => setWorkspaceView("teams")}
           >
             团队协作与 RBAC（iam.team）
+          </Button>
+          <Button
+            size="sm"
+            variant={workspaceView === "apikeys" ? "primary" : "secondary"}
+            onPress={() => setWorkspaceView("apikeys")}
+          >
+            开放 API Key（apikey）
           </Button>
         </div>
         <div className="flex items-center gap-2">
@@ -356,6 +387,45 @@ export function LiveDashboard() {
             </Card.Header>
           </Card>
         )
+      ) : workspaceView === "segments" ? (
+        selectedSiteId ? (
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-border p-8 text-center text-sm text-muted">
+                正在按需加载分段与时间线标注工作区...
+              </div>
+            }
+          >
+            <SegmentAnnotationManager
+              token={token}
+              websiteId={selectedSiteId}
+              websiteName={currentSite?.Name || "站点"}
+              onAnnotationsChanged={() => loadAnalytics(token, selectedSiteId, timezone, dimension)}
+            />
+          </Suspense>
+        ) : (
+          <Card className="border border-border">
+            <Card.Header>
+              <Card.Title className="text-base">当前账号暂无可见站点</Card.Title>
+              <Card.Description>请先创建站点或加入团队后再管理分段与标注。</Card.Description>
+            </Card.Header>
+          </Card>
+        )
+      ) : workspaceView === "apikeys" ? (
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-border p-8 text-center text-sm text-muted">
+              正在按需加载开放 API Key 管理面板...
+            </div>
+          }
+        >
+          <ApiKeyManager
+            token={token}
+            websiteId={selectedSiteId}
+            startAt={windowBounds.startAt}
+            endAt={windowBounds.endAt}
+          />
+        </Suspense>
       ) : (
         <>
           {websites.length === 0 ? (
@@ -527,6 +597,18 @@ export function LiveDashboard() {
                   <div className="font-mono text-[11px] text-foreground">
                     {pt.pageviews} / {pt.visitors}
                   </div>
+                  {annotations
+                    .filter((a) => a.event_date === pt.date)
+                    .slice(0, 1)
+                    .map((a) => (
+                      <div
+                        key={a.id}
+                        title={`${a.title}${a.note ? `：${a.note}` : ""}`}
+                        className="mt-1 max-w-full truncate rounded bg-warning/20 px-1.5 py-0.5 text-[10px] text-warning"
+                      >
+                        {a.title}
+                      </div>
+                    ))}
                 </div>
               );
             })}

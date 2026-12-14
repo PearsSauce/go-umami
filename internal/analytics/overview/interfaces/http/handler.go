@@ -90,6 +90,9 @@ func (h *Handler) Active(c *echo.Context) error {
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
+	if !principal.HasScope("analytics:read") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
 	siteID, err := uuid.Parse(c.Param("website_id"))
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
@@ -216,6 +219,9 @@ func parseCommonQuery(c *echo.Context) (auth.Principal, uuid.UUID, time.Time, ti
 	principal, ok := auth.PrincipalFromContext(c)
 	if !ok {
 		return auth.Principal{}, uuid.Nil, time.Time{}, time.Time{}, apperr.New(apperr.CodeUnauthorized, nil)
+	}
+	if !principal.HasScope("analytics:read") {
+		return auth.Principal{}, uuid.Nil, time.Time{}, time.Time{}, apperr.New(apperr.CodeForbidden, nil)
 	}
 	siteID, err := uuid.Parse(c.Param("website_id"))
 	if err != nil {

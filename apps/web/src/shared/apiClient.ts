@@ -103,6 +103,51 @@ export interface AttributionResponse {
   items: AttributionItem[];
 }
 
+export interface APIKeyItem {
+  id: string;
+  user_id: string;
+  name: string;
+  key_prefix: string;
+  scopes: string[];
+  expires_at?: string;
+  revoked_at?: string;
+  created_at: string;
+}
+
+export interface IssuedAPIKeyResponse {
+  key: APIKeyItem;
+  raw_key: string;
+}
+
+export interface SegmentFilterRule {
+  column: string;
+  op: "eq" | "neq" | "regex";
+  value: string;
+}
+
+export interface SegmentItem {
+  id: string;
+  website_id: string;
+  created_by: string;
+  kind: "segment" | "cohort";
+  name: string;
+  parameters: {
+    filters: SegmentFilterRule[];
+    date_range_days?: number;
+  };
+  created_at: string;
+}
+
+export interface AnnotationItem {
+  id: string;
+  website_id: string;
+  created_by: string;
+  event_date: string;
+  title: string;
+  note: string;
+  created_at: string;
+}
+
 export interface ShareScope {
   name: string;
   domain: string;
@@ -353,6 +398,83 @@ export function runAttributionReport(
       method: "POST",
       body: JSON.stringify(payload),
     },
+    token,
+  );
+}
+
+export function listAPIKeys(token: string): Promise<{ items: APIKeyItem[] }> {
+  return requestJson<{ items: APIKeyItem[] }>("/v1/iam/apikey/me", {}, token);
+}
+
+export function createAPIKey(
+  token: string,
+  payload: { name: string; scopes: string[]; expires_in_days?: number },
+): Promise<IssuedAPIKeyResponse> {
+  return requestJson<IssuedAPIKeyResponse>(
+    "/v1/iam/apikey/me",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function revokeAPIKey(token: string, keyId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/v1/iam/apikey/me/${keyId}`, { method: "DELETE" }, token);
+}
+
+export function listSegments(token: string, websiteId: string, kind?: "segment" | "cohort"): Promise<{ items: SegmentItem[] }> {
+  const qs = kind ? `?kind=${kind}` : "";
+  return requestJson<{ items: SegmentItem[] }>(`/v1/workspace/segment/me/${websiteId}/segments${qs}`, {}, token);
+}
+
+export function createSegment(
+  token: string,
+  websiteId: string,
+  payload: {
+    kind: "segment" | "cohort";
+    name: string;
+    parameters: { filters: SegmentFilterRule[]; date_range_days?: number };
+  },
+): Promise<SegmentItem> {
+  return requestJson<SegmentItem>(
+    `/v1/workspace/segment/me/${websiteId}/segments`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function deleteSegment(token: string, websiteId: string, segmentId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/v1/workspace/segment/me/${websiteId}/segments/${segmentId}`, { method: "DELETE" }, token);
+}
+
+export function listAnnotations(token: string, websiteId: string): Promise<{ items: AnnotationItem[] }> {
+  return requestJson<{ items: AnnotationItem[] }>(`/v1/workspace/segment/me/${websiteId}/annotations`, {}, token);
+}
+
+export function createAnnotation(
+  token: string,
+  websiteId: string,
+  payload: { event_date: string; title: string; note: string },
+): Promise<AnnotationItem> {
+  return requestJson<AnnotationItem>(
+    `/v1/workspace/segment/me/${websiteId}/annotations`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function deleteAnnotation(token: string, websiteId: string, annotationId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/v1/workspace/segment/me/${websiteId}/annotations/${annotationId}`,
+    { method: "DELETE" },
     token,
   );
 }

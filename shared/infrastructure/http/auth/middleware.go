@@ -17,12 +17,27 @@ const (
 	sessionCookieName   = "umami_access"
 )
 
-// Principal 表示经三元会话归属核验通过的当前登录主体。
+// Principal 表示经实时会话归属或 API Key 核验通过的当前调用主体。
 type Principal struct {
 	ID        uuid.UUID
 	SessionNo string
 	ClientID  string
 	Role      string
+	AuthKind  string
+	Scopes    []string
+}
+
+// HasScope 校验调用主体是否拥有目标作用域：交互式 JWT 会话默认放行，API Key 必须显式包含对应 scope。
+func (p Principal) HasScope(required string) bool {
+	if p.AuthKind != "apikey" {
+		return true
+	}
+	for _, s := range p.Scopes {
+		if s == required {
+			return true
+		}
+	}
+	return false
 }
 
 // TokenVerifier 由 shared 声明基础设施窄口，由 cmd/fx/adapters.go 绑定至 iam.authn.Verifier。

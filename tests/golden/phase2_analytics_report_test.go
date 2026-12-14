@@ -97,7 +97,7 @@ func TestPhase2AnalyticsReportFunnelRetentionAttributionPG18(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifier := authncrypto.NewVerifier(txMgr, signer, sRepo)
-	authMW := fxapp.NewAuthMiddleware(verifier)
+	authMW := fxapp.NewAuthMiddleware(verifier, nil)
 
 	e := fxapp.NewEcho(config.EnvConfig{})
 	loginUC := authncmd.NewLogin(txMgr, fxapp.NewUserCredentialAdapter(uRepo), sRepo, sRepo, hasher, signer)

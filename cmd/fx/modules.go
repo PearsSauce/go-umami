@@ -13,6 +13,7 @@ import (
 	analyticsoverview "umami-go/internal/analytics/overview"
 	analyticsreport "umami-go/internal/analytics/report"
 	analyticsrollup "umami-go/internal/analytics/rollup"
+	iamapikey "umami-go/internal/iam/apikey"
 	iamauthn "umami-go/internal/iam/authn"
 	iamsecurity "umami-go/internal/iam/security"
 	iamteam "umami-go/internal/iam/team"
@@ -21,6 +22,7 @@ import (
 	platformhealth "umami-go/internal/platform/health"
 	platformsettings "umami-go/internal/platform/settings"
 	platformwebembed "umami-go/internal/platform/webembed"
+	workspacesegment "umami-go/internal/workspace/segment"
 	workspacewebsite "umami-go/internal/workspace/website"
 	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
@@ -37,8 +39,10 @@ var AllModules = fx.Options(
 		NewEcho,
 		// 跨座窄口适配器（cmd/fx/adapters.go）。
 		NewUserCredentialAdapter,
+		NewAPIKeyUserStatusAdapter,
 		NewTeamUserDirectoryAdapter,
 		NewWebsiteTeamPermissionAdapter,
+		NewSegmentWebsitePermissionAdapter,
 		NewAuthMiddleware,
 		NewWebsiteLookupAdapter,
 		NewIngestBatchSourceAdapter,
@@ -49,14 +53,16 @@ var AllModules = fx.Options(
 		NewWebembedShareReaderAdapter,
 	),
 
-	// 1. iam 域：用户与团队表为被引用根，必须排在 authn 与 workspace 之前。
+	// 1. iam 域：用户与团队表为被引用根，必须排在 authn、apikey 与 workspace 之前。
 	iamuser.Module,
 	iamteam.Module,
 	iamsecurity.Module,
 	iamauthn.Module,
+	iamapikey.Module,
 
-	// 2. workspace 域：站点引用 iam_users / iam_teams。
+	// 2. workspace 域：站点引用 iam_users / iam_teams；分段与时间线标注引用 workspace_websites。
 	workspacewebsite.Module,
+	workspacesegment.Module,
 
 	// 3. ingest 域：泳道 1 采集表引用 workspace_websites。
 	ingestevent.Module,

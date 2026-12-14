@@ -113,7 +113,7 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 		t.Fatal(err)
 	}
 	verifier := authncrypto.NewVerifier(txMgr, signer, sRepo)
-	authMW := fxapp.NewAuthMiddleware(verifier)
+	authMW := fxapp.NewAuthMiddleware(verifier, nil)
 
 	e := fxapp.NewEcho(config.EnvConfig{})
 	throttle := sechttp.NewAuthThrottle(20, 10)
