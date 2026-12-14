@@ -1,5 +1,5 @@
-import { Button, Card, Chip } from "@heroui/react";
-import { useCallback, useEffect, useState } from "react";
+import { Button, Chip } from "@heroui/react";
+import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import {
   addTeamMember,
@@ -16,12 +16,13 @@ import {
   updateTeamMemberRole,
   type WebsiteItem,
 } from "../../../shared/apiClient";
+import { CloseIcon, CopyIcon, PlusIcon } from "../../../shared/icons";
 
 const ROLE_LABELS: Record<TeamRole, string> = {
-  "team-owner": "所有者 (team-owner)",
-  "team-manager": "管理员 (team-manager)",
-  "team-member": "协作写手 (team-member)",
-  "team-view-only": "只读访客 (team-view-only)",
+  "team-owner": "所有者",
+  "team-manager": "管理员",
+  "team-member": "成员",
+  "team-view-only": "只读访客",
 };
 
 function roleChipColor(role: TeamRole): "accent" | "success" | "default" | "warning" {
@@ -48,10 +49,13 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
   const [teams, setTeams] = useState<TeamMembershipView[]>([]);
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
   const [members, setMembers] = useState<TeamMemberDetail[]>([]);
-  const [teamName, setTeamName] = useState("增长分析团队");
+  const [modalMode, setModalMode] = useState<"create" | "join" | null>(null);
+
+  const [teamName, setTeamName] = useState("");
   const [joinCode, setJoinCode] = useState("");
-  const [inviteUsername, setInviteUsername] = useState("analyst");
-  const [inviteRole, setInviteRole] = useState<TeamRole>("team-view-only");
+  const [inviteUsername, setInviteUsername] = useState("");
+  const [inviteRole, setInviteRole] = useState<TeamRole>("team-member");
+  const [copiedCode, setCopiedCode] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +105,8 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
   const canManage = selectedTeam?.role === "team-owner" || selectedTeam?.role === "team-manager";
   const isOwner = selectedTeam?.role === "team-owner";
 
-  const handleCreateTeam = async () => {
+  const handleCreateTeam = async (e: FormEvent) => {
+    e.preventDefault();
     if (!teamName.trim()) return;
     setBusy(true);
     setError(null);
@@ -109,7 +114,8 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     try {
       const created = await createTeam(token, teamName.trim());
       setTeamName("");
-      setNotice(`已创建团队「${created.name}」，邀请码：${created.access_code ?? "-"}`);
+      setModalMode(null);
+      setNotice(`已创建团队「${created.name}」。`);
       await loadTeams();
       setSelectedTeamId(created.id);
     } catch (err) {
@@ -119,7 +125,8 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     }
   };
 
-  const handleJoinByCode = async () => {
+  const handleJoinByCode = async (e: FormEvent) => {
+    e.preventDefault();
     if (!joinCode.trim()) return;
     setBusy(true);
     setError(null);
@@ -127,12 +134,13 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     try {
       const joined = await joinTeamByCode(token, joinCode.trim());
       setJoinCode("");
-      setNotice(`已加入团队「${joined.name}」（角色：${joined.role}）`);
+      setModalMode(null);
+      setNotice(`已加入团队「${joined.name}」。`);
       await loadTeams();
       setSelectedTeamId(joined.id);
       await onWebsitesChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "凭邀请码加入团队失败");
+      setError(err instanceof Error ? err.message : "加入团队失败");
     } finally {
       setBusy(false);
     }
@@ -145,10 +153,11 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     setNotice(null);
     try {
       const added = await addTeamMember(token, selectedTeam.id, inviteUsername.trim(), inviteRole);
-      setNotice(`已将成员 ${added.username} 加入「${selectedTeam.name}」（角色：${added.role}）`);
+      setInviteUsername("");
+      setNotice(`已将 ${added.username} 添加到团队。`);
       await loadMembers(selectedTeam.id);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "邀请成员失败");
+      setError(err instanceof Error ? err.message : "添加成员失败");
     } finally {
       setBusy(false);
     }
@@ -158,10 +167,8 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     if (!selectedTeam || member.role === nextRole) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
-      const updated = await updateTeamMemberRole(token, selectedTeam.id, member.user_id, nextRole);
-      setNotice(`已更新 ${updated.username} 的角色为 ${updated.role}`);
+      await updateTeamMemberRole(token, selectedTeam.id, member.user_id, nextRole);
       await loadMembers(selectedTeam.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新成员角色失败");
@@ -174,10 +181,8 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     if (!selectedTeam) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       await removeTeamMember(token, selectedTeam.id, member.user_id);
-      setNotice(`已移出成员 ${member.username}`);
       await loadTeams();
       await loadMembers(selectedTeam.id);
       await onWebsitesChanged();
@@ -192,10 +197,9 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     if (!selectedTeam) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
-      const updated = await rotateTeamAccessCode(token, selectedTeam.id);
-      setNotice(`已轮换「${updated.name}」邀请码，新码：${updated.access_code ?? "-"}`);
+      await rotateTeamAccessCode(token, selectedTeam.id);
+      setNotice("团队邀请码已重置。");
       await loadTeams();
     } catch (err) {
       setError(err instanceof Error ? err.message : "重置邀请码失败");
@@ -207,80 +211,59 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
   const handleAssignSite = async (site: WebsiteItem, targetTeamId: string | null) => {
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       await assignWebsiteTeam(token, site.ID, targetTeamId);
-      setNotice(
-        targetTeamId
-          ? `站点「${site.Name}」已绑定至当前团队，团队成员即时可见`
-          : `站点「${site.Name}」已解绑回个人空间`,
-      );
       await onWebsitesChanged();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "变更站点团队归属失败");
+      setError(err instanceof Error ? err.message : "变更站点归属失败");
     } finally {
       setBusy(false);
     }
   };
 
+  const copyAccessCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopiedCode(true);
+      window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      // 忽略剪贴板异常。
+    }
+  };
+
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-foreground">团队</h1>
+          <p className="mt-0.5 text-xs text-muted">管理协作团队、成员权限与共享网站</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="secondary" onPress={() => { setError(null); setModalMode("join"); }}>
+            加入团队
+          </Button>
+          <Button size="sm" variant="primary" onPress={() => { setError(null); setModalMode("create"); }} className="h-9 px-3.5">
+            <PlusIcon className="h-4 w-4" />
+            <span>创建团队</span>
+          </Button>
+        </div>
+      </div>
+
       {notice && (
-        <div className="rounded-xl border border-success/40 bg-success/10 px-4 py-2.5 text-xs text-foreground">
+        <div className="rounded-xl border border-accent/35 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
           {notice}
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        <Card className="border border-border">
-          <Card.Header>
-            <Card.Title className="text-base">创建协作团队（iam.team）</Card.Title>
-            <Card.Description>创建者自动成为 team-owner 并生成 16 位随机邀请码</Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-3 sm:flex-row">
-            <input
-              aria-label="新团队名称"
-              placeholder="输入团队名称"
-              value={teamName}
-              onChange={(e) => setTeamName(e.target.value)}
-              className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none focus:border-accent"
-            />
-            <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateTeam()}>
-              创建团队
-            </Button>
-          </Card.Content>
-        </Card>
-
-        <Card className="border border-border">
-          <Card.Header>
-            <Card.Title className="text-base">凭邀请码加入团队</Card.Title>
-            <Card.Description>调用 POST /v1/iam/team/me/memberships，默认授予 team-member 角色</Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-3 sm:flex-row">
-            <input
-              aria-label="团队邀请码"
-              placeholder="输入 16 位邀请码"
-              value={joinCode}
-              onChange={(e) => setJoinCode(e.target.value)}
-              className="flex-1 rounded-lg border border-border bg-surface px-3 py-2 font-mono text-sm text-foreground outline-none focus:border-accent"
-            />
-            <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleJoinByCode()}>
-              加入团队
-            </Button>
-          </Card.Content>
-        </Card>
-      </div>
-
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <Card className="border border-border">
-          <Card.Header>
-            <Card.Title className="text-base">我的团队（{teams.length}）</Card.Title>
-            <Card.Description>邀请码仅对 team-owner 与 team-manager 可见</Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-2">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <div className="umami-card flex flex-col overflow-hidden">
+          <div className="border-b border-border px-4 py-3.5 text-sm font-semibold text-foreground">
+            我的团队（{teams.length}）
+          </div>
+          <div className="flex flex-col gap-1 p-2.5">
             {teams.map((t) => {
               const active = t.id === selectedTeamId;
               return (
@@ -288,184 +271,227 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
                   key={t.id}
                   type="button"
                   onClick={() => setSelectedTeamId(t.id)}
-                  className={`flex flex-col gap-1.5 rounded-lg border p-3 text-left transition ${
-                    active ? "border-accent bg-accent/10" : "border-border bg-surface hover:border-accent/50"
+                  className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-left ${
+                    active ? "bg-[var(--umami-sidebar-active)]" : "hover:bg-surface-secondary/70"
                   }`}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate text-sm font-medium text-foreground">{t.name}</span>
-                    <Chip color={roleChipColor(t.role)} variant="soft" size="sm">
-                      <Chip.Label>{t.role}</Chip.Label>
-                    </Chip>
-                  </div>
-                  {t.access_code && (
-                    <span className="font-mono text-[11px] text-muted">邀请码：{t.access_code}</span>
-                  )}
+                  <span className="truncate text-[13.5px] font-medium text-foreground">{t.name}</span>
+                  <Chip color={roleChipColor(t.role)} variant="soft" size="sm">
+                    <Chip.Label>{ROLE_LABELS[t.role]}</Chip.Label>
+                  </Chip>
                 </button>
               );
             })}
             {teams.length === 0 && (
-              <div className="rounded-lg border border-dashed border-border p-4 text-center text-xs text-muted">
-                当前未加入任何团队，可在上方创建或凭邀请码加入。
-              </div>
+              <div className="py-12 text-center text-xs text-muted">尚未加入任何团队</div>
             )}
-          </Card.Content>
-        </Card>
+          </div>
+        </div>
 
-        <div className="flex flex-col gap-4 lg:col-span-2">
+        <div className="flex flex-col gap-5 lg:col-span-2">
           {selectedTeam ? (
             <>
-              <Card className="border border-border">
-                <Card.Header className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+              {/* 成员与邀请码 */}
+              <section className="umami-card flex flex-col gap-4 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <Card.Title className="text-base">团队成员与四级 RBAC：{selectedTeam.name}</Card.Title>
-                    <Card.Description>
-                      您的角色：{ROLE_LABELS[selectedTeam.role]}
-                      {selectedTeam.access_code ? ` · 邀请码 ${selectedTeam.access_code}` : ""}
-                    </Card.Description>
+                    <h2 className="text-base font-semibold text-foreground">{selectedTeam.name}</h2>
+                    <p className="mt-0.5 text-xs text-muted">我的角色：{ROLE_LABELS[selectedTeam.role]}</p>
                   </div>
-                  {canManage && (
-                    <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleRotateCode()}>
-                      重置邀请码
-                    </Button>
-                  )}
-                </Card.Header>
-                <Card.Content className="flex flex-col gap-4">
-                  {canManage && (
-                    <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-surface p-3 sm:flex-row sm:items-center">
-                      <input
-                        aria-label="被邀请用户名"
-                        placeholder="输入系统已有用户名（如 analyst）"
-                        value={inviteUsername}
-                        onChange={(e) => setInviteUsername(e.target.value)}
-                        className="flex-1 rounded-lg border border-border bg-background px-3 py-1.5 text-xs text-foreground outline-none focus:border-accent"
-                      />
-                      <select
-                        aria-label="授予角色"
-                        value={inviteRole}
-                        onChange={(e) => setInviteRole(e.target.value as TeamRole)}
-                        className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground outline-none focus:border-accent"
-                      >
-                        {isOwner && <option value="team-owner">team-owner</option>}
-                        <option value="team-manager">team-manager</option>
-                        <option value="team-member">team-member</option>
-                        <option value="team-view-only">team-view-only</option>
-                      </select>
-                      <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleInviteMember()}>
-                        添加成员
+                  {selectedTeam.access_code && (
+                    <div className="flex items-center gap-2">
+                      <code className="rounded-md border border-border bg-surface-secondary px-2.5 py-1 font-mono text-xs text-foreground">
+                        {selectedTeam.access_code}
+                      </code>
+                      <Button size="sm" variant="secondary" onPress={() => void copyAccessCode(selectedTeam.access_code!)}>
+                        <CopyIcon className="h-3.5 w-3.5" />
+                        <span>{copiedCode ? "已复制" : "复制"}</span>
                       </Button>
+                      {canManage && (
+                        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleRotateCode()}>
+                          重置
+                        </Button>
+                      )}
                     </div>
                   )}
+                </div>
 
-                  <div className="divide-y divide-border/60 rounded-lg border border-border">
-                    {members.map((m) => {
-                      const isSelf = m.user_id === currentUserId;
-                      const canEditThisMember =
-                        isOwner ||
-                        (selectedTeam.role === "team-manager" &&
-                          (m.role === "team-member" || m.role === "team-view-only"));
-                      return (
-                        <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-medium text-foreground">
-                              {m.username || m.user_id.slice(0, 8)}
-                            </span>
-                            {isSelf && (
-                              <Chip color="default" variant="secondary" size="sm">
-                                <Chip.Label>当前账号</Chip.Label>
-                              </Chip>
-                            )}
-                            <Chip color={roleChipColor(m.role)} variant="soft" size="sm">
-                              <Chip.Label>{m.role}</Chip.Label>
-                            </Chip>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {canEditThisMember && !isSelf && (
-                              <select
-                                aria-label={`调整 ${m.username} 角色`}
-                                value={m.role}
-                                onChange={(e) => void handleRoleChange(m, e.target.value as TeamRole)}
-                                className="rounded-md border border-border bg-surface px-2 py-1 text-xs text-foreground"
-                              >
-                                {isOwner && <option value="team-owner">team-owner</option>}
-                                <option value="team-manager">team-manager</option>
-                                <option value="team-member">team-member</option>
-                                <option value="team-view-only">team-view-only</option>
-                              </select>
-                            )}
-                            {(canEditThisMember || isSelf) && (
-                              <Button
-                                size="sm"
-                                variant="tertiary"
-                                isDisabled={busy}
-                                onPress={() => void handleRemoveMember(m)}
-                              >
-                                {isSelf ? "退出" : "移出"}
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                {canManage && (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-surface-secondary/60 p-3">
+                    <input
+                      aria-label="成员用户名"
+                      placeholder="输入用户名添加成员"
+                      value={inviteUsername}
+                      onChange={(e) => setInviteUsername(e.target.value)}
+                      className="umami-input min-w-0 flex-1"
+                    />
+                    <select
+                      aria-label="选择角色"
+                      value={inviteRole}
+                      onChange={(e) => setInviteRole(e.target.value as TeamRole)}
+                      className="umami-select"
+                    >
+                      {isOwner && <option value="team-owner">所有者</option>}
+                      <option value="team-manager">管理员</option>
+                      <option value="team-member">成员</option>
+                      <option value="team-view-only">只读访客</option>
+                    </select>
+                    <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleInviteMember()}>
+                      添加成员
+                    </Button>
                   </div>
-                </Card.Content>
-              </Card>
+                )}
 
-              <Card className="border border-border">
-                <Card.Header>
-                  <Card.Title className="text-base">团队站点资产授权（workspace.website）</Card.Title>
-                  <Card.Description>
-                    将站点绑定至「{selectedTeam.name}」后，全部团队成员（含 team-view-only）可查看大盘，仅写角色可开关公开分享。
-                  </Card.Description>
-                </Card.Header>
-                <Card.Content>
-                  <div className="divide-y divide-border/60 rounded-lg border border-border">
-                    {websites.map((site) => {
-                      const boundToThisTeam = site.TeamID === selectedTeam.id;
-                      return (
-                        <div key={site.ID} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="font-medium text-foreground">{site.Name}</span>
-                            <span className="font-mono text-muted">{site.Domain}</span>
-                            <Chip color={boundToThisTeam ? "success" : "default"} variant="soft" size="sm">
-                              <Chip.Label>{boundToThisTeam ? "已绑定本团队" : site.TeamID ? "其他团队" : "个人站点"}</Chip.Label>
-                            </Chip>
-                          </div>
-                          {boundToThisTeam ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              isDisabled={busy || selectedTeam.role === "team-view-only"}
-                              onPress={() => void handleAssignSite(site, null)}
+                <div className="divide-y divide-border/70 rounded-lg border border-border">
+                  {members.map((m) => {
+                    const isSelf = m.user_id === currentUserId;
+                    const canEdit =
+                      isOwner ||
+                      (selectedTeam.role === "team-manager" &&
+                        (m.role === "team-member" || m.role === "team-view-only"));
+                    return (
+                      <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium text-foreground">{m.username || m.user_id.slice(0, 8)}</span>
+                          {isSelf && <span className="text-[11px] text-muted">(当前用户)</span>}
+                          <Chip color={roleChipColor(m.role)} variant="soft" size="sm">
+                            <Chip.Label>{ROLE_LABELS[m.role]}</Chip.Label>
+                          </Chip>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {canEdit && !isSelf && (
+                            <select
+                              aria-label={`修改 ${m.username} 角色`}
+                              value={m.role}
+                              onChange={(e) => void handleRoleChange(m, e.target.value as TeamRole)}
+                              className="umami-select h-7 text-xs"
                             >
-                              解绑回个人
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              isDisabled={busy || selectedTeam.role === "team-view-only"}
-                              onPress={() => void handleAssignSite(site, selectedTeam.id)}
-                            >
-                              绑定至本团队
+                              {isOwner && <option value="team-owner">所有者</option>}
+                              <option value="team-manager">管理员</option>
+                              <option value="team-member">成员</option>
+                              <option value="team-view-only">只读访客</option>
+                            </select>
+                          )}
+                          {(canEdit || isSelf) && (
+                            <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleRemoveMember(m)}>
+                              {isSelf ? "退出" : "移出"}
                             </Button>
                           )}
                         </div>
-                      );
-                    })}
-                  </div>
-                </Card.Content>
-              </Card>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {/* 团队共享网站 */}
+              <section className="umami-card flex flex-col gap-3 p-5">
+                <h3 className="text-sm font-semibold text-foreground">团队网站</h3>
+                <div className="divide-y divide-border/70 rounded-lg border border-border">
+                  {websites.map((site) => {
+                    const bound = site.TeamID === selectedTeam.id;
+                    return (
+                      <div key={site.ID} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                        <div>
+                          <div className="font-medium text-foreground">{site.Name}</div>
+                          <div className="text-muted">{site.Domain}</div>
+                        </div>
+                        {bound ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            isDisabled={busy || selectedTeam.role === "team-view-only"}
+                            onPress={() => void handleAssignSite(site, null)}
+                          >
+                            取消团队共享
+                          </Button>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            isDisabled={busy || selectedTeam.role === "team-view-only"}
+                            onPress={() => void handleAssignSite(site, selectedTeam.id)}
+                          >
+                            移入本团队
+                          </Button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
             </>
           ) : (
-            <Card className="border border-border">
-              <Card.Content className="py-10 text-center text-sm text-muted">
-                请先在左侧选择或创建一个团队以管理成员角色与站点授权。
-              </Card.Content>
-            </Card>
+            <div className="umami-card py-16 text-center text-xs text-muted">
+              创建团队或输入邀请码加入团队后，可在此管理成员角色与共享网站。
+            </div>
           )}
         </div>
       </div>
+
+      {/* 创建 / 加入弹窗 */}
+      {modalMode && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
+          <div className="umami-card w-full max-w-md p-6 shadow-xl">
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold text-foreground">
+                {modalMode === "create" ? "创建团队" : "加入团队"}
+              </h2>
+              <button
+                type="button"
+                aria-label="关闭弹窗"
+                onClick={() => setModalMode(null)}
+                className="cursor-pointer rounded-md p-1 text-muted hover:bg-surface-secondary hover:text-foreground"
+              >
+                <CloseIcon className="h-4 w-4" />
+              </button>
+            </div>
+            {modalMode === "create" ? (
+              <form onSubmit={(e) => void handleCreateTeam(e)} className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-foreground">团队名称</label>
+                  <input
+                    required
+                    value={teamName}
+                    onChange={(e) => setTeamName(e.target.value)}
+                    placeholder="例如：增长产品组"
+                    className="umami-input w-full"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="secondary" onPress={() => setModalMode(null)}>
+                    取消
+                  </Button>
+                  <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
+                    创建
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <form onSubmit={(e) => void handleJoinByCode(e)} className="flex flex-col gap-4">
+                <div className="flex flex-col gap-1.5">
+                  <label className="text-xs font-medium text-foreground">团队邀请码</label>
+                  <input
+                    required
+                    value={joinCode}
+                    onChange={(e) => setJoinCode(e.target.value)}
+                    placeholder="输入 16 位邀请码"
+                    className="umami-input w-full font-mono text-xs"
+                  />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button type="button" size="sm" variant="secondary" onPress={() => setModalMode(null)}>
+                    取消
+                  </Button>
+                  <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
+                    加入
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

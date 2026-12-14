@@ -469,8 +469,44 @@ export function logoutSession(token: string): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>("/v1/iam/authn/me/logout", { method: "POST" }, token);
 }
 
+export interface OverviewFilterParams {
+  url_path?: string;
+  referrer_domain?: string;
+  country?: string;
+  browser?: string;
+  os?: string;
+  device?: string;
+  utm_source?: string;
+  event_name?: string;
+  referrer_neq?: string;
+  url_regex?: string;
+}
+
+function appendOverviewFilters(qs: URLSearchParams, filters?: OverviewFilterParams) {
+  if (!filters) return;
+  for (const [k, v] of Object.entries(filters)) {
+    if (v && v.trim() !== "") {
+      qs.set(k, v.trim());
+    }
+  }
+}
+
 export function listWebsites(token: string): Promise<{ items: WebsiteItem[] }> {
   return requestJson<{ items: WebsiteItem[] }>("/v1/workspace/website/me", {}, token);
+}
+
+export function createWebsite(
+  token: string,
+  payload: { name: string; domain: string; report_timezone?: string; team_id?: string | null },
+): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(
+    "/v1/workspace/website/me",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
 }
 
 export function updateWebsiteShare(token: string, websiteId: string, enabled: boolean): Promise<WebsiteItem> {
@@ -1034,7 +1070,7 @@ export function fetchSharedOverview(
 export function fetchOverviewStats(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string; tz: string; referrerNeq?: string },
+  params: { startAt: string; endAt: string; tz: string; referrerNeq?: string; filters?: OverviewFilterParams },
 ): Promise<OverviewStats> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
@@ -1042,19 +1078,21 @@ export function fetchOverviewStats(
     tz: params.tz,
   });
   if (params.referrerNeq) qs.set("referrer_neq", params.referrerNeq);
+  appendOverviewFilters(qs, params.filters);
   return requestJson<OverviewStats>(`/v1/analytics/overview/me/${websiteId}/stats?${qs}`, {}, token);
 }
 
 export function fetchOverviewTimeSeries(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string; tz: string },
+  params: { startAt: string; endAt: string; tz: string; filters?: OverviewFilterParams },
 ): Promise<TimeSeriesResponse> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
     end_at: params.endAt,
     tz: params.tz,
   });
+  appendOverviewFilters(qs, params.filters);
   return requestJson<TimeSeriesResponse>(`/v1/analytics/overview/me/${websiteId}/timeseries?${qs}`, {}, token);
 }
 
@@ -1065,14 +1103,15 @@ export function fetchActiveVisitors(token: string, websiteId: string): Promise<A
 export function fetchOverviewMetrics(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string; dimension: string },
+  params: { startAt: string; endAt: string; dimension: string; limit?: number; filters?: OverviewFilterParams },
 ): Promise<{ dimension: string; items: MetricItem[] }> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
     end_at: params.endAt,
     type: params.dimension,
-    limit: "10",
+    limit: String(params.limit ?? 10),
   });
+  appendOverviewFilters(qs, params.filters);
   return requestJson<{ dimension: string; items: MetricItem[] }>(
     `/v1/analytics/overview/me/${websiteId}/metrics?${qs}`,
     {},
@@ -1083,12 +1122,12 @@ export function fetchOverviewMetrics(
 export function fetchOverviewSessions(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string },
+  params: { startAt: string; endAt: string; limit?: number },
 ): Promise<{ items: SessionSummaryItem[] }> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
     end_at: params.endAt,
-    limit: "15",
+    limit: String(params.limit ?? 50),
   });
   return requestJson<{ items: SessionSummaryItem[] }>(
     `/v1/analytics/overview/me/${websiteId}/sessions?${qs}`,
@@ -1100,13 +1139,14 @@ export function fetchOverviewSessions(
 export function fetchOverviewEvents(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string },
+  params: { startAt: string; endAt: string; limit?: number; filters?: OverviewFilterParams },
 ): Promise<{ items: EventDetailItem[] }> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
     end_at: params.endAt,
-    limit: "15",
+    limit: String(params.limit ?? 30),
   });
+  appendOverviewFilters(qs, params.filters);
   return requestJson<{ items: EventDetailItem[] }>(
     `/v1/analytics/overview/me/${websiteId}/events?${qs}`,
     {},

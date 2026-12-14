@@ -1,4 +1,4 @@
-import { Button, Card, Chip } from "@heroui/react";
+import { Button, Chip } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -13,38 +13,32 @@ import {
 } from "../../../shared/apiClient";
 
 const FILTER_COLUMNS = [
-  { id: "url_path", label: "页面路径 (url_path)" },
-  { id: "referrer_domain", label: "来源域名 (referrer_domain)" },
-  { id: "utm_source", label: "UTM 来源 (utm_source)" },
-  { id: "browser", label: "浏览器 (browser)" },
-  { id: "country", label: "国家地区 (country)" },
-  { id: "event_name", label: "事件名 (event_name)" },
+  { id: "url_path", label: "页面路径" },
+  { id: "referrer_domain", label: "来源域名" },
+  { id: "utm_source", label: "UTM 渠道" },
+  { id: "browser", label: "浏览器" },
+  { id: "country", label: "国家/地区" },
+  { id: "event_name", label: "自定义事件" },
 ] as const;
 
 export interface SegmentAnnotationManagerProps {
   token: string;
   websiteId: string;
   websiteName: string;
-  onAnnotationsChanged?: () => Promise<void>;
 }
 
-export function SegmentAnnotationManager({
-  token,
-  websiteId,
-  websiteName,
-  onAnnotationsChanged,
-}: SegmentAnnotationManagerProps) {
+export function SegmentAnnotationManager({ token, websiteId, websiteName }: SegmentAnnotationManagerProps) {
   const [segments, setSegments] = useState<SegmentItem[]>([]);
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
   const [kind, setKind] = useState<"segment" | "cohort">("segment");
-  const [segName, setSegName] = useState("GitHub 高意向定价页访客");
+  const [segName, setSegName] = useState("");
   const [col, setCol] = useState("url_path");
   const [op, setOp] = useState<"eq" | "neq" | "regex">("eq");
   const [val, setVal] = useState("/pricing");
 
   const [eventDate, setEventDate] = useState(() => new Date().toISOString().slice(0, 10));
-  const [annTitle, setAnnTitle] = useState("单二进制 v2.0 正式上线");
-  const [annNote, setAnnNote] = useState("全时区精确 UV 与高级报表全量启用");
+  const [annTitle, setAnnTitle] = useState("");
+  const [annNote, setAnnNote] = useState("");
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
@@ -66,7 +60,10 @@ export function SegmentAnnotationManager({
   }, [loadAll]);
 
   const handleCreateSegment = async () => {
-    if (!segName.trim() || !val.trim()) return;
+    if (!segName.trim() || !val.trim()) {
+      setError("请填写分段名称与匹配条件");
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -79,7 +76,8 @@ export function SegmentAnnotationManager({
           date_range_days: 30,
         },
       });
-      setNotice(`已保存${kind === "cohort" ? "分群 (Cohort)" : "筛选分段 (Segment)"}「${segName.trim()}」`);
+      setSegName("");
+      setNotice("已保存分段规则。");
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存分段失败");
@@ -102,7 +100,10 @@ export function SegmentAnnotationManager({
   };
 
   const handleCreateAnnotation = async () => {
-    if (!annTitle.trim() || !eventDate.trim()) return;
+    if (!annTitle.trim() || !eventDate.trim()) {
+      setError("请填写标注日期与标题");
+      return;
+    }
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -112,13 +113,12 @@ export function SegmentAnnotationManager({
         title: annTitle.trim(),
         note: annNote.trim(),
       });
-      setNotice(`已添加时间线标注「${annTitle.trim()}」（${eventDate}）`);
+      setAnnTitle("");
+      setAnnNote("");
+      setNotice("已添加时间线标注，将在概览趋势图对应日期展示。");
       await loadAll();
-      if (onAnnotationsChanged) {
-        await onAnnotationsChanged();
-      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "新增时间线标注失败");
+      setError(err instanceof Error ? err.message : "新增标注失败");
     } finally {
       setBusy(false);
     }
@@ -130,180 +130,173 @@ export function SegmentAnnotationManager({
     try {
       await deleteAnnotation(token, websiteId, id);
       await loadAll();
-      if (onAnnotationsChanged) {
-        await onAnnotationsChanged();
-      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "删除时间线标注失败");
+      setError(err instanceof Error ? err.message : "删除标注失败");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="flex flex-col gap-5">
-      <Card className="border border-border">
-        <Card.Header>
-          <Card.Title className="text-base">分段、分群与时间线标注（workspace.segment）：{websiteName}</Card.Title>
-          <Card.Description>
-            参数严格受 8 列静态白名单与 RE2 安全正则校验；全四级团队角色可读，仅写角色（含个人所有者）可增删。
-          </Card.Description>
-        </Card.Header>
-      </Card>
+    <div className="flex flex-col gap-6">
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-foreground">分段与标注</h1>
+        <p className="mt-0.5 text-xs text-muted">{websiteName} · 管理可复用的访客筛选条件与趋势图里程碑标注</p>
+      </div>
 
       {notice && (
-        <div className="rounded-xl border border-success/40 bg-success/10 px-4 py-2.5 text-xs text-foreground">
+        <div className="rounded-xl border border-accent/35 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
           {notice}
         </div>
       )}
       {error && (
-        <div className="rounded-xl border border-danger/40 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
       )}
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <Card className="border border-border">
-          <Card.Header>
-            <Card.Title className="text-base">保存的筛选分段 / Cohort（{segments.length}）</Card.Title>
-            <Card.Description>POST /v1/workspace/segment/me/:website_id/segments</Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-surface p-3">
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant={kind === "segment" ? "primary" : "secondary"} onPress={() => setKind("segment")}>
-                  筛选分段 (segment)
-                </Button>
-                <Button size="sm" variant={kind === "cohort" ? "primary" : "secondary"} onPress={() => setKind("cohort")}>
-                  访客分群 (cohort)
-                </Button>
-              </div>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        {/* 分段 / 分群 */}
+        <section className="umami-card flex flex-col gap-4 p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-foreground">分段与分群（{segments.length}）</h2>
+            <div className="flex items-center gap-1.5">
+              <Button size="sm" variant={kind === "segment" ? "primary" : "secondary"} onPress={() => setKind("segment")}>
+                筛选分段
+              </Button>
+              <Button size="sm" variant={kind === "cohort" ? "primary" : "secondary"} onPress={() => setKind("cohort")}>
+                访客分群
+              </Button>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface-secondary/60 p-3.5">
+            <input
+              aria-label="分段名称"
+              value={segName}
+              onChange={(e) => setSegName(e.target.value)}
+              placeholder="例如：高意向定价页访客"
+              className="umami-input w-full"
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="筛选字段"
+                value={col}
+                onChange={(e) => setCol(e.target.value)}
+                className="umami-select"
+              >
+                {FILTER_COLUMNS.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="匹配操作符"
+                value={op}
+                onChange={(e) => setOp(e.target.value as "eq" | "neq" | "regex")}
+                className="umami-select"
+              >
+                <option value="eq">等于</option>
+                <option value="neq">不等于</option>
+                <option value="regex">正则匹配</option>
+              </select>
               <input
-                aria-label="分段名称"
-                value={segName}
-                onChange={(e) => setSegName(e.target.value)}
-                placeholder="输入分段或分群名称"
-                className="rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                aria-label="匹配值"
+                value={val}
+                onChange={(e) => setVal(e.target.value)}
+                placeholder="/pricing"
+                className="umami-input min-w-0 flex-1 font-mono text-xs"
               />
-              <div className="flex flex-wrap gap-2">
-                <select
-                  aria-label="筛选列"
-                  value={col}
-                  onChange={(e) => setCol(e.target.value)}
-                  className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-                >
-                  {FILTER_COLUMNS.map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.label}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label="比较算子"
-                  value={op}
-                  onChange={(e) => setOp(e.target.value as "eq" | "neq" | "regex")}
-                  className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
-                >
-                  <option value="eq">等于 (eq)</option>
-                  <option value="neq">不等于 (neq)</option>
-                  <option value="regex">RE2 正则 (regex)</option>
-                </select>
-                <input
-                  aria-label="筛选值"
-                  value={val}
-                  onChange={(e) => setVal(e.target.value)}
-                  className="flex-1 rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs text-foreground"
-                />
-                <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateSegment()}>
-                  保存分段
+              <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateSegment()}>
+                保存
+              </Button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-border/70 rounded-lg border border-border">
+            {segments.map((s) => (
+              <div key={s.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <Chip color={s.kind === "cohort" ? "accent" : "default"} variant="soft" size="sm">
+                      <Chip.Label>{s.kind === "cohort" ? "分群" : "分段"}</Chip.Label>
+                    </Chip>
+                    <span className="truncate font-medium text-foreground">{s.name}</span>
+                  </div>
+                  <div className="mt-1 truncate font-mono text-[11px] text-muted">
+                    {s.parameters.filters.map((f) => `${f.column} ${f.op} ${f.value}`).join(" AND ")}
+                  </div>
+                </div>
+                <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleDeleteSegment(s.id)}>
+                  删除
                 </Button>
               </div>
-            </div>
+            ))}
+            {segments.length === 0 && (
+              <div className="py-10 text-center text-xs text-muted">暂无保存的分段或分群</div>
+            )}
+          </div>
+        </section>
 
-            <div className="divide-y divide-border/60 rounded-lg border border-border">
-              {segments.map((s) => (
-                <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
-                  <div className="flex flex-col gap-1">
-                    <div className="flex items-center gap-2">
-                      <Chip color={s.kind === "cohort" ? "accent" : "success"} variant="soft" size="sm">
-                        <Chip.Label>{s.kind}</Chip.Label>
-                      </Chip>
-                      <span className="font-medium text-foreground">{s.name}</span>
-                    </div>
-                    <span className="font-mono text-[11px] text-muted">
-                      {s.parameters.filters.map((f) => `${f.column} ${f.op} ${f.value}`).join(" AND ")}
+        {/* 时间线标注 */}
+        <section className="umami-card flex flex-col gap-4 p-5">
+          <div>
+            <h2 className="text-sm font-semibold text-foreground">时间线标注（{annotations.length}）</h2>
+            <p className="mt-0.5 text-xs text-muted">记录版本发布、营销活动等关键日期，同步标记在趋势图上</p>
+          </div>
+
+          <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface-secondary/60 p-3.5">
+            <div className="flex flex-wrap gap-2">
+              <input
+                aria-label="标注日期"
+                type="date"
+                value={eventDate}
+                onChange={(e) => setEventDate(e.target.value)}
+                className="umami-input font-mono text-xs"
+              />
+              <input
+                aria-label="标注标题"
+                value={annTitle}
+                onChange={(e) => setAnnTitle(e.target.value)}
+                placeholder="例如：v3.5 官网改版上线"
+                className="umami-input min-w-0 flex-1"
+              />
+            </div>
+            <div className="flex gap-2">
+              <input
+                aria-label="补充说明"
+                value={annNote}
+                onChange={(e) => setAnnNote(e.target.value)}
+                placeholder="补充说明（可选）"
+                className="umami-input min-w-0 flex-1"
+              />
+              <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateAnnotation()}>
+                添加标注
+              </Button>
+            </div>
+          </div>
+
+          <div className="divide-y divide-border/70 rounded-lg border border-border">
+            {annotations.map((a) => (
+              <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                      {a.event_date}
                     </span>
+                    <span className="truncate font-medium text-foreground">{a.title}</span>
                   </div>
-                  <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleDeleteSegment(s.id)}>
-                    删除
-                  </Button>
+                  {a.note && <div className="mt-1 truncate text-muted">{a.note}</div>}
                 </div>
-              ))}
-              {segments.length === 0 && (
-                <div className="p-4 text-center text-xs text-muted">当前站点暂无保存的筛选分段或分群。</div>
-              )}
-            </div>
-          </Card.Content>
-        </Card>
-
-        <Card className="border border-border">
-          <Card.Header>
-            <Card.Title className="text-base">时间线事件标注（{annotations.length}）</Card.Title>
-            <Card.Description>标注节点将自动同步显示在实时大盘按日时序图对应日期上</Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-3">
-            <div className="flex flex-col gap-2 rounded-lg border border-border/70 bg-surface p-3">
-              <div className="flex flex-wrap gap-2">
-                <input
-                  aria-label="标注日期"
-                  type="date"
-                  value={eventDate}
-                  onChange={(e) => setEventDate(e.target.value)}
-                  className="rounded-md border border-border bg-background px-2.5 py-1.5 font-mono text-xs text-foreground"
-                />
-                <input
-                  aria-label="标注标题"
-                  value={annTitle}
-                  onChange={(e) => setAnnTitle(e.target.value)}
-                  placeholder="发布版本 / 投放活动名称"
-                  className="flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-                />
-              </div>
-              <div className="flex gap-2">
-                <input
-                  aria-label="标注说明"
-                  value={annNote}
-                  onChange={(e) => setAnnNote(e.target.value)}
-                  placeholder="补充变更或投放说明（可选）"
-                  className="flex-1 rounded-md border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
-                />
-                <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateAnnotation()}>
-                  添加标注
+                <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleDeleteAnnotation(a.id)}>
+                  删除
                 </Button>
               </div>
-            </div>
-
-            <div className="divide-y divide-border/60 rounded-lg border border-border">
-              {annotations.map((a) => (
-                <div key={a.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 text-xs">
-                  <div className="flex flex-col gap-0.5">
-                    <div className="flex items-center gap-2">
-                      <Chip color="warning" variant="soft" size="sm">
-                        <Chip.Label>{a.event_date}</Chip.Label>
-                      </Chip>
-                      <span className="font-medium text-foreground">{a.title}</span>
-                    </div>
-                    {a.note && <span className="text-[11px] text-muted">{a.note}</span>}
-                  </div>
-                  <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleDeleteAnnotation(a.id)}>
-                    删除
-                  </Button>
-                </div>
-              ))}
-              {annotations.length === 0 && (
-                <div className="p-4 text-center text-xs text-muted">当前站点暂无时间线标注。</div>
-              )}
-            </div>
-          </Card.Content>
-        </Card>
+            ))}
+            {annotations.length === 0 && (
+              <div className="py-10 text-center text-xs text-muted">暂无时间线标注</div>
+            )}
+          </div>
+        </section>
       </div>
     </div>
   );
