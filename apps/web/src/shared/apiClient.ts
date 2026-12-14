@@ -43,6 +43,66 @@ export interface TeamMemberDetail {
   created_at: string;
 }
 
+export type ReportStepType = "path" | "event";
+
+export interface FunnelStepInput {
+  type: ReportStepType;
+  value: string;
+}
+
+export interface FunnelStepResult {
+  step: number;
+  type: ReportStepType;
+  value: string;
+  visitors: number;
+  dropoff: number;
+  step_conversion_rate: number;
+  overall_conversion_rate: number;
+}
+
+export interface FunnelResponse {
+  website_id: string;
+  window_minutes: number;
+  steps: FunnelStepResult[];
+}
+
+export interface RetentionCell {
+  day_offset: number;
+  visitors: number;
+  rate: number;
+}
+
+export interface RetentionRow {
+  date: string;
+  cohort_size: number;
+  retention: RetentionCell[];
+}
+
+export interface RetentionResponse {
+  website_id: string;
+  timezone: string;
+  route_used: "site_tz_bitmap" | "utc_hourly_splice" | "hypercore_exact";
+  max_days: number;
+  rows: RetentionRow[];
+}
+
+export interface AttributionItem {
+  channel: string;
+  conversions: number;
+  share: number;
+}
+
+export interface AttributionResponse {
+  website_id: string;
+  model: "first_touch" | "last_touch";
+  channel: "referrer_domain" | "utm_source";
+  goal_type: ReportStepType;
+  goal_value: string;
+  lookback_days: number;
+  total_conversions: number;
+  items: AttributionItem[];
+}
+
 export interface ShareScope {
   name: string;
   domain: string;
@@ -243,6 +303,58 @@ export function removeTeamMember(token: string, teamId: string, userId: string):
 
 export function rotateTeamAccessCode(token: string, teamId: string): Promise<TeamMembershipView> {
   return requestJson<TeamMembershipView>(`/v1/iam/team/me/${teamId}/access-code`, { method: "POST" }, token);
+}
+
+export function runFunnelReport(
+  token: string,
+  websiteId: string,
+  payload: { start_at: string; end_at: string; window_minutes: number; steps: FunnelStepInput[] },
+): Promise<FunnelResponse> {
+  return requestJson<FunnelResponse>(
+    `/v1/analytics/report/me/${websiteId}/funnel`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function fetchRetentionReport(
+  token: string,
+  websiteId: string,
+  params: { startAt: string; endAt: string; tz: string; maxDays?: number },
+): Promise<RetentionResponse> {
+  const qs = new URLSearchParams({
+    start_at: params.startAt,
+    end_at: params.endAt,
+    tz: params.tz,
+    max_days: String(params.maxDays ?? 7),
+  });
+  return requestJson<RetentionResponse>(`/v1/analytics/report/me/${websiteId}/retention?${qs}`, {}, token);
+}
+
+export function runAttributionReport(
+  token: string,
+  websiteId: string,
+  payload: {
+    start_at: string;
+    end_at: string;
+    model: "first_touch" | "last_touch";
+    channel: "referrer_domain" | "utm_source";
+    goal_type: ReportStepType;
+    goal_value: string;
+    lookback_days: number;
+  },
+): Promise<AttributionResponse> {
+  return requestJson<AttributionResponse>(
+    `/v1/analytics/report/me/${websiteId}/attribution`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
 }
 
 export function fetchSharedOverview(

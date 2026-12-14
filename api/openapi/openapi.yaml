@@ -262,6 +262,56 @@ paths:
       responses:
         "200":
           description: 事件明细列表
+  /v1/analytics/report/me/{website_id}/funnel:
+    post:
+      operationId: runFunnelReport
+      summary: 执行 2..8 步严格有序窗口转化漏斗分析（精确访客去重）
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 多步转化漏斗结果
+  /v1/analytics/report/me/{website_id}/retention:
+    get:
+      operationId: runRetentionReport
+      summary: 执行全时区 100% 精确窗口队列留存分析（自动路由位图/小时拼接/Hypercore）
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: tz
+          in: query
+          schema:
+            type: string
+        - name: max_days
+          in: query
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: 精确队列留存矩阵
+  /v1/analytics/report/me/{website_id}/attribution:
+    post:
+      operationId: runAttributionReport
+      summary: 执行首触点（first_touch）与末触点（last_touch）转化归因分析
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 渠道归因结果
   /api/send:
     post:
       operationId: ingestSend

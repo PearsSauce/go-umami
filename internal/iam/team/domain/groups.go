@@ -39,6 +39,7 @@ var Groups = map[string]GroupSpec{
 	"me.iam.team":           {Key: "me.iam.team", Domain: "iam", Surface: SurfaceMe, Name: "团队协作与成员权限"},
 	"me.workspace.website":  {Key: "me.workspace.website", Domain: "workspace", Surface: SurfaceMe, Name: "站点管理"},
 	"me.analytics.overview": {Key: "me.analytics.overview", Domain: "analytics", Surface: SurfaceMe, Name: "概览分析"},
+	"me.analytics.report":   {Key: "me.analytics.report", Domain: "analytics", Surface: SurfaceMe, Name: "高级分析报表"},
 }
 
 // Actions 为全仓动作与页面权限码唯一真源，由 cmd/routecheck 与启动期 ValidateCatalogs 共同校验。
@@ -53,6 +54,7 @@ var Actions = map[string]ActionSpec{
 	"me.workspace.website.read":  {Code: "me.workspace.website.read", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
 	"me.workspace.website.write": {Code: "me.workspace.website.write", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
 	"me.analytics.overview.read": {Code: "me.analytics.overview.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.overview"},
+	"me.analytics.report.read":   {Code: "me.analytics.report.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.report"},
 }
 
 // ValidateCatalogs 在服务启动期守六条不变量（规范 §10.1）：

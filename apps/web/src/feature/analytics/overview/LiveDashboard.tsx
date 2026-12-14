@@ -28,6 +28,12 @@ const TeamWorkspace = lazy(() =>
   })),
 );
 
+const ReportWorkbench = lazy(() =>
+  import("../report/ReportWorkbench").then((m) => ({
+    default: m.ReportWorkbench,
+  })),
+);
+
 const TIMEZONE_OPTIONS = [
   { id: "Asia/Shanghai", label: "Asia/Shanghai (主时区)" },
   { id: "America/New_York", label: "America/New_York (跨整点/DST)" },
@@ -61,7 +67,7 @@ export function LiveDashboard() {
   const [token, setToken] = useState<string | null>(null);
   const [principalId, setPrincipalId] = useState<string>("");
   const [sessionNo, setSessionNo] = useState<string>("");
-  const [workspaceView, setWorkspaceView] = useState<"analytics" | "teams">("analytics");
+  const [workspaceView, setWorkspaceView] = useState<"analytics" | "reports" | "teams">("analytics");
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -287,6 +293,13 @@ export function LiveDashboard() {
           </Button>
           <Button
             size="sm"
+            variant={workspaceView === "reports" ? "primary" : "secondary"}
+            onPress={() => setWorkspaceView("reports")}
+          >
+            高级报表（漏斗 / 留存 / 归因）
+          </Button>
+          <Button
+            size="sm"
             variant={workspaceView === "teams" ? "primary" : "secondary"}
             onPress={() => setWorkspaceView("teams")}
           >
@@ -318,6 +331,31 @@ export function LiveDashboard() {
             onWebsitesChanged={() => refreshWebsites(token)}
           />
         </Suspense>
+      ) : workspaceView === "reports" ? (
+        selectedSiteId ? (
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-border p-8 text-center text-sm text-muted">
+                正在按需加载高级分析报表工作台...
+              </div>
+            }
+          >
+            <ReportWorkbench
+              token={token}
+              websiteId={selectedSiteId}
+              websiteName={currentSite?.Name || "站点"}
+              startAt={windowBounds.startAt}
+              endAt={windowBounds.endAt}
+            />
+          </Suspense>
+        ) : (
+          <Card className="border border-border">
+            <Card.Header>
+              <Card.Title className="text-base">当前账号暂无可见站点</Card.Title>
+              <Card.Description>请先创建站点或加入团队后再运行高级报表。</Card.Description>
+            </Card.Header>
+          </Card>
+        )
       ) : (
         <>
           {websites.length === 0 ? (

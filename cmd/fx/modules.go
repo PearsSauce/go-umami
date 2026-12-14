@@ -11,6 +11,7 @@ import (
 	"go.uber.org/fx"
 
 	analyticsoverview "umami-go/internal/analytics/overview"
+	analyticsreport "umami-go/internal/analytics/report"
 	analyticsrollup "umami-go/internal/analytics/rollup"
 	iamauthn "umami-go/internal/iam/authn"
 	iamsecurity "umami-go/internal/iam/security"
@@ -43,6 +44,7 @@ var AllModules = fx.Options(
 		NewIngestBatchSourceAdapter,
 		NewWebsiteTimezoneAdapter,
 		NewWebsiteAccessAdapter,
+		NewReportWebsiteAccessAdapter,
 		NewShareSiteAccessAdapter,
 		NewWebembedShareReaderAdapter,
 	),
@@ -59,9 +61,10 @@ var AllModules = fx.Options(
 	// 3. ingest 域：泳道 1 采集表引用 workspace_websites。
 	ingestevent.Module,
 
-	// 4. analytics 域：rollup 汇总表引用 workspace_websites 并消费 ingest 水位；overview 只读查询其产出。
+	// 4. analytics 域：rollup 汇总表引用 workspace_websites 并消费 ingest 水位；overview 与 report 只读查询其产出。
 	analyticsrollup.Module,
 	analyticsoverview.Module,
+	analyticsreport.Module,
 
 	// 5. platform 域：运行配置、健康探针与单二进制前端/脚本宿主（SPA 回退必须排在业务 API 之后）。
 	platformsettings.Module,

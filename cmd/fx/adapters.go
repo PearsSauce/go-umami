@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	overviewdomain "umami-go/internal/analytics/overview/domain"
+	reportdomain "umami-go/internal/analytics/report/domain"
 	rollupdomain "umami-go/internal/analytics/rollup/domain"
 	authndomain "umami-go/internal/iam/authn/domain"
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
@@ -373,5 +374,44 @@ func (a *webembedShareReaderAdapter) FindShareMetadata(ctx context.Context, shar
 		Name:      site.Name,
 		Domain:    site.Domain,
 		ShareID:   site.ShareID,
+	}, nil
+}
+
+type reportWebsiteAccessAdapter struct {
+	sites websitedomain.Repository
+	teams teamdomain.Repository
+}
+
+// NewReportWebsiteAccessAdapter 将 workspace.website 与 iam.team 绑定至 analytics.report 多租户鉴权窄口。
+func NewReportWebsiteAccessAdapter(sites websitedomain.Repository, teams teamdomain.Repository) reportdomain.WebsiteAccessReader {
+	return &reportWebsiteAccessAdapter{sites: sites, teams: teams}
+}
+
+func (a *reportWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (reportdomain.WebsiteScope, error) {
+	site, err := a.sites.FindByID(ctx, websiteID)
+	if err != nil {
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteNotFound
+		}
+		return reportdomain.WebsiteScope{}, err
+	}
+	if site.UserID != principalID {
+		if site.TeamID == nil {
+			return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
+		}
+		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+		if mErr != nil {
+			if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+				return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
+			}
+			return reportdomain.WebsiteScope{}, mErr
+		}
+		if !teamdomain.CanReadWebsite(member.Role) {
+			return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
+		}
+	}
+	return reportdomain.WebsiteScope{
+		WebsiteID:      site.ID,
+		ReportTimezone: site.ReportTimezone,
 	}, nil
 }
