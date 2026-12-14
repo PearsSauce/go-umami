@@ -12,6 +12,32 @@ import (
 	"github.com/google/uuid"
 )
 
+const countActiveAdmins = `-- name: CountActiveAdmins :one
+SELECT COUNT(*)
+FROM iam_users
+WHERE role = 'admin' AND disabled = FALSE
+`
+
+func (q *Queries) CountActiveAdmins(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countActiveAdmins)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countUsers = `-- name: CountUsers :one
+SELECT COUNT(*)
+FROM iam_users
+WHERE ($1::text = '' OR username ILIKE '%' || $1::text || '%')
+`
+
+func (q *Queries) CountUsers(ctx context.Context, dollar_1 string) (int64, error) {
+	row := q.db.QueryRow(ctx, countUsers, dollar_1)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createUser = `-- name: CreateUser :exec
 INSERT INTO iam_users (
     id, username, password_hash, role, disabled, created_at, updated_at
@@ -41,6 +67,19 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const deleteUserByID = `-- name: DeleteUserByID :execrows
+DELETE FROM iam_users
+WHERE id = $1
+`
+
+func (q *Queries) DeleteUserByID(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUserByID, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getUserByID = `-- name: GetUserByID :one
@@ -87,6 +126,49 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (IamUs
 	return i, err
 }
 
+const listUsers = `-- name: ListUsers :many
+SELECT
+    id, username, password_hash, role, disabled, created_at, updated_at
+FROM iam_users
+WHERE ($1::text = '' OR username ILIKE '%' || $1::text || '%')
+ORDER BY created_at DESC, username ASC
+LIMIT $2 OFFSET $3
+`
+
+type ListUsersParams struct {
+	Column1 string `json:"column_1"`
+	Limit   int32  `json:"limit"`
+	Offset  int32  `json:"offset"`
+}
+
+func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]IamUser, error) {
+	rows, err := q.db.Query(ctx, listUsers, arg.Column1, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IamUser{}
+	for rows.Next() {
+		var i IamUser
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.PasswordHash,
+			&i.Role,
+			&i.Disabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsersByIDs = `-- name: ListUsersByIDs :many
 SELECT
     id, username, password_hash, role, disabled, created_at, updated_at
@@ -120,4 +202,58 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]I
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateUserAdminFields = `-- name: UpdateUserAdminFields :one
+UPDATE iam_users
+SET role = $2,
+    disabled = $3,
+    updated_at = $4
+WHERE id = $1
+RETURNING id, username, password_hash, role, disabled, created_at, updated_at
+`
+
+type UpdateUserAdminFieldsParams struct {
+	ID        uuid.UUID `json:"id"`
+	Role      string    `json:"role"`
+	Disabled  bool      `json:"disabled"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdateUserAdminFields(ctx context.Context, arg UpdateUserAdminFieldsParams) (IamUser, error) {
+	row := q.db.QueryRow(ctx, updateUserAdminFields,
+		arg.ID,
+		arg.Role,
+		arg.Disabled,
+		arg.UpdatedAt,
+	)
+	var i IamUser
+	err := row.Scan(
+		&i.ID,
+		&i.Username,
+		&i.PasswordHash,
+		&i.Role,
+		&i.Disabled,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateUserPasswordHash = `-- name: UpdateUserPasswordHash :exec
+UPDATE iam_users
+SET password_hash = $2,
+    updated_at = $3
+WHERE id = $1
+`
+
+type UpdateUserPasswordHashParams struct {
+	ID           uuid.UUID `json:"id"`
+	PasswordHash string    `json:"password_hash"`
+	UpdatedAt    time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdateUserPasswordHash(ctx context.Context, arg UpdateUserPasswordHashParams) error {
+	_, err := q.db.Exec(ctx, updateUserPasswordHash, arg.ID, arg.PasswordHash, arg.UpdatedAt)
+	return err
 }

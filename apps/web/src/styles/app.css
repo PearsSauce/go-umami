@@ -2,42 +2,25 @@
 @import "tailwindcss";
 @import "@heroui/styles";
 
+/* 保留 HeroUI v3 原生 oklch 层次、表面投影与柔和圆角质感，仅将品牌主色调校为 Umami 蓝并补充图表语义变量。 */
 :root {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
-  --background: oklch(0.985 0.002 247.8);
-  --foreground: oklch(0.18 0.015 260);
-  --surface: oklch(1 0 0);
-  --surface-foreground: oklch(0.18 0.015 260);
-  --surface-secondary: oklch(0.965 0.003 247.8);
-  --border: oklch(0.905 0.006 255);
-  --muted: oklch(0.47 0.012 255);
-  --accent: oklch(0.59 0.18 254);
+  --accent: oklch(0.59 0.185 254);
   --accent-foreground: oklch(0.99 0 0);
   --umami-chart-uv: #2680eb;
   --umami-chart-pv: #93c5fd;
-  --umami-bar-fill: rgba(38, 128, 235, 0.11);
-  --umami-bar-fill-hover: rgba(38, 128, 235, 0.18);
-  --umami-sidebar-bg: #ffffff;
-  --umami-sidebar-active: #f1f5f9;
+  --umami-bar-fill: color-mix(in oklch, var(--accent) 11%, transparent);
+  --umami-bar-fill-hover: color-mix(in oklch, var(--accent) 20%, transparent);
 }
 
 .dark,
 [data-theme="dark"] {
-  --background: oklch(0.145 0.006 260);
-  --foreground: oklch(0.955 0.004 260);
-  --surface: oklch(0.185 0.007 260);
-  --surface-foreground: oklch(0.955 0.004 260);
-  --surface-secondary: oklch(0.225 0.008 260);
-  --border: oklch(0.275 0.008 260);
-  --muted: oklch(0.68 0.01 260);
-  --accent: oklch(0.64 0.175 254);
+  --accent: oklch(0.64 0.18 254);
   --accent-foreground: oklch(0.99 0 0);
   --umami-chart-uv: #3b82f6;
   --umami-chart-pv: #1e3a8a;
-  --umami-bar-fill: rgba(59, 130, 246, 0.18);
-  --umami-bar-fill-hover: rgba(59, 130, 246, 0.28);
-  --umami-sidebar-bg: #141416;
-  --umami-sidebar-active: #222226;
+  --umami-bar-fill: color-mix(in oklch, var(--accent) 18%, transparent);
+  --umami-bar-fill-hover: color-mix(in oklch, var(--accent) 30%, transparent);
 }
 
 body {
@@ -50,42 +33,53 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* 统一输入控件与原生选择框视觉基线，兼容浅色/暗黑双主题。 */
+/* 对齐 HeroUI v3 控件质感的轻量原生下拉与输入框回退类（用于高频筛选条与原生日期选择器）。 */
 .umami-input {
+  height: 38px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklch, var(--border) 80%, transparent);
+  background-color: var(--surface-secondary, var(--surface));
+  padding: 0 12px;
+  font-size: 13.5px;
+  color: var(--foreground);
+  outline: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+}
+
+.umami-input:focus {
+  border-color: var(--accent);
+  background-color: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 18%, transparent);
+}
+
+.umami-select {
   height: 36px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  border-radius: 12px;
+  border: 1px solid color-mix(in oklch, var(--border) 85%, transparent);
   background-color: var(--surface);
   padding: 0 12px;
   font-size: 13px;
   color: var(--foreground);
   outline: none;
-  transition: border-color 150ms ease, box-shadow 150ms ease;
-}
-
-.umami-input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--accent) 18%, transparent);
-}
-
-.umami-select {
-  height: 34px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background-color: var(--surface);
-  padding: 0 10px;
-  font-size: 13px;
-  color: var(--foreground);
-  outline: none;
   cursor: pointer;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .umami-select:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in oklch, var(--accent) 18%, transparent);
 }
 
+/* 与 HeroUI Card 保持统一视觉深度的表面容器。 */
 .umami-card {
-  border-radius: 12px;
-  border: 1px solid var(--border);
+  border-radius: 18px;
+  border: 1px solid color-mix(in oklch, var(--border) 65%, transparent);
   background-color: var(--surface);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 1px 2px rgba(15, 23, 42, 0.02);
+}
+
+.dark .umami-card,
+[data-theme="dark"] .umami-card {
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
 }

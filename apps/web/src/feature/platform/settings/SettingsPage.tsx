@@ -1,24 +1,26 @@
 import { Tabs } from "@heroui/react";
 import { useState } from "react";
 
-import type { StepUpTicketResponse } from "../../../shared/apiClient";
+import type { StepUpTicketResponse, SystemRole } from "../../../shared/apiClient";
 import { ApiKeyManager } from "../../iam/apikey/ApiKeyManager";
 import { SecurityCenter } from "../../iam/security/SecurityCenter";
+import { ProfilePasswordCard } from "../../iam/user/ProfilePasswordCard";
 import { PlatformSettingsPanel } from "./PlatformSettingsPanel";
 
 export interface SettingsPageProps {
   token: string;
   username: string;
+  userRole: SystemRole;
 }
 
-export function SettingsPage({ token, username }: SettingsPageProps) {
+export function SettingsPage({ token, username, userRole }: SettingsPageProps) {
   const [latestStepUp, setLatestStepUp] = useState<StepUpTicketResponse | null>(null);
 
   return (
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">设置</h1>
-        <p className="mt-0.5 text-xs text-muted">管理账户安全、开放 API 密钥与实例运行配置</p>
+        <p className="mt-0.5 text-xs text-muted">管理个人档案、密码与双因素安全、开放 API 密钥及实例配置</p>
       </div>
 
       <Tabs defaultSelectedKey="security" className="w-full">
@@ -32,24 +34,31 @@ export function SettingsPage({ token, username }: SettingsPageProps) {
               API 密钥
               <Tabs.Indicator />
             </Tabs.Tab>
-            <Tabs.Tab id="system">
-              系统设置
-              <Tabs.Indicator />
-            </Tabs.Tab>
+            {userRole === "admin" && (
+              <Tabs.Tab id="system">
+                系统设置
+                <Tabs.Indicator />
+              </Tabs.Tab>
+            )}
           </Tabs.List>
         </Tabs.ListContainer>
 
         <Tabs.Panel id="security" className="pt-5">
-          <SecurityCenter token={token} username={username} onStepUpIssued={setLatestStepUp} />
+          <div className="flex flex-col gap-5">
+            <ProfilePasswordCard token={token} username={username} role={userRole} />
+            <SecurityCenter token={token} username={username} onStepUpIssued={setLatestStepUp} />
+          </div>
         </Tabs.Panel>
 
         <Tabs.Panel id="apikeys" className="pt-5">
           <ApiKeyManager token={token} />
         </Tabs.Panel>
 
-        <Tabs.Panel id="system" className="pt-5">
-          <PlatformSettingsPanel token={token} latestStepUp={latestStepUp} />
-        </Tabs.Panel>
+        {userRole === "admin" && (
+          <Tabs.Panel id="system" className="pt-5">
+            <PlatformSettingsPanel token={token} latestStepUp={latestStepUp} />
+          </Tabs.Panel>
+        )}
       </Tabs>
     </div>
   );

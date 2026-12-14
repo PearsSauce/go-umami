@@ -1,4 +1,4 @@
-import { Button } from "@heroui/react";
+import { Alert, Button, Card, Chip } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -85,8 +85,8 @@ function MetricBreakdownCard({
   const denom = Math.max(1, totalVisitors, maxVal);
 
   return (
-    <div className="umami-card flex flex-col">
-      <div className="flex items-center justify-between border-b border-border px-5 pt-3">
+    <Card className="flex flex-col overflow-hidden p-0">
+      <div className="flex items-center justify-between border-b border-border/70 px-5 pt-3.5">
         <div className="flex items-center gap-4">
           {tabs.map((tab) => {
             const active = tab.key === activeTab;
@@ -97,7 +97,7 @@ function MetricBreakdownCard({
                 onClick={() => onTabChange(tab.key)}
                 className={`cursor-pointer border-b-2 pb-2.5 text-[13.5px] font-medium transition-colors ${
                   active
-                    ? "border-foreground text-foreground"
+                    ? "border-accent text-foreground"
                     : "border-transparent text-muted hover:text-foreground"
                 }`}
               >
@@ -135,12 +135,12 @@ function MetricBreakdownCard({
                 disabled={!clickable}
                 onClick={() => clickable && onSelectValue(activeTab, rawVal)}
                 title={clickable ? `按 ${displayLabel} 筛选` : displayLabel}
-                className={`group relative flex h-8 w-full items-center justify-between overflow-hidden rounded-md px-2.5 text-left text-[13px] ${
+                className={`group relative flex h-8 w-full items-center justify-between overflow-hidden rounded-lg px-2.5 text-left text-[13px] ${
                   clickable ? "cursor-pointer" : "cursor-default"
                 } ${isFiltered ? "ring-1 ring-accent" : ""}`}
               >
                 <div
-                  className="pointer-events-none absolute inset-y-0 left-0 rounded-md transition-all"
+                  className="pointer-events-none absolute inset-y-0 left-0 rounded-lg transition-all"
                   style={{
                     width: `${barWidth}%`,
                     backgroundColor: isFiltered ? "var(--umami-bar-fill-hover)" : "var(--umami-bar-fill)",
@@ -158,7 +158,7 @@ function MetricBreakdownCard({
           })
         )}
       </div>
-    </div>
+    </Card>
   );
 }
 
@@ -301,16 +301,16 @@ export function WebsiteOverviewPage({
       {/* 顶部网站标题栏与筛选工具条 */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
+          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface shadow-sm ring-1 ring-border/60 text-foreground">
             <GlobeIcon className="h-5 w-5" />
           </div>
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-tight text-foreground">{website.Name}</h1>
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-foreground tabular-nums">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                <span>{active?.visitors ?? 0} 人在线</span>
-              </span>
+              <Chip size="sm" variant="soft" color="success">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <Chip.Label className="tabular-nums">{active?.visitors ?? 0} 人在线</Chip.Label>
+              </Chip>
             </div>
             <div className="mt-0.5 flex items-center gap-3 text-xs text-muted">
               <span>{website.Domain}</span>
@@ -366,12 +366,12 @@ export function WebsiteOverviewPage({
           </select>
 
           <Button
+            isIconOnly
             size="sm"
             variant="secondary"
             isDisabled={loading}
             onPress={() => void loadOverview()}
             aria-label="刷新数据"
-            className="h-[34px] w-[34px] min-w-[34px] px-0"
           >
             <RefreshIcon className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
           </Button>
@@ -387,7 +387,7 @@ export function WebsiteOverviewPage({
               key={k}
               type="button"
               onClick={() => toggleFilter(k, val)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs font-medium text-accent hover:bg-accent/15"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-accent/12 px-3 py-1 text-xs font-medium text-accent hover:bg-accent/20"
             >
               <span>
                 {FILTER_LABELS[k]}: {val}
@@ -406,42 +406,49 @@ export function WebsiteOverviewPage({
       )}
 
       {error && (
-        <div className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
-      {/* Umami 五项核心 KPI 横向指标条 */}
-      <section className="umami-card grid grid-cols-2 divide-y divide-border sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
-        <div className="flex flex-col gap-1 px-5 py-4">
-          <span className="text-xs font-medium text-muted">浏览量</span>
-          <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
-            {formatShortNumber(stats?.pageviews ?? 0)}
-          </span>
+      {/* Umami 五项核心 KPI 横向指标条（HeroUI Card 柔和投影表面） */}
+      <Card className="p-0">
+        <div className="grid grid-cols-2 divide-y divide-border/70 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
+          <div className="flex flex-col gap-1 px-6 py-4">
+            <span className="text-xs font-medium text-muted">浏览量</span>
+            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
+              {formatShortNumber(stats?.pageviews ?? 0)}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1 px-6 py-4">
+            <span className="text-xs font-medium text-muted">访问次数</span>
+            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
+              {formatShortNumber(derivedSessionMetrics.visits)}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1 px-6 py-4">
+            <span className="text-xs font-medium text-muted">访客</span>
+            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
+              {formatShortNumber(stats?.visitors ?? 0)}
+            </span>
+          </div>
+          <div className="flex flex-col gap-1 px-6 py-4">
+            <span className="text-xs font-medium text-muted">跳出率</span>
+            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
+              {derivedSessionMetrics.bounceRate}%
+            </span>
+          </div>
+          <div className="flex flex-col gap-1 px-6 py-4">
+            <span className="text-xs font-medium text-muted">平均访问时长</span>
+            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
+              {formatDurationSeconds(derivedSessionMetrics.avgDurationSec)}
+            </span>
+          </div>
         </div>
-        <div className="flex flex-col gap-1 px-5 py-4">
-          <span className="text-xs font-medium text-muted">访问次数</span>
-          <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
-            {formatShortNumber(derivedSessionMetrics.visits)}
-          </span>
-        </div>
-        <div className="flex flex-col gap-1 px-5 py-4">
-          <span className="text-xs font-medium text-muted">访客</span>
-          <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
-            {formatShortNumber(stats?.visitors ?? 0)}
-          </span>
-        </div>
-        <div className="flex flex-col gap-1 px-5 py-4">
-          <span className="text-xs font-medium text-muted">跳出率</span>
-          <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
-            {derivedSessionMetrics.bounceRate}%
-          </span>
-        </div>
-        <div className="flex flex-col gap-1 px-5 py-4">
-          <span className="text-xs font-medium text-muted">平均访问时长</span>
-          <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
-            {formatDurationSeconds(derivedSessionMetrics.avgDurationSec)}
-          </span>
-        </div>
-      </section>
+      </Card>
 
       {/* Umami 交互式堆叠柱状趋势图 */}
       <TrafficBarChart series={series} annotations={annotations} loading={loading} />

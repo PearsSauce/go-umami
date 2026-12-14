@@ -25,6 +25,7 @@ import (
 	recordingdomain "umami-go/internal/ingest/recording/domain"
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
+	settingscmd "umami-go/internal/platform/settings/application/command"
 	settingsdomain "umami-go/internal/platform/settings/domain"
 	webembeddomain "umami-go/internal/platform/webembed/domain"
 	boarddomain "umami-go/internal/workspace/board/domain"
@@ -760,4 +761,79 @@ func (a *settingsStepUpVerifierAdapter) ConsumeStepUp(ctx context.Context, userI
 		return false, err
 	}
 	return affected > 0, nil
+}
+
+type userPasswordHasherAdapter struct {
+	hasher *authncrypto.Argon2idHasher
+}
+
+// NewUserPasswordHasherAdapter 将 iam.authn 的 Argon2id 散列器绑定至 iam.user 窄口。
+func NewUserPasswordHasherAdapter(hasher *authncrypto.Argon2idHasher) userdomain.PasswordHasher {
+	return &userPasswordHasherAdapter{hasher: hasher}
+}
+
+func (a *userPasswordHasherAdapter) Hash(plain string) (string, error) {
+	return a.hasher.Hash(plain)
+}
+
+func (a *userPasswordHasherAdapter) Verify(plain, encoded string) (bool, error) {
+	return a.hasher.Verify(plain, encoded)
+}
+
+type userSessionRevokerAdapter struct {
+	sessions authndomain.SessionRepository
+}
+
+// NewUserSessionRevokerAdapter 将 iam.authn 会话仓储绑定至 iam.user 吊销窄口，确保停用与改密即时失效旧会话。
+func NewUserSessionRevokerAdapter(sessions authndomain.SessionRepository) userdomain.SessionRevoker {
+	return &userSessionRevokerAdapter{sessions: sessions}
+}
+
+func (a *userSessionRevokerAdapter) RevokeAllByPrincipal(ctx context.Context, principalID uuid.UUID, now time.Time) error {
+	return a.sessions.RevokeAllByPrincipal(ctx, principalID, now)
+}
+
+func (a *userSessionRevokerAdapter) RevokeOtherByPrincipal(ctx context.Context, principalID uuid.UUID, keepSessionNo string, now time.Time) error {
+	return a.sessions.RevokeOtherByPrincipal(ctx, principalID, keepSessionNo, now)
+}
+
+type authnUserRegistrarAdapter struct {
+	users userdomain.Repository
+}
+
+// NewAuthnUserRegistrarAdapter 将 iam.user 创建能力绑定至 iam.authn 自助注册窄口。
+func NewAuthnUserRegistrarAdapter(users userdomain.Repository) authndomain.UserRegistrar {
+	return &authnUserRegistrarAdapter{users: users}
+}
+
+func (a *authnUserRegistrarAdapter) CreateStandardUser(ctx context.Context, id uuid.UUID, username, passwordHash string, now time.Time) error {
+	err := a.users.Create(ctx, userdomain.User{
+		ID:           id,
+		Username:     username,
+		PasswordHash: passwordHash,
+		Role:         userdomain.RoleUser,
+		Disabled:     false,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	})
+	if errors.Is(err, userdomain.ErrUsernameConflict) {
+		return authndomain.ErrUsernameConflict
+	}
+	return err
+}
+
+type authnRegistrationPolicyAdapter struct {
+	source config.Source[settingsdomain.RuntimeSettings]
+}
+
+// NewAuthnRegistrationPolicyAdapter 将 platform.settings 动态策略源绑定至 iam.authn 自助注册策略窄口。
+func NewAuthnRegistrationPolicyAdapter(store *settingscmd.SettingsStore) authndomain.RegistrationPolicyReader {
+	return &authnRegistrationPolicyAdapter{source: store.Source()}
+}
+
+func (a *authnRegistrationPolicyAdapter) AllowPublicRegistration() bool {
+	if a.source == nil {
+		return false
+	}
+	return a.source().AllowPublicRegistration
 }

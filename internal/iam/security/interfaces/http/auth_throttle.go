@@ -16,6 +16,7 @@ import (
 // 明确不纳入此名单的三类：登出（logout）、已登录态轮询、公开数据采集泳道（由采集限流器独立治理）。
 var authSurfacePrefixes = []string{
 	"/v1/iam/authn/me/login",
+	"/v1/iam/authn/me/register",
 	"/v1/iam/authn/me/refresh",
 	"/v1/iam/security/me/2fa/verify",
 	"/v1/workspace/website/public/share-auth",

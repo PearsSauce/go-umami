@@ -6,11 +6,24 @@ export interface ApiErrorBody {
   request_id?: string;
 }
 
+export type SystemRole = "admin" | "user" | "view-only";
+
+export interface UserProfile {
+  id: string;
+  username: string;
+  role: SystemRole;
+  disabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface LoginResponse {
   access_token: string;
   refresh_token: string;
   session_no: string;
   principal_id: string;
+  username?: string;
+  role?: SystemRole;
   expires_at: string;
 }
 
@@ -465,8 +478,78 @@ export function loginWithPassword(username: string, password: string): Promise<L
   });
 }
 
+export function registerWithPassword(username: string, password: string): Promise<LoginResponse> {
+  return requestJson<LoginResponse>("/v1/iam/authn/me/register", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
 export function logoutSession(token: string): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>("/v1/iam/authn/me/logout", { method: "POST" }, token);
+}
+
+export function fetchMyProfile(token: string): Promise<UserProfile> {
+  return requestJson<UserProfile>("/v1/iam/user/me", {}, token);
+}
+
+export function changeMyPassword(
+  token: string,
+  payload: { current_password: string; new_password: string },
+): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    "/v1/iam/user/me/password",
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function adminListUsers(
+  token: string,
+  params?: { q?: string; limit?: number; offset?: number },
+): Promise<{ items: UserProfile[]; total: number }> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set("q", params.q);
+  if (params?.limit) qs.set("limit", String(params.limit));
+  if (params?.offset) qs.set("offset", String(params.offset));
+  const suffix = qs.toString() ? `?${qs}` : "";
+  return requestJson<{ items: UserProfile[]; total: number }>(`/v1/iam/user/admin${suffix}`, {}, token);
+}
+
+export function adminCreateUser(
+  token: string,
+  payload: { username: string; password: string; role: SystemRole },
+): Promise<UserProfile> {
+  return requestJson<UserProfile>(
+    "/v1/iam/user/admin",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function adminUpdateUser(
+  token: string,
+  userId: string,
+  payload: { role?: SystemRole; disabled?: boolean; password?: string },
+): Promise<UserProfile> {
+  return requestJson<UserProfile>(
+    `/v1/iam/user/admin/${userId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function adminDeleteUser(token: string, userId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/v1/iam/user/admin/${userId}`, { method: "DELETE" }, token);
 }
 
 export interface OverviewFilterParams {

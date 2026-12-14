@@ -50,6 +50,13 @@ SET revoked_at = $2
 WHERE principal_id = $1
   AND revoked_at IS NULL;
 
+-- name: RevokeOtherSessionsByPrincipal :exec
+UPDATE iam_sessions
+SET revoked_at = $3
+WHERE principal_id = $1
+  AND session_no <> $2
+  AND revoked_at IS NULL;
+
 -- name: InsertAuthAudit :exec
 INSERT INTO iam_auth_audit (
     id, principal_id, identifier_hash, action, outcome, reason, masked_ip, user_agent, created_at

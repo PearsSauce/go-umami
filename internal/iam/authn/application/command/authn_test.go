@@ -138,6 +138,19 @@ func (f *fakeSessions) RevokeAllByPrincipal(ctx context.Context, principalID uui
 	return nil
 }
 
+func (f *fakeSessions) RevokeOtherByPrincipal(ctx context.Context, principalID uuid.UUID, keepSessionNo string, _ time.Time) error {
+	if _, err := database.MustTx(ctx); err != nil {
+		return err
+	}
+	for k, s := range f.sessions {
+		if s.PrincipalID == principalID && s.SessionNo != keepSessionNo {
+			s.Revoked = true
+			f.sessions[k] = s
+		}
+	}
+	return nil
+}
+
 func (f *fakeSessions) RecordAttempt(ctx context.Context, rec authndomain.AuthAuditRecord) error {
 	if _, err := database.MustTx(ctx); err != nil {
 		return err

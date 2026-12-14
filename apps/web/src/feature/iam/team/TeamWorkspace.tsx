@@ -1,4 +1,4 @@
-import { Button, Chip } from "@heroui/react";
+import { Alert, Avatar, Button, Card, Chip, Input, Label, TextField } from "@heroui/react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import {
@@ -250,12 +250,20 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-accent/35 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
-          {notice}
-        </div>
+        <Alert status="accent">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{notice}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
       {error && (
-        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
@@ -351,7 +359,10 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
                         (m.role === "team-member" || m.role === "team-view-only"));
                     return (
                       <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                        <div className="flex items-center gap-2">
+                        <div className="flex items-center gap-2.5">
+                          <Avatar size="sm" variant="soft" color={m.role === "team-owner" ? "accent" : "default"}>
+                            <Avatar.Fallback>{(m.username || "U").slice(0, 1).toUpperCase()}</Avatar.Fallback>
+                          </Avatar>
                           <span className="font-medium text-foreground">{m.username || m.user_id.slice(0, 8)}</span>
                           {isSelf && <span className="text-[11px] text-muted">(当前用户)</span>}
                           <Chip color={roleChipColor(m.role)} variant="soft" size="sm">
@@ -431,65 +442,48 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
 
       {/* 创建 / 加入弹窗 */}
       {modalMode && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-          <div className="umami-card w-full max-w-md p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-foreground">
-                {modalMode === "create" ? "创建团队" : "加入团队"}
-              </h2>
-              <button
-                type="button"
-                aria-label="关闭弹窗"
-                onClick={() => setModalMode(null)}
-                className="cursor-pointer rounded-md p-1 text-muted hover:bg-surface-secondary hover:text-foreground"
-              >
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]">
+          <Card className="w-full max-w-md p-2 shadow-2xl">
+            <Card.Header className="flex flex-row items-center justify-between pb-2">
+              <Card.Title className="text-base">{modalMode === "create" ? "创建团队" : "加入团队"}</Card.Title>
+              <Button isIconOnly size="sm" variant="ghost" aria-label="关闭弹窗" onPress={() => setModalMode(null)}>
                 <CloseIcon className="h-4 w-4" />
-              </button>
-            </div>
-            {modalMode === "create" ? (
-              <form onSubmit={(e) => void handleCreateTeam(e)} className="flex flex-col gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-medium text-foreground">团队名称</label>
-                  <input
-                    required
-                    value={teamName}
-                    onChange={(e) => setTeamName(e.target.value)}
-                    placeholder="例如：增长产品组"
-                    className="umami-input w-full"
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button type="button" size="sm" variant="secondary" onPress={() => setModalMode(null)}>
-                    取消
-                  </Button>
-                  <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
-                    创建
-                  </Button>
-                </div>
-              </form>
-            ) : (
-              <form onSubmit={(e) => void handleJoinByCode(e)} className="flex flex-col gap-4">
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-medium text-foreground">团队邀请码</label>
-                  <input
-                    required
-                    value={joinCode}
-                    onChange={(e) => setJoinCode(e.target.value)}
-                    placeholder="输入 16 位邀请码"
-                    className="umami-input w-full font-mono text-xs"
-                  />
-                </div>
-                <div className="flex justify-end gap-2">
-                  <Button type="button" size="sm" variant="secondary" onPress={() => setModalMode(null)}>
-                    取消
-                  </Button>
-                  <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
-                    加入
-                  </Button>
-                </div>
-              </form>
-            )}
-          </div>
+              </Button>
+            </Card.Header>
+            <Card.Content>
+              {modalMode === "create" ? (
+                <form onSubmit={(e) => void handleCreateTeam(e)} className="flex flex-col gap-4">
+                  <TextField fullWidth variant="secondary" value={teamName} onChange={setTeamName} isRequired>
+                    <Label>团队名称</Label>
+                    <Input placeholder="例如：增长产品组" />
+                  </TextField>
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" size="sm" variant="secondary" onPress={() => setModalMode(null)}>
+                      取消
+                    </Button>
+                    <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
+                      创建
+                    </Button>
+                  </div>
+                </form>
+              ) : (
+                <form onSubmit={(e) => void handleJoinByCode(e)} className="flex flex-col gap-4">
+                  <TextField fullWidth variant="secondary" value={joinCode} onChange={setJoinCode} isRequired>
+                    <Label>团队邀请码</Label>
+                    <Input placeholder="输入 16 位邀请码" className="font-mono" />
+                  </TextField>
+                  <div className="flex justify-end gap-2">
+                    <Button type="button" size="sm" variant="secondary" onPress={() => setModalMode(null)}>
+                      取消
+                    </Button>
+                    <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
+                      加入
+                    </Button>
+                  </div>
+                </form>
+              )}
+            </Card.Content>
+          </Card>
         </div>
       )}
     </div>

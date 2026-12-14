@@ -89,7 +89,7 @@ func (h *Handler) Create(c *echo.Context) error {
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
-	if !principal.HasScope("websites:write") {
+	if principal.Role == "view-only" || !principal.HasScope("websites:write") {
 		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	var req createWebsiteReq
@@ -114,7 +114,7 @@ func (h *Handler) UpdateShare(c *echo.Context) error {
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
-	if !principal.HasScope("websites:write") {
+	if principal.Role == "view-only" || !principal.HasScope("websites:write") {
 		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	siteID, err := uuid.Parse(c.Param("id"))
@@ -141,7 +141,7 @@ func (h *Handler) AssignTeam(c *echo.Context) error {
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
-	if !principal.HasScope("websites:write") {
+	if principal.Role == "view-only" || !principal.HasScope("websites:write") {
 		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	siteID, err := uuid.Parse(c.Param("id"))

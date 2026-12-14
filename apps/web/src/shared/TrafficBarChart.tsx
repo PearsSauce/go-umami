@@ -1,3 +1,4 @@
+import { Card } from "@heroui/react";
 import { useMemo, useState } from "react";
 
 import type { AnnotationItem, TimeSeriesPoint } from "./apiClient";
@@ -69,7 +70,8 @@ export function TrafficBarChart({ series, annotations = [], loading = false }: T
   const hoveredAnns = hoveredPoint ? annotationMap.get(hoveredPoint.date) ?? [] : [];
 
   return (
-    <div className="umami-card relative p-5">
+    <Card className="relative p-1">
+      <Card.Content className="p-4">
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-4 text-xs text-muted">
           <span className="inline-flex items-center gap-1.5">
@@ -221,6 +223,7 @@ export function TrafficBarChart({ series, annotations = [], loading = false }: T
           </svg>
         </div>
       )}
-    </div>
+      </Card.Content>
+    </Card>
   );
 }

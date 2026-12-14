@@ -43,6 +43,8 @@ type LoginOutput struct {
 	RefreshToken string    `json:"refresh_token"`
 	SessionNo    string    `json:"session_no"`
 	PrincipalID  uuid.UUID `json:"principal_id"`
+	Username     string    `json:"username"`
+	Role         string    `json:"role"`
 	ExpiresAt    time.Time `json:"expires_at"`
 }
 
@@ -177,6 +179,8 @@ func (uc *Login) Handle(ctx context.Context, in LoginInput) (LoginOutput, error)
 			RefreshToken: refreshPlain,
 			SessionNo:    sessionNo,
 			PrincipalID:  cred.UserID,
+			Username:     cred.Username,
+			Role:         cred.Role,
 			ExpiresAt:    accessExp,
 		}
 		return nil

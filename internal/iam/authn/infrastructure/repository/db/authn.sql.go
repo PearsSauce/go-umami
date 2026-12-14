@@ -163,6 +163,25 @@ func (q *Queries) RevokeAllSessionsByPrincipal(ctx context.Context, arg RevokeAl
 	return err
 }
 
+const revokeOtherSessionsByPrincipal = `-- name: RevokeOtherSessionsByPrincipal :exec
+UPDATE iam_sessions
+SET revoked_at = $3
+WHERE principal_id = $1
+  AND session_no <> $2
+  AND revoked_at IS NULL
+`
+
+type RevokeOtherSessionsByPrincipalParams struct {
+	PrincipalID uuid.UUID          `json:"principal_id"`
+	SessionNo   string             `json:"session_no"`
+	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+}
+
+func (q *Queries) RevokeOtherSessionsByPrincipal(ctx context.Context, arg RevokeOtherSessionsByPrincipalParams) error {
+	_, err := q.db.Exec(ctx, revokeOtherSessionsByPrincipal, arg.PrincipalID, arg.SessionNo, arg.RevokedAt)
+	return err
+}
+
 const revokeSession = `-- name: RevokeSession :exec
 UPDATE iam_sessions
 SET revoked_at = $4

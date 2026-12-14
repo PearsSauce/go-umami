@@ -144,6 +144,21 @@ func (r *SessionRepo) RevokeAllByPrincipal(ctx context.Context, principalID uuid
 	return nil
 }
 
+func (r *SessionRepo) RevokeOtherByPrincipal(ctx context.Context, principalID uuid.UUID, keepSessionNo string, now time.Time) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.RevokeOtherSessionsByPrincipal(ctx, db.RevokeOtherSessionsByPrincipalParams{
+		PrincipalID: principalID,
+		SessionNo:   keepSessionNo,
+		RevokedAt:   pgtype.Timestamptz{Time: now, Valid: true},
+	}); err != nil {
+		return fmt.Errorf("revoke other sessions: %w", err)
+	}
+	return nil
+}
+
 func (r *SessionRepo) RecordAttempt(ctx context.Context, rec authndomain.AuthAuditRecord) error {
 	q, err := inTx(ctx)
 	if err != nil {

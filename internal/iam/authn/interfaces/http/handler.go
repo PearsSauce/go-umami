@@ -19,10 +19,11 @@ const sessionCookieName = "umami_access"
 
 // Handler 注册 /v1/iam/authn/me 认证端点。
 type Handler struct {
-	login   *authncmd.Login
-	refresh *authncmd.Refresh
-	logout  *authncmd.Logout
-	authMW  echo.MiddlewareFunc
+	login    *authncmd.Login
+	register *authncmd.Register
+	refresh  *authncmd.Refresh
+	logout   *authncmd.Logout
+	authMW   echo.MiddlewareFunc
 }
 
 func NewHandler(
@@ -39,9 +40,17 @@ func NewHandler(
 	}
 }
 
+// WithRegister 挂载受平台策略控制的公开自助注册用例。
+func (h *Handler) WithRegister(register *authncmd.Register) *Handler {
+	h.register = register
+	return h
+}
+
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// auth-surface: public-credential
 	e.POST("/v1/iam/authn/me/login", h.Login)
+	// auth-surface: public-credential
+	e.POST("/v1/iam/authn/me/register", h.Register)
 	// auth-surface: public-credential
 	e.POST("/v1/iam/authn/me/refresh", h.Refresh)
 	// perm: me.iam.authn.logout
@@ -80,6 +89,43 @@ func (h *Handler) Login(c *echo.Context) error {
 		return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
 	}
 
+	setHostOnlyAccessCookie(c, out.AccessToken, c.Request().TLS != nil)
+	return response.Success(c, out)
+}
+
+func (h *Handler) Register(c *echo.Context) error {
+	if h.register == nil {
+		return response.FailErr(c, apperr.WithMessage(apperr.CodeForbidden, "当前实例未开放自助注册，请联系管理员创建账号", nil))
+	}
+	var req loginReq
+	if err := c.Bind(&req); err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+	}
+	if strings.TrimSpace(req.Username) == "" {
+		return response.FailWithData(c, apperr.New(apperr.CodeMissingField, nil), map[string]string{"field": "username"})
+	}
+	if req.Password == "" {
+		return response.FailWithData(c, apperr.New(apperr.CodeMissingField, nil), map[string]string{"field": "password"})
+	}
+	out, err := h.register.Handle(c.Request().Context(), authncmd.RegisterInput{
+		Username: req.Username,
+		Password: req.Password,
+		ClientID: req.ClientID,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, authndomain.ErrRegistrationDisabled):
+			return response.FailErr(c, apperr.WithMessage(apperr.CodeForbidden, "当前实例未开放自助注册，请联系管理员创建账号", err))
+		case errors.Is(err, authndomain.ErrUsernameConflict):
+			return response.FailErr(c, apperr.WithMessage(apperr.CodeConflict, "用户名已被占用，请更换后重试", err))
+		case errors.Is(err, authndomain.ErrInvalidUsername):
+			return response.FailErr(c, apperr.WithMessage(apperr.CodeInvalidRequest, "用户名需为 3 至 64 位字母、数字或 ._@- 字符且以字母或数字开头", err))
+		case errors.Is(err, authndomain.ErrInvalidPassword):
+			return response.FailErr(c, apperr.WithMessage(apperr.CodeInvalidRequest, "口令长度需在 8 至 128 个字符之间", err))
+		default:
+			return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
+		}
+	}
 	setHostOnlyAccessCookie(c, out.AccessToken, c.Request().TLS != nil)
 	return response.Success(c, out)
 }

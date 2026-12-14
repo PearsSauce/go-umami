@@ -1,9 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
+  fetchMyProfile,
   listWebsites,
   type LoginResponse,
   logoutSession,
+  type SystemRole,
   type WebsiteItem,
 } from "./shared/apiClient";
 import { type AppRoute, AppShell, type WebsiteSubTab } from "./shared/AppShell";
@@ -52,6 +54,9 @@ const BoardBuilder = lazy(() =>
 const TeamWorkspace = lazy(() =>
   import("./feature/iam/team/TeamWorkspace").then((m) => ({ default: m.TeamWorkspace })),
 );
+const UsersPage = lazy(() =>
+  import("./feature/iam/user/UsersPage").then((m) => ({ default: m.UsersPage })),
+);
 const SettingsPage = lazy(() =>
   import("./feature/platform/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
 );
@@ -63,6 +68,7 @@ interface StoredSession {
   username: string;
   token: string;
   principalId: string;
+  role: SystemRole;
 }
 
 const VALID_WEBSITE_TABS = new Set<WebsiteSubTab>([
@@ -96,6 +102,7 @@ function parseRouteFromPath(pathname: string): AppRoute {
   if (clean === "/pixels") return { section: "pixels" };
   if (clean === "/boards") return { section: "boards" };
   if (clean === "/teams") return { section: "teams" };
+  if (clean === "/users") return { section: "users" };
   if (clean === "/settings") return { section: "settings" };
   return { section: "websites" };
 }
@@ -114,7 +121,12 @@ function loadStoredSession(): StoredSession | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<StoredSession>;
     if (parsed.token && parsed.username && parsed.principalId) {
-      return parsed as StoredSession;
+      return {
+        username: parsed.username,
+        token: parsed.token,
+        principalId: parsed.principalId,
+        role: parsed.role ?? "user",
+      };
     }
   } catch {
     // 忽略无效缓存。
@@ -122,12 +134,19 @@ function loadStoredSession(): StoredSession | null {
   return null;
 }
 
+function saveStoredSession(session: StoredSession) {
+  try {
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+  } catch {
+    // 忽略隐私模式写入限制。
+  }
+}
+
 function PageFallback() {
   return <div className="py-16 text-center text-sm text-muted">加载中...</div>;
 }
 
 export function App() {
-  // 默认浅色主题，贴合 Umami 原版清爽浅灰白阅读体验，支持一键切换暗黑并持久化。
   const [dark, setDark] = useState<boolean>(() => {
     try {
       return window.localStorage.getItem(THEME_STORAGE_KEY) === "dark";
@@ -186,10 +205,19 @@ export function App() {
     }
   }, []);
 
-  const refreshWebsites = useCallback(async () => {
+  const refreshProfileAndWebsites = useCallback(async () => {
     if (!session?.token) return;
     try {
-      const res = await listWebsites(session.token);
+      const [profile, res] = await Promise.all([fetchMyProfile(session.token), listWebsites(session.token)]);
+      if (profile.role !== session.role || profile.username !== session.username) {
+        const nextSession: StoredSession = {
+          ...session,
+          username: profile.username,
+          role: profile.role,
+        };
+        setSession(nextSession);
+        saveStoredSession(nextSession);
+      }
       setWebsites(res.items);
       if (res.items.length > 0) {
         setActiveSiteId((prev) => {
@@ -199,31 +227,38 @@ export function App() {
         setTimezone((prev) => prev || res.items[0].ReportTimezone || "Asia/Shanghai");
       }
     } catch (err) {
-      // 会话过期时自动退回登录页。
-      if (err instanceof Error && (err.message.includes("401") || err.message.includes("未授权") || err.message.includes("登录"))) {
+      if (
+        err instanceof Error &&
+        (err.message.includes("401") || err.message.includes("未授权") || err.message.includes("登录"))
+      ) {
         clearSession();
       }
     }
-  }, [session?.token, clearSession]);
+  }, [session, clearSession]);
+
+  const refreshWebsitesOnly = useCallback(async () => {
+    if (!session?.token) return;
+    const res = await listWebsites(session.token);
+    setWebsites(res.items);
+  }, [session?.token]);
 
   useEffect(() => {
     if (session?.token && !shareSlug) {
-      void refreshWebsites();
+      void refreshProfileAndWebsites();
     }
-  }, [session?.token, shareSlug, refreshWebsites]);
+    // 仅在令牌变化或切换回控制台时拉取档案与站点清单。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session?.token, shareSlug]);
 
   const handleLoginSuccess = (username: string, res: LoginResponse) => {
     const stored: StoredSession = {
-      username,
+      username: res.username || username,
       token: res.access_token,
       principalId: res.principal_id,
+      role: res.role ?? "user",
     };
     setSession(stored);
-    try {
-      window.sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(stored));
-    } catch {
-      // 忽略隐私模式写入限制。
-    }
+    saveStoredSession(stored);
     navigate({ section: "websites" });
   };
 
@@ -239,7 +274,6 @@ export function App() {
     window.history.replaceState({}, "", "/");
   };
 
-  // 1. 公开分享页免登录直出
   if (shareSlug) {
     return (
       <Suspense fallback={<PageFallback />}>
@@ -248,7 +282,6 @@ export function App() {
     );
   }
 
-  // 2. 未登录态：Umami 极简居中登录页
   if (!session) {
     return (
       <Suspense fallback={<PageFallback />}>
@@ -264,7 +297,6 @@ export function App() {
     null;
 
   const renderMainContent = () => {
-    // 站点详情视图族
     if (route.section === "websites" && route.websiteId) {
       const site = websites.find((w) => w.ID === route.websiteId);
       if (!site) {
@@ -339,7 +371,6 @@ export function App() {
       }
     }
 
-    // 工作区全局一级视图
     switch (route.section) {
       case "links":
         return (
@@ -379,17 +410,26 @@ export function App() {
             token={session.token}
             currentUserId={session.principalId}
             websites={websites}
-            onWebsitesChanged={refreshWebsites}
+            onWebsitesChanged={refreshWebsitesOnly}
+          />
+        );
+      case "users":
+        return (
+          <UsersPage
+            token={session.token}
+            currentUserId={session.principalId}
+            currentUserRole={session.role}
           />
         );
       case "settings":
-        return <SettingsPage token={session.token} username={session.username} />;
+        return <SettingsPage token={session.token} username={session.username} userRole={session.role} />;
       default:
         return (
           <WebsitesPage
             token={session.token}
+            userRole={session.role}
             websites={websites}
-            onRefresh={refreshWebsites}
+            onRefresh={refreshWebsitesOnly}
             onOpenWebsite={(websiteId, tab = "overview") =>
               navigate({ section: "websites", websiteId, websiteTab: tab })
             }
@@ -403,6 +443,7 @@ export function App() {
       route={route}
       websites={websites}
       username={session.username}
+      userRole={session.role}
       dark={dark}
       onToggleDark={() => setDark((d) => !d)}
       onLogout={() => void handleLogout()}

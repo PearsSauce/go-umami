@@ -9,13 +9,17 @@ import (
 )
 
 var (
-	ErrUserNotFound       = errors.New("authn: user not found")
-	ErrSessionNotFound    = errors.New("authn: session not found")
-	ErrInvalidCredentials = errors.New("authn: invalid credentials")
-	ErrInvalidToken       = errors.New("authn: invalid token")
-	ErrMissingSessionID   = errors.New("authn: missing session id in token")
-	ErrTokenExpired       = errors.New("authn: token expired")
-	ErrRefreshReplay      = errors.New("authn: refresh token replay detected")
+	ErrUserNotFound         = errors.New("authn: user not found")
+	ErrSessionNotFound      = errors.New("authn: session not found")
+	ErrInvalidCredentials   = errors.New("authn: invalid credentials")
+	ErrInvalidToken         = errors.New("authn: invalid token")
+	ErrMissingSessionID     = errors.New("authn: missing session id in token")
+	ErrTokenExpired         = errors.New("authn: token expired")
+	ErrRefreshReplay        = errors.New("authn: refresh token replay detected")
+	ErrRegistrationDisabled = errors.New("authn: public registration disabled")
+	ErrUsernameConflict     = errors.New("authn: username already exists")
+	ErrInvalidUsername      = errors.New("authn: invalid username")
+	ErrInvalidPassword      = errors.New("authn: invalid password")
 )
 
 // UserCredential 是 iam.authn 向 iam.user 声明的窄口数据视图（通则 §1.8）。
@@ -30,6 +34,16 @@ type UserCredential struct {
 // UserCredentialReader 为消费方声明的跨域窄口，由 cmd/fx/adapters.go 绑定至 iam.user。
 type UserCredentialReader interface {
 	FindCredentialByUsername(ctx context.Context, username string) (UserCredential, error)
+}
+
+// UserRegistrar 为自助注册用例声明的跨域窄口，由 cmd/fx/adapters.go 绑定至 iam.user。
+type UserRegistrar interface {
+	CreateStandardUser(ctx context.Context, id uuid.UUID, username, passwordHash string, now time.Time) error
+}
+
+// RegistrationPolicyReader 为自助注册用例声明的平台策略窄口，由 cmd/fx/adapters.go 绑定至 platform.settings。
+type RegistrationPolicyReader interface {
+	AllowPublicRegistration() bool
 }
 
 // PasswordHasher 抽象口令散列与等时燃烧能力（规范 §9.1）。
@@ -88,6 +102,7 @@ type SessionRepository interface {
 	RotateRefreshCAS(ctx context.Context, sessionNo string, principalID uuid.UUID, clientID, expectedHash, newHash string, now time.Time) (bool, error)
 	RevokeSession(ctx context.Context, sessionNo string, principalID uuid.UUID, clientID string, now time.Time) error
 	RevokeAllByPrincipal(ctx context.Context, principalID uuid.UUID, now time.Time) error
+	RevokeOtherByPrincipal(ctx context.Context, principalID uuid.UUID, keepSessionNo string, now time.Time) error
 }
 
 // AuthAuditRecord 表示事务外写入的认证尝试与重放处置审计记录。

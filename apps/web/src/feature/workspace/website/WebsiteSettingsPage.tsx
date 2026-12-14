@@ -1,4 +1,4 @@
-import { Button, Chip } from "@heroui/react";
+import { Alert, Button, Card, Chip, Switch } from "@heroui/react";
 import { useState } from "react";
 
 import {
@@ -36,12 +36,12 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
     }
   };
 
-  const handleToggleShare = async () => {
+  const handleToggleShare = async (nextEnabled: boolean) => {
     setShareBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const updated = await updateWebsiteShare(token, website.ID, !website.ShareID);
+      const updated = await updateWebsiteShare(token, website.ID, nextEnabled);
       onWebsiteUpdated(updated);
       setNotice(updated.ShareID ? "已开启公开分享链接。" : "已关闭公开分享链接。");
     } catch (err) {
@@ -69,132 +69,151 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">网站设置</h1>
-        <p className="mt-0.5 text-xs text-muted">{website.Name} · {website.Domain}</p>
+        <p className="mt-0.5 text-xs text-muted">
+          {website.Name} · {website.Domain}
+        </p>
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-accent/35 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
-          {notice}
-        </div>
+        <Alert status="accent">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{notice}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
       {error && (
-        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
-      {/* 常规信息 */}
-      <section className="umami-card p-6">
-        <h2 className="text-sm font-semibold text-foreground">基本信息</h2>
-        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
-            <div className="text-xs text-muted">网站名称</div>
-            <div className="mt-1 text-sm font-medium text-foreground">{website.Name}</div>
+      {/* 基本信息 */}
+      <Card>
+        <Card.Header>
+          <Card.Title className="text-base">基本信息</Card.Title>
+        </Card.Header>
+        <Card.Content className="flex flex-col gap-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <div className="text-xs text-muted">网站名称</div>
+              <div className="mt-1 text-sm font-medium text-foreground">{website.Name}</div>
+            </div>
+            <div>
+              <div className="text-xs text-muted">主域名</div>
+              <div className="mt-1 text-sm font-medium text-foreground">{website.Domain}</div>
+            </div>
+            <div>
+              <div className="text-xs text-muted">报表时区</div>
+              <div className="mt-1 text-sm font-medium text-foreground">{website.ReportTimezone || "UTC"}</div>
+            </div>
           </div>
-          <div>
-            <div className="text-xs text-muted">主域名</div>
-            <div className="mt-1 text-sm font-medium text-foreground">{website.Domain}</div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-secondary px-4 py-2.5">
+            <div>
+              <span className="text-xs text-muted">Website ID：</span>
+              <code className="font-mono text-xs text-foreground">{website.ID}</code>
+            </div>
+            <Button size="sm" variant="secondary" onPress={() => void copyText("id", website.ID)}>
+              <CopyIcon className="h-3.5 w-3.5" />
+              <span>{copiedId === "id" ? "已复制" : "复制"}</span>
+            </Button>
           </div>
-          <div>
-            <div className="text-xs text-muted">报表时区</div>
-            <div className="mt-1 text-sm font-medium text-foreground">{website.ReportTimezone || "UTC"}</div>
-          </div>
-        </div>
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-secondary px-3.5 py-2.5">
-          <div>
-            <span className="text-xs text-muted">Website ID：</span>
-            <code className="font-mono text-xs text-foreground">{website.ID}</code>
-          </div>
-          <Button size="sm" variant="secondary" onPress={() => void copyText("id", website.ID)}>
-            <CopyIcon className="h-3.5 w-3.5" />
-            <span>{copiedId === "id" ? "已复制" : "复制"}</span>
-          </Button>
-        </div>
-      </section>
+        </Card.Content>
+      </Card>
 
       {/* 跟踪代码 */}
-      <section className="umami-card flex flex-col gap-4 p-6">
-        <div>
-          <h2 className="text-sm font-semibold text-foreground">跟踪代码</h2>
-          <p className="mt-1 text-xs text-muted">
-            将以下脚本嵌入网站 <code className="font-mono">&lt;head&gt;</code> 标签内即可自动采集浏览量、访客与自定义事件。
-          </p>
-        </div>
+      <Card>
+        <Card.Header>
+          <Card.Title className="text-base">跟踪代码</Card.Title>
+          <Card.Description>
+            将以下脚本嵌入网站 <code className="font-mono">&lt;head&gt;</code> 标签内即可自动采集浏览量、访客与自定义事件
+          </Card.Description>
+        </Card.Header>
+        <Card.Content className="flex flex-col gap-4">
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground">基础统计脚本（轻量级）</span>
+              <Button size="sm" variant="secondary" onPress={() => void copyText("base", baseScript)}>
+                <CopyIcon className="h-3.5 w-3.5" />
+                <span>{copiedId === "base" ? "已复制" : "复制代码"}</span>
+              </Button>
+            </div>
+            <pre className="overflow-x-auto rounded-xl bg-surface-secondary p-4 font-mono text-xs text-foreground">
+              {baseScript}
+            </pre>
+          </div>
 
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-foreground">基础统计脚本（轻量级）</span>
-            <Button size="sm" variant="secondary" onPress={() => void copyText("base", baseScript)}>
-              <CopyIcon className="h-3.5 w-3.5" />
-              <span>{copiedId === "base" ? "已复制" : "复制代码"}</span>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground">体验扩展脚本（含录屏、点击热图与前端错误）</span>
+              <Button size="sm" variant="secondary" onPress={() => void copyText("exp", experienceScript)}>
+                <CopyIcon className="h-3.5 w-3.5" />
+                <span>{copiedId === "exp" ? "已复制" : "复制代码"}</span>
+              </Button>
+            </div>
+            <pre className="overflow-x-auto rounded-xl bg-surface-secondary p-4 font-mono text-xs text-foreground">
+              {experienceScript}
+            </pre>
+          </div>
+
+          <div className="flex items-center justify-between border-t border-border/70 pt-4">
+            <span className="text-xs text-muted">想要验证采集链路是否正常？可发送一条测试页面访问。</span>
+            <Button size="sm" variant="secondary" isDisabled={testBusy} onPress={() => void handleSendTestEvent()}>
+              {testBusy ? "发送中..." : "发送测试访问"}
             </Button>
           </div>
-          <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3.5 font-mono text-xs text-foreground">
-            {baseScript}
-          </pre>
-        </div>
-
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-foreground">体验扩展脚本（含录屏、点击热图与前端错误）</span>
-            <Button size="sm" variant="secondary" onPress={() => void copyText("exp", experienceScript)}>
-              <CopyIcon className="h-3.5 w-3.5" />
-              <span>{copiedId === "exp" ? "已复制" : "复制代码"}</span>
-            </Button>
-          </div>
-          <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3.5 font-mono text-xs text-foreground">
-            {experienceScript}
-          </pre>
-        </div>
-
-        <div className="flex items-center justify-between border-t border-border pt-4">
-          <span className="text-xs text-muted">想要验证采集链路是否正常？可发送一条测试页面访问。</span>
-          <Button size="sm" variant="secondary" isDisabled={testBusy} onPress={() => void handleSendTestEvent()}>
-            {testBusy ? "发送中..." : "发送测试访问"}
-          </Button>
-        </div>
-      </section>
+        </Card.Content>
+      </Card>
 
       {/* 公开分享链接 */}
-      <section className="umami-card flex flex-col gap-4 p-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-foreground">公开分享链接</h2>
-              <Chip color={website.ShareID ? "success" : "default"} variant="soft" size="sm">
-                <Chip.Label>{website.ShareID ? "已开启" : "已关闭"}</Chip.Label>
-              </Chip>
+      <Card>
+        <Card.Content className="flex flex-col gap-4 py-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold text-foreground">公开分享链接</h2>
+                <Chip color={website.ShareID ? "success" : "default"} variant="soft" size="sm">
+                  <Chip.Label>{website.ShareID ? "已开启" : "已关闭"}</Chip.Label>
+                </Chip>
+              </div>
+              <p className="mt-1 text-xs text-muted">
+                开启后，任何人可通过只读链接查看本网站的访问趋势与热门页面，无需登录账号。
+              </p>
             </div>
-            <p className="mt-1 text-xs text-muted">
-              开启后，任何人可通过只读链接查看本网站的访问趋势与热门页面，无需登录账号。
-            </p>
-          </div>
-          <Button
-            size="sm"
-            variant={website.ShareID ? "secondary" : "primary"}
-            isDisabled={shareBusy}
-            onPress={() => void handleToggleShare()}
-          >
-            {shareBusy ? "处理中..." : website.ShareID ? "关闭分享" : "开启公开分享"}
-          </Button>
-        </div>
-
-        {shareUrl && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-secondary px-3.5 py-2.5">
-            <a
-              href={shareUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 font-mono text-xs text-accent hover:underline"
+            <Switch
+              isSelected={Boolean(website.ShareID)}
+              isDisabled={shareBusy}
+              onChange={(selected) => void handleToggleShare(selected)}
+              aria-label="公开分享开关"
             >
-              <span>{shareUrl}</span>
-              <ExternalLinkIcon className="h-3.5 w-3.5" />
-            </a>
-            <Button size="sm" variant="secondary" onPress={() => void copyText("share", shareUrl)}>
-              <CopyIcon className="h-3.5 w-3.5" />
-              <span>{copiedId === "share" ? "已复制" : "复制链接"}</span>
-            </Button>
+              <Switch.Control>
+                <Switch.Thumb />
+              </Switch.Control>
+            </Switch>
           </div>
-        )}
-      </section>
+
+          {shareUrl && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-secondary px-4 py-2.5">
+              <a
+                href={shareUrl}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1.5 font-mono text-xs text-accent hover:underline"
+              >
+                <span>{shareUrl}</span>
+                <ExternalLinkIcon className="h-3.5 w-3.5" />
+              </a>
+              <Button size="sm" variant="secondary" onPress={() => void copyText("share", shareUrl)}>
+                <CopyIcon className="h-3.5 w-3.5" />
+                <span>{copiedId === "share" ? "已复制" : "复制链接"}</span>
+              </Button>
+            </div>
+          )}
+        </Card.Content>
+      </Card>
     </div>
   );
 }

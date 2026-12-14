@@ -1,0 +1,250 @@
+package command
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	userdomain "umami-go/internal/iam/user/domain"
+	"umami-go/shared/infrastructure/database"
+)
+
+// ManageUsers 承载管理员多用户管理与用户个人改密写用例，全部经 RunTx 保证事务原子性。
+type ManageUsers struct {
+	txMgr    database.TransactionManager
+	repo     userdomain.Repository
+	hasher   userdomain.PasswordHasher
+	sessions userdomain.SessionRevoker
+}
+
+func NewManageUsers(
+	txMgr database.TransactionManager,
+	repo userdomain.Repository,
+	hasher userdomain.PasswordHasher,
+	sessions userdomain.SessionRevoker,
+) *ManageUsers {
+	return &ManageUsers{
+		txMgr:    txMgr,
+		repo:     repo,
+		hasher:   hasher,
+		sessions: sessions,
+	}
+}
+
+type CreateUserInput struct {
+	Username string
+	Password string
+	Role     string
+}
+
+func (uc *ManageUsers) CreateUser(ctx context.Context, in CreateUserInput) (userdomain.UserView, error) {
+	username, err := userdomain.NormalizeUsername(in.Username)
+	if err != nil {
+		return userdomain.UserView{}, err
+	}
+	role := in.Role
+	if role == "" {
+		role = userdomain.RoleUser
+	}
+	role, err = userdomain.ValidateRole(role)
+	if err != nil {
+		return userdomain.UserView{}, err
+	}
+	if err := userdomain.ValidatePassword(in.Password); err != nil {
+		return userdomain.UserView{}, err
+	}
+
+	// Argon2id 散列在事务外计算，避免持锁期间耗尽数据库连接池。
+	hash, err := uc.hasher.Hash(in.Password)
+	if err != nil {
+		return userdomain.UserView{}, fmt.Errorf("hash password: %w", err)
+	}
+
+	now := time.Now().UTC()
+	u := userdomain.User{
+		ID:           uuid.New(),
+		Username:     username,
+		PasswordHash: hash,
+		Role:         role,
+		Disabled:     false,
+		CreatedAt:    now,
+		UpdatedAt:    now,
+	}
+	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		return uc.repo.Create(txCtx, u)
+	}); err != nil {
+		return userdomain.UserView{}, err
+	}
+	return u.View(), nil
+}
+
+type UpdateUserInput struct {
+	ActorID     uuid.UUID
+	TargetID    uuid.UUID
+	Role        *string
+	Disabled    *bool
+	NewPassword *string
+}
+
+func (uc *ManageUsers) UpdateUser(ctx context.Context, in UpdateUserInput) (userdomain.UserView, error) {
+	var newHash string
+	if in.NewPassword != nil && *in.NewPassword != "" {
+		if err := userdomain.ValidatePassword(*in.NewPassword); err != nil {
+			return userdomain.UserView{}, err
+		}
+		h, err := uc.hasher.Hash(*in.NewPassword)
+		if err != nil {
+			return userdomain.UserView{}, fmt.Errorf("hash reset password: %w", err)
+		}
+		newHash = h
+	}
+
+	var updated userdomain.User
+	now := time.Now().UTC()
+	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		cur, err := uc.repo.FindByID(txCtx, in.TargetID)
+		if err != nil {
+			return err
+		}
+
+		nextRole := cur.Role
+		if in.Role != nil {
+			r, rErr := userdomain.ValidateRole(*in.Role)
+			if rErr != nil {
+				return rErr
+			}
+			nextRole = r
+		}
+		nextDisabled := cur.Disabled
+		if in.Disabled != nil {
+			nextDisabled = *in.Disabled
+		}
+
+		// 禁止管理员停用自身或自我降权。
+		if in.ActorID == in.TargetID && (nextDisabled || nextRole != userdomain.RoleAdmin) {
+			return userdomain.ErrCannotModifySelf
+		}
+
+		// 若目标原本是活跃管理员，且本次操作会使其不再为活跃管理员，则校验末位管理员守卫。
+		wasActiveAdmin := cur.Role == userdomain.RoleAdmin && !cur.Disabled
+		willBeActiveAdmin := nextRole == userdomain.RoleAdmin && !nextDisabled
+		if wasActiveAdmin && !willBeActiveAdmin {
+			cnt, cErr := uc.repo.CountActiveAdmins(txCtx)
+			if cErr != nil {
+				return cErr
+			}
+			if cnt <= 1 {
+				return userdomain.ErrLastActiveAdmin
+			}
+		}
+
+		var uErr error
+		updated, uErr = uc.repo.UpdateAdminFields(txCtx, in.TargetID, nextRole, nextDisabled, now)
+		if uErr != nil {
+			return uErr
+		}
+		if newHash != "" {
+			if err := uc.repo.UpdatePasswordHash(txCtx, in.TargetID, newHash, now); err != nil {
+				return err
+			}
+		}
+
+		// 账号停用、角色变更或管理员重置密码时，立即在同一事务内吊销目标用户全部会话。
+		needRevoke := nextDisabled || nextRole != cur.Role || newHash != ""
+		if needRevoke && uc.sessions != nil {
+			if err := uc.sessions.RevokeAllByPrincipal(txCtx, in.TargetID, now); err != nil {
+				return fmt.Errorf("revoke target sessions: %w", err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return userdomain.UserView{}, err
+	}
+	return updated.View(), nil
+}
+
+func (uc *ManageUsers) DeleteUser(ctx context.Context, actorID, targetID uuid.UUID) error {
+	if actorID == targetID {
+		return userdomain.ErrCannotModifySelf
+	}
+	now := time.Now().UTC()
+	return database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		cur, err := uc.repo.FindByID(txCtx, targetID)
+		if err != nil {
+			return err
+		}
+		if cur.Role == userdomain.RoleAdmin && !cur.Disabled {
+			cnt, cErr := uc.repo.CountActiveAdmins(txCtx)
+			if cErr != nil {
+				return cErr
+			}
+			if cnt <= 1 {
+				return userdomain.ErrLastActiveAdmin
+			}
+		}
+		if uc.sessions != nil {
+			if err := uc.sessions.RevokeAllByPrincipal(txCtx, targetID, now); err != nil {
+				return fmt.Errorf("revoke deleted user sessions: %w", err)
+			}
+		}
+		affected, err := uc.repo.DeleteByID(txCtx, targetID)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return userdomain.ErrUserNotFound
+		}
+		return nil
+	})
+}
+
+type ChangeOwnPasswordInput struct {
+	UserID          uuid.UUID
+	SessionNo       string
+	CurrentPassword string
+	NewPassword     string
+}
+
+func (uc *ManageUsers) ChangeOwnPassword(ctx context.Context, in ChangeOwnPasswordInput) error {
+	if err := userdomain.ValidatePassword(in.NewPassword); err != nil {
+		return err
+	}
+
+	var storedHash string
+	if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		u, err := uc.repo.FindByID(txCtx, in.UserID)
+		if err != nil {
+			return err
+		}
+		storedHash = u.PasswordHash
+		return nil
+	}); err != nil {
+		return err
+	}
+
+	// Argon2id 校验与新口令散列在事务外执行，避免长耗时计算占住数据库连接。
+	ok, err := uc.hasher.Verify(in.CurrentPassword, storedHash)
+	if err != nil || !ok {
+		return userdomain.ErrCurrentPasswordWrong
+	}
+	newHash, err := uc.hasher.Hash(in.NewPassword)
+	if err != nil {
+		return fmt.Errorf("hash new password: %w", err)
+	}
+
+	now := time.Now().UTC()
+	return database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		if err := uc.repo.UpdatePasswordHash(txCtx, in.UserID, newHash, now); err != nil {
+			return err
+		}
+		if uc.sessions != nil {
+			if in.SessionNo != "" {
+				return uc.sessions.RevokeOtherByPrincipal(txCtx, in.UserID, in.SessionNo, now)
+			}
+			return uc.sessions.RevokeAllByPrincipal(txCtx, in.UserID, now)
+		}
+		return nil
+	})
+}

@@ -1,4 +1,4 @@
-import { Button } from "@heroui/react";
+import { Alert, Button, Card, Input, Label, Switch, TextField } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -74,111 +74,124 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
   return (
     <div className="flex flex-col gap-5">
       {notice && (
-        <div className="rounded-xl border border-accent/35 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
-          {notice}
-        </div>
+        <Alert status="success">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{notice}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
       {error && (
-        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
       {settings ? (
-        <section className="umami-card flex flex-col gap-5 p-6">
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">实例运行参数</h2>
-            <p className="mt-0.5 text-xs text-muted">修改后实时热更新生效，无需重启服务。</p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <label className="flex flex-col gap-1.5 text-xs text-muted">
-              默认数据保留天数（7–3650）
-              <input
+        <Card>
+          <Card.Header>
+            <Card.Title className="text-base">实例运行参数</Card.Title>
+            <Card.Description>修改后实时热更新生效，无需重启服务</Card.Description>
+          </Card.Header>
+          <Card.Content className="flex flex-col gap-5">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <TextField
+                fullWidth
+                variant="secondary"
                 type="number"
-                value={settings.default_data_retention_days}
-                onChange={(e) =>
-                  setSettings({ ...settings, default_data_retention_days: Number(e.target.value) || 0 })
-                }
-                className="umami-input font-mono text-xs"
-              />
-            </label>
+                value={String(settings.default_data_retention_days)}
+                onChange={(v) => setSettings({ ...settings, default_data_retention_days: Number(v) || 0 })}
+              >
+                <Label>默认数据保留天数（7–3650）</Label>
+                <Input className="font-mono" />
+              </TextField>
 
-            <label className="flex flex-col gap-1.5 text-xs text-muted">
-              单站每分钟采集上限
-              <input
+              <TextField
+                fullWidth
+                variant="secondary"
                 type="number"
-                value={settings.max_events_per_minute_per_site}
-                onChange={(e) =>
-                  setSettings({ ...settings, max_events_per_minute_per_site: Number(e.target.value) || 0 })
-                }
-                className="umami-input font-mono text-xs"
-              />
-            </label>
+                value={String(settings.max_events_per_minute_per_site)}
+                onChange={(v) => setSettings({ ...settings, max_events_per_minute_per_site: Number(v) || 0 })}
+              >
+                <Label>单站每分钟采集上限</Label>
+                <Input className="font-mono" />
+              </TextField>
 
-            <label className="flex flex-col gap-1.5 text-xs text-muted">
-              会话录屏采样率（0.0–1.0）
-              <input
+              <TextField
+                fullWidth
+                variant="secondary"
                 type="number"
-                step="0.05"
-                value={settings.replay_sample_rate}
-                onChange={(e) => setSettings({ ...settings, replay_sample_rate: Number(e.target.value) })}
-                className="umami-input font-mono text-xs"
-              />
-            </label>
-          </div>
+                value={String(settings.replay_sample_rate)}
+                onChange={(v) => setSettings({ ...settings, replay_sample_rate: Number(v) })}
+              >
+                <Label>会话录屏采样率（0.0–1.0）</Label>
+                <Input step="0.05" className="font-mono" />
+              </TextField>
+            </div>
 
-          <label className="flex flex-col gap-1.5 text-xs text-muted">
-            Webhook 允许的公网域名白名单（逗号分隔）
-            <input
-              value={domainsText}
-              onChange={(e) => setDomainsText(e.target.value)}
-              placeholder="hooks.example.com, alerts.company.org"
-              className="umami-input font-mono text-xs"
-            />
-          </label>
+            <TextField fullWidth variant="secondary" value={domainsText} onChange={setDomainsText}>
+              <Label>Webhook 允许的公网域名白名单（逗号分隔）</Label>
+              <Input placeholder="hooks.example.com, alerts.company.org" className="font-mono" />
+            </TextField>
 
-          <div className="flex flex-wrap gap-6 text-xs text-foreground">
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={settings.allow_public_registration}
-                onChange={(e) => setSettings({ ...settings, allow_public_registration: e.target.checked })}
-              />
-              <span>允许新用户自助注册</span>
-            </label>
+            <div className="flex flex-col gap-3">
+              <div className="flex items-center justify-between rounded-xl bg-surface-secondary px-4 py-3">
+                <div>
+                  <div className="text-xs font-medium text-foreground">允许新用户自助注册</div>
+                  <div className="text-[11px] text-muted">开启后，访问登录页的访客可直接创建标准成员账号</div>
+                </div>
+                <Switch
+                  isSelected={settings.allow_public_registration}
+                  onChange={(selected) => setSettings({ ...settings, allow_public_registration: selected })}
+                  aria-label="允许新用户自助注册"
+                >
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                </Switch>
+              </div>
 
-            <label className="flex cursor-pointer items-center gap-2">
-              <input
-                type="checkbox"
-                checked={settings.require_step_up_for_admin_writes}
-                onChange={(e) => setSettings({ ...settings, require_step_up_for_admin_writes: e.target.checked })}
-              />
-              <span>启用 2FA 的管理员修改系统配置需二次验证凭证</span>
-            </label>
-          </div>
+              <div className="flex items-center justify-between rounded-xl bg-surface-secondary px-4 py-3">
+                <div>
+                  <div className="text-xs font-medium text-foreground">高危配置变更强制二次验证</div>
+                  <div className="text-[11px] text-muted">启用 2FA 的管理员修改系统配置时需携带一次性验证凭证</div>
+                </div>
+                <Switch
+                  isSelected={settings.require_step_up_for_admin_writes}
+                  onChange={(selected) => setSettings({ ...settings, require_step_up_for_admin_writes: selected })}
+                  aria-label="高危配置变更强制二次验证"
+                >
+                  <Switch.Control>
+                    <Switch.Thumb />
+                  </Switch.Control>
+                </Switch>
+              </div>
+            </div>
 
-          <label className="flex flex-col gap-1.5 text-xs text-muted">
-            高危操作验证凭证（已在「账号与安全」签发时自动填入）
-            <input
-              value={stepUpTicket}
-              onChange={(e) => setStepUpTicket(e.target.value)}
-              placeholder="若启用了 2FA 且开启强制二次确认，请填入验证凭证"
-              className="umami-input font-mono text-xs"
-            />
-          </label>
+            <TextField fullWidth variant="secondary" value={stepUpTicket} onChange={setStepUpTicket}>
+              <Label>高危操作验证凭证（在「账号与安全」签发后自动填入）</Label>
+              <Input placeholder="若启用了 2FA 且开启强制二次确认，请填入验证凭证" className="font-mono" />
+            </TextField>
 
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-4">
-            <span className="text-xs text-muted">
-              上次更新：{settings.updated_at ? new Date(settings.updated_at).toLocaleString() : "默认配置"}
-            </span>
-            <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleSave()}>
-              {busy ? "保存中..." : "保存配置"}
-            </Button>
-          </div>
-        </section>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <span className="text-xs text-muted">
+                上次更新：{settings.updated_at ? new Date(settings.updated_at).toLocaleString() : "默认配置"}
+              </span>
+              <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleSave()}>
+                {busy ? "保存中..." : "保存配置"}
+              </Button>
+            </div>
+          </Card.Content>
+        </Card>
       ) : (
-        <div className="umami-card py-14 text-center text-xs text-muted">
-          当前账号无权修改实例系统配置，请使用管理员账号登录。
-        </div>
+        <Card>
+          <Card.Content className="py-14 text-center text-xs text-muted">
+            当前账号无权修改实例系统配置，请使用管理员账号登录。
+          </Card.Content>
+        </Card>
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 package authn
 
 import (
+	"github.com/labstack/echo/v5"
 	"go.uber.org/fx"
 
 	authncmd "umami-go/internal/iam/authn/application/command"
@@ -24,9 +25,18 @@ var Module = fx.Module("iam.authn",
 		func(r *authnrepo.SessionRepo) authndomain.AuthAuditRepository { return r },
 		authncrypto.NewVerifier,
 		authncmd.NewLogin,
+		authncmd.NewRegister,
 		authncmd.NewRefresh,
 		authncmd.NewLogout,
-		authnhttp.NewHandler,
+		func(
+			login *authncmd.Login,
+			register *authncmd.Register,
+			refresh *authncmd.Refresh,
+			logout *authncmd.Logout,
+			authMW echo.MiddlewareFunc,
+		) *authnhttp.Handler {
+			return authnhttp.NewHandler(login, refresh, logout, authMW).WithRegister(register)
+		},
 	),
 	fx.Invoke((*authnhttp.Handler).RegisterRoutes),
 )

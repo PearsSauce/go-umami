@@ -156,9 +156,11 @@ func BootstrapAdminAndDemo(
 		}
 		if len(existingSites) > 0 {
 			demoSiteID = existingSites[0].ID
-			if existingSites[0].ShareID == "" {
-				if _, shareErr := sites.SetShareID(txCtx, existingSites[0].ID, adminID, demoShareSlug, time.Now().UTC()); shareErr != nil {
-					return shareErr
+			if _, shareLookupErr := sites.FindByShareID(txCtx, demoShareSlug); errors.Is(shareLookupErr, websitedomain.ErrWebsiteNotFound) {
+				if existingSites[0].ShareID == "" {
+					if _, shareErr := sites.SetShareID(txCtx, existingSites[0].ID, adminID, demoShareSlug, time.Now().UTC()); shareErr != nil {
+						return shareErr
+					}
 				}
 			}
 			return nil
