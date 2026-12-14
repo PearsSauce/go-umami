@@ -15,6 +15,8 @@ type EnvConfig struct {
 	DatabaseURL         string
 	DatabaseReplicaURL  string
 	BlobStoreDir        string
+	IngestWALPath       string
+	IngestSalt          string
 	ReplaySandboxOrigin string
 	CORSAllowedOrigins  []string
 }
@@ -29,6 +31,14 @@ func LoadEnv() EnvConfig {
 	if blobDir == "" {
 		blobDir = "./data/blobs"
 	}
+	walPath := os.Getenv("INGEST_WAL_PATH")
+	if walPath == "" {
+		walPath = "./data/lane1.wal"
+	}
+	ingestSalt := os.Getenv("INGEST_SALT")
+	if ingestSalt == "" {
+		ingestSalt = "umami-dev-salt"
+	}
 	var origins []string
 	if raw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); raw != "" {
 		for _, item := range strings.Split(raw, ",") {
@@ -42,6 +52,8 @@ func LoadEnv() EnvConfig {
 		DatabaseURL:         os.Getenv("DATABASE_URL"),
 		DatabaseReplicaURL:  os.Getenv("DATABASE_REPLICA_URL"),
 		BlobStoreDir:        blobDir,
+		IngestWALPath:       walPath,
+		IngestSalt:          ingestSalt,
 		ReplaySandboxOrigin: os.Getenv("REPLAY_SANDBOX_ORIGIN"),
 		CORSAllowedOrigins:  origins,
 	}

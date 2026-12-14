@@ -35,6 +35,7 @@ var Groups = map[string]GroupSpec{
 	"admin.iam.user":        {Key: "admin.iam.user", Domain: "iam", Surface: SurfaceAdmin, Name: "用户管理"},
 	"admin.iam.team":        {Key: "admin.iam.team", Domain: "iam", Surface: SurfaceAdmin, Name: "团队与权限管理"},
 	"admin.platform.config": {Key: "admin.platform.config", Domain: "platform", Surface: SurfaceAdmin, Name: "平台运行配置"},
+	"me.iam.authn":          {Key: "me.iam.authn", Domain: "iam", Surface: SurfaceMe, Name: "个人会话管理"},
 	"me.workspace.website":  {Key: "me.workspace.website", Domain: "workspace", Surface: SurfaceMe, Name: "站点管理"},
 	"me.analytics.overview": {Key: "me.analytics.overview", Domain: "analytics", Surface: SurfaceMe, Name: "概览分析"},
 }
@@ -45,6 +46,7 @@ var Actions = map[string]ActionSpec{
 	"iam.user.write":             {Code: "iam.user.write", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.user"},
 	"iam.team.read":              {Code: "iam.team.read", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.team"},
 	"platform.settings.write":    {Code: "platform.settings.write", Domain: "platform", Surface: SurfaceAdmin, GroupKey: "admin.platform.config"},
+	"me.iam.authn.logout":        {Code: "me.iam.authn.logout", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.authn"},
 	"me.workspace.website.read":  {Code: "me.workspace.website.read", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
 	"me.workspace.website.write": {Code: "me.workspace.website.write", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
 	"me.analytics.overview.read": {Code: "me.analytics.overview.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.overview"},

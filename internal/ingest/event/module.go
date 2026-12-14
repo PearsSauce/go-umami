@@ -1,0 +1,55 @@
+package event
+
+import (
+	"context"
+	"time"
+
+	"go.uber.org/fx"
+
+	eventcmd "umami-go/internal/ingest/event/application/command"
+	eventdomain "umami-go/internal/ingest/event/domain"
+	eventrepo "umami-go/internal/ingest/event/infrastructure/repository"
+	eventwal "umami-go/internal/ingest/event/infrastructure/wal"
+	eventhttp "umami-go/internal/ingest/event/interfaces/http"
+	eventworker "umami-go/internal/ingest/event/interfaces/worker"
+	"umami-go/shared/infrastructure/config"
+)
+
+// Module 暴露 ingest.event 座唯一装配出口（规范 §2.3）。
+var Module = fx.Module("ingest.event",
+	fx.Provide(
+		eventrepo.NewEventRepo,
+		func(r *eventrepo.EventRepo) eventdomain.EventRepository { return r },
+		func(lc fx.Lifecycle, env config.EnvConfig) (eventdomain.EventBuffer, error) {
+			w, err := eventwal.Open(env.IngestWALPath, eventwal.DefaultMaxBytes)
+			if err != nil {
+				return nil, err
+			}
+			lc.Append(fx.Hook{
+				OnStop: func(context.Context) error { return w.Close() },
+			})
+			return w, nil
+		},
+		eventcmd.NewFlushEvents,
+		func(buf eventdomain.EventBuffer, flushUC *eventcmd.FlushEvents) *eventworker.Flusher {
+			return eventworker.NewFlusher(buf, flushUC, 1000, 500*time.Millisecond)
+		},
+		func(websites eventdomain.WebsiteLookup, buf eventdomain.EventBuffer, env config.EnvConfig) *eventhttp.Handler {
+			return eventhttp.NewHandler(websites, buf, env.IngestSalt)
+		},
+	),
+	fx.Invoke((*eventhttp.Handler).RegisterRoutes),
+	fx.Invoke(func(lc fx.Lifecycle, flusher *eventworker.Flusher) {
+		ctx, cancel := context.WithCancel(context.Background())
+		lc.Append(fx.Hook{
+			OnStart: func(context.Context) error {
+				go flusher.Run(ctx)
+				return nil
+			},
+			OnStop: func(context.Context) error {
+				cancel()
+				return nil
+			},
+		})
+	}),
+)

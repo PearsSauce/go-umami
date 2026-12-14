@@ -10,6 +10,7 @@ import (
 	websitequery "umami-go/internal/workspace/website/application/query"
 	websitedomain "umami-go/internal/workspace/website/domain"
 	"umami-go/shared/common/apperr"
+	"umami-go/shared/infrastructure/http/auth"
 	"umami-go/shared/infrastructure/http/response"
 )
 
@@ -17,18 +18,19 @@ import (
 type Handler struct {
 	create *websitecmd.CreateWebsite
 	list   *websitequery.ListWebsites
+	authMW echo.MiddlewareFunc
 }
 
-func NewHandler(create *websitecmd.CreateWebsite, list *websitequery.ListWebsites) *Handler {
-	return &Handler{create: create, list: list}
+func NewHandler(create *websitecmd.CreateWebsite, list *websitequery.ListWebsites, authMW echo.MiddlewareFunc) *Handler {
+	return &Handler{create: create, list: list, authMW: authMW}
 }
 
 // RegisterRoutes 在座内完成路由与权限码声明，供 cmd/routecheck 静态核对。
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// perm: me.workspace.website.read
-	e.GET("/v1/workspace/website/me", h.List)
+	e.GET("/v1/workspace/website/me", h.List, h.authMW)
 	// perm: me.workspace.website.write
-	e.POST("/v1/workspace/website/me", h.Create)
+	e.POST("/v1/workspace/website/me", h.Create, h.authMW)
 }
 
 type createWebsiteReq struct {
@@ -39,12 +41,12 @@ type createWebsiteReq struct {
 }
 
 func (h *Handler) List(c *echo.Context) error {
-	principalID, ok := c.Get("principal_id").(uuid.UUID)
+	principal, ok := auth.PrincipalFromContext(c)
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
 	items, err := h.list.Handle(c.Request().Context(), websitequery.ListWebsitesInput{
-		UserID: principalID,
+		UserID: principal.ID,
 		Limit:  50,
 	})
 	if err != nil {
@@ -54,7 +56,7 @@ func (h *Handler) List(c *echo.Context) error {
 }
 
 func (h *Handler) Create(c *echo.Context) error {
-	principalID, ok := c.Get("principal_id").(uuid.UUID)
+	principal, ok := auth.PrincipalFromContext(c)
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
@@ -63,7 +65,7 @@ func (h *Handler) Create(c *echo.Context) error {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
 	}
 	site, err := h.create.Handle(c.Request().Context(), websitecmd.CreateWebsiteInput{
-		UserID:         principalID,
+		UserID:         principal.ID,
 		TeamID:         req.TeamID,
 		Name:           req.Name,
 		Domain:         req.Domain,

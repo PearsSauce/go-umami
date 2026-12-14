@@ -15,6 +15,7 @@ import (
 	iamsecurity "umami-go/internal/iam/security"
 	iamteam "umami-go/internal/iam/team"
 	iamuser "umami-go/internal/iam/user"
+	ingestevent "umami-go/internal/ingest/event"
 	platformhealth "umami-go/internal/platform/health"
 	platformsettings "umami-go/internal/platform/settings"
 	workspacewebsite "umami-go/internal/workspace/website"
@@ -31,9 +32,13 @@ var AllModules = fx.Options(
 		NewTransactionManager,
 		NewReplicaTransactionManager,
 		NewEcho,
+		// 跨座窄口适配器（cmd/fx/adapters.go）。
+		NewUserCredentialAdapter,
+		NewAuthMiddleware,
+		NewWebsiteLookupAdapter,
 	),
 
-	// 1. iam 域：用户与团队表为被引用根，必须排在 workspace 之前。
+	// 1. iam 域：用户与团队表为被引用根，必须排在 authn 与 workspace 之前。
 	iamuser.Module,
 	iamteam.Module,
 	iamsecurity.Module,
@@ -42,10 +47,13 @@ var AllModules = fx.Options(
 	// 2. workspace 域：站点引用 iam_users / iam_teams。
 	workspacewebsite.Module,
 
-	// 3. analytics 域：分析与全时区精确 UV 路由。
+	// 3. ingest 域：泳道 1 采集表引用 workspace_websites。
+	ingestevent.Module,
+
+	// 4. analytics 域：分析与全时区精确 UV 路由。
 	analyticsoverview.Module,
 
-	// 4. platform 域：运行配置与健康探针。
+	// 5. platform 域：运行配置与健康探针。
 	platformsettings.Module,
 	platformhealth.Module,
 

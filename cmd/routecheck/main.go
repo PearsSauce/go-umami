@@ -27,12 +27,13 @@ var publicProtocolPaths = map[string]bool{
 }
 
 type routeRecord struct {
-	file   string
-	line   int
-	method string
-	path   string
-	perm   string
-	public bool
+	file        string
+	line        int
+	method      string
+	path        string
+	perm        string
+	public      bool
+	authSurface bool
 }
 
 func main() {
@@ -48,11 +49,17 @@ func main() {
 }
 
 func selfTest() error {
-	bad := []routeRecord{
+	badPerm := []routeRecord{
 		{file: "synthetic.go", line: 10, method: "POST", path: "/v1/workspace/website/me", perm: "iam.user.read"},
 	}
-	if err := validateRoutes(bad); err == nil {
+	if err := validateRoutes(badPerm); err == nil {
 		return fmt.Errorf("expected cross-surface permission mismatch to fail")
+	}
+	badAuthSurface := []routeRecord{
+		{file: "synthetic.go", line: 20, method: "POST", path: "/v1/iam/authn/me/unlisted-login", authSurface: true},
+	}
+	if err := validateRoutes(badAuthSurface); err == nil {
+		return fmt.Errorf("expected unlisted auth-surface credential route to fail")
 	}
 	if !sechttp.IsAuthSurfacePath("/v1/iam/authn/me/login") {
 		return fmt.Errorf("authSurfacePrefixes missing /v1/iam/authn/me/login")
@@ -132,10 +139,13 @@ func extractRoutes(path string) ([]routeRecord, error) {
 			path:   routePath,
 		}
 		if comment, ok := lineComments[line-1]; ok {
-			if strings.HasPrefix(comment, "perm:") {
+			switch {
+			case strings.HasPrefix(comment, "perm:"):
 				rec.perm = strings.TrimSpace(strings.TrimPrefix(comment, "perm:"))
-			} else if strings.HasPrefix(comment, "public-protocol:") {
+			case strings.HasPrefix(comment, "public-protocol:"):
 				rec.public = true
+			case strings.HasPrefix(comment, "auth-surface:"):
+				rec.authSurface = true
 			}
 		}
 		out = append(out, rec)
@@ -155,6 +165,12 @@ func validateRoutes(routes []routeRecord) error {
 		}
 		if !strings.HasPrefix(r.path, "/v1/") {
 			errs = append(errs, fmt.Sprintf("%s:%d: console route %q must start with /v1/<domain>/<seat>", r.file, r.line, r.path))
+			continue
+		}
+		if r.authSurface {
+			if !sechttp.IsAuthSurfacePath(r.path) {
+				errs = append(errs, fmt.Sprintf("%s:%d: auth-surface route %q missing from authSurfacePrefixes", r.file, r.line, r.path))
+			}
 			continue
 		}
 		if r.perm == "" {

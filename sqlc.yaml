@@ -3,6 +3,47 @@ sql:
   - engine: "postgresql"
     schema:
       - "internal/iam/user/infrastructure/repository/migrations"
+    queries:
+      - "internal/iam/user/infrastructure/repository/queries"
+    gen:
+      go:
+        package: "db"
+        out: "internal/iam/user/infrastructure/repository/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+
+  - engine: "postgresql"
+    schema:
+      - "internal/iam/user/infrastructure/repository/migrations"
+      - "internal/iam/authn/infrastructure/repository/migrations"
+    queries:
+      - "internal/iam/authn/infrastructure/repository/queries"
+    gen:
+      go:
+        package: "db"
+        out: "internal/iam/authn/infrastructure/repository/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+
+  - engine: "postgresql"
+    schema:
+      - "internal/iam/user/infrastructure/repository/migrations"
       - "internal/iam/team/infrastructure/repository/migrations"
       - "internal/workspace/website/infrastructure/repository/migrations"
     queries:
@@ -13,8 +54,6 @@ sql:
         out: "internal/workspace/website/infrastructure/repository/db"
         sql_package: "pgx/v5"
         emit_json_tags: true
-        emit_interface: false
-        emit_exact_table_names: false
         emit_empty_slices: true
         overrides:
           - db_type: "uuid"
@@ -22,4 +61,29 @@ sql:
               import: "github.com/google/uuid"
               type: "UUID"
           - db_type: "timestamptz"
+            go_type: "time.Time"
+
+  - engine: "postgresql"
+    schema:
+      - "internal/iam/user/infrastructure/repository/migrations"
+      - "internal/iam/team/infrastructure/repository/migrations"
+      - "internal/workspace/website/infrastructure/repository/migrations"
+      - "internal/ingest/event/infrastructure/repository/migrations"
+    queries:
+      - "internal/ingest/event/infrastructure/repository/queries"
+    gen:
+      go:
+        package: "db"
+        out: "internal/ingest/event/infrastructure/repository/db"
+        sql_package: "pgx/v5"
+        emit_json_tags: true
+        emit_empty_slices: true
+        overrides:
+          - db_type: "uuid"
+            go_type:
+              import: "github.com/google/uuid"
+              type: "UUID"
+          - db_type: "timestamptz"
+            go_type: "time.Time"
+          - db_type: "date"
             go_type: "time.Time"

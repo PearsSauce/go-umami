@@ -1,0 +1,270 @@
+package wal
+
+import (
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"hash/crc32"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+
+	eventdomain "umami-go/internal/ingest/event/domain"
+)
+
+const (
+	// DefaultMaxBytes 对应评估总报告定型的 512 MiB 本地环形 WAL 上限（1,000 万日 PV 可缓冲约 40 分钟）。
+	DefaultMaxBytes int64 = 512 << 20
+	frameHeaderSize       = 8 // 4B length + 4B CRC32-IEEE
+)
+
+type walEntry struct {
+	event eventdomain.NormalizedEvent
+	bytes int64
+}
+
+// RingWAL 实现本地磁盘持久化缓冲，隔离 HTTP 采集入口与数据库写入（规范 §4.3）。
+// 帧格式为 [uint32 len][uint32 crc32][json payload]；当未消费队列清空时自动截断文件回零，
+// 重启时按 CRC 校验逐帧重放恢复未落库事件，超容量上限返回 ErrWALFull 防打爆宿主机磁盘。
+type RingWAL struct {
+	mu          sync.Mutex
+	file        *os.File
+	path        string
+	maxBytes    int64
+	usedBytes int64
+	queue     []walEntry
+	inFlight  int
+}
+
+// Open 打开或创建本地环形 WAL 文件，并恢复上次退出时尚未消费的合法帧。
+func Open(path string, maxBytes int64) (*RingWAL, error) {
+	if maxBytes <= 0 {
+		maxBytes = DefaultMaxBytes
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		return nil, fmt.Errorf("mkdir wal dir: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open wal file: %w", err)
+	}
+	w := &RingWAL{
+		file:     f,
+		path:     path,
+		maxBytes: maxBytes,
+	}
+	if err := w.recover(); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return w, nil
+}
+
+func (w *RingWAL) recover() error {
+	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("seek wal start: %w", err)
+	}
+	var validOffset int64
+	header := make([]byte, frameHeaderSize)
+
+	for {
+		_, err := io.ReadFull(w.file, header)
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
+			break
+		}
+		if err != nil {
+			return fmt.Errorf("read wal header: %w", err)
+		}
+		payloadLen := binary.BigEndian.Uint32(header[:4])
+		expectedCRC := binary.BigEndian.Uint32(header[4:8])
+		if payloadLen == 0 || int64(payloadLen) > w.maxBytes {
+			break
+		}
+		payload := make([]byte, payloadLen)
+		if _, err := io.ReadFull(w.file, payload); err != nil {
+			break
+		}
+		if crc32.ChecksumIEEE(payload) != expectedCRC {
+			// 尾部半写或损坏帧截断丢弃，保留此前已完整落盘的全部帧。
+			break
+		}
+		var ev eventdomain.NormalizedEvent
+		if err := json.Unmarshal(payload, &ev); err != nil {
+			break
+		}
+		frameBytes := int64(frameHeaderSize) + int64(payloadLen)
+		w.queue = append(w.queue, walEntry{event: ev, bytes: frameBytes})
+		w.usedBytes += frameBytes
+		validOffset += frameBytes
+	}
+
+	if err := w.file.Truncate(validOffset); err != nil {
+		return fmt.Errorf("truncate wal tail: %w", err)
+	}
+	if _, err := w.file.Seek(validOffset, io.SeekStart); err != nil {
+		return fmt.Errorf("seek wal tail: %w", err)
+	}
+	return nil
+}
+
+// Append 将一批规范化事件追加到 WAL 文件与内存消费队列；超出 maxBytes 时拒绝写入。
+func (w *RingWAL) Append(events ...eventdomain.NormalizedEvent) error {
+	if len(events) == 0 {
+		return nil
+	}
+	frames := make([][]byte, 0, len(events))
+	var addBytes int64
+	for _, ev := range events {
+		payload, err := json.Marshal(ev)
+		if err != nil {
+			return fmt.Errorf("marshal wal event: %w", err)
+		}
+		frame := make([]byte, frameHeaderSize+len(payload))
+		binary.BigEndian.PutUint32(frame[:4], uint32(len(payload)))
+		binary.BigEndian.PutUint32(frame[4:8], crc32.ChecksumIEEE(payload))
+		copy(frame[frameHeaderSize:], payload)
+		frames = append(frames, frame)
+		addBytes += int64(len(frame))
+	}
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.usedBytes+addBytes > w.maxBytes {
+		return eventdomain.ErrWALFull
+	}
+
+	for i, frame := range frames {
+		if _, err := w.file.Write(frame); err != nil {
+			return fmt.Errorf("write wal frame: %w", err)
+		}
+		w.queue = append(w.queue, walEntry{event: events[i], bytes: int64(len(frame))})
+		w.usedBytes += int64(len(frame))
+	}
+	return nil
+}
+
+// DequeueBatch 取出最多 max 条待落库事件，并在调用方确认落库后通过 ack 释放缓冲。
+// 同一时刻仅允许一组在途批次，避免乱序 ack 造成未落库帧被误截断。
+func (w *RingWAL) DequeueBatch(max int) ([]eventdomain.NormalizedEvent, func() error, error) {
+	if max <= 0 {
+		max = 500
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.inFlight > 0 || len(w.queue) == 0 {
+		return nil, func() error { return nil }, nil
+	}
+
+	n := len(w.queue)
+	if n > max {
+		n = max
+	}
+	out := make([]eventdomain.NormalizedEvent, n)
+	for i := 0; i < n; i++ {
+		out[i] = w.queue[i].event
+	}
+	w.inFlight = n
+
+	acked := false
+	ack := func() error {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if acked {
+			return nil
+		}
+		acked = true
+		var freed int64
+		for i := 0; i < n && i < len(w.queue); i++ {
+			freed += w.queue[i].bytes
+		}
+		w.queue = append([]walEntry(nil), w.queue[n:]...)
+		w.usedBytes -= freed
+		if w.usedBytes < 0 {
+			w.usedBytes = 0
+		}
+		w.inFlight = 0
+		return w.compactLocked()
+	}
+
+	return out, ack, nil
+}
+
+// ReleaseInFlight 在批刷事务失败回滚后解除在途锁定，待下一轮重试落库。
+func (w *RingWAL) ReleaseInFlight() {
+	w.mu.Lock()
+	w.inFlight = 0
+	w.mu.Unlock()
+}
+
+func (w *RingWAL) compactLocked() error {
+	if len(w.queue) == 0 {
+		if err := w.file.Truncate(0); err != nil {
+			return fmt.Errorf("truncate drained wal: %w", err)
+		}
+		if _, err := w.file.Seek(0, io.SeekStart); err != nil {
+			return fmt.Errorf("rewind drained wal: %w", err)
+		}
+		w.usedBytes = 0
+		return nil
+	}
+	// 当文件大小显著大于剩余未消费字节时，重写精简文件避免磁盘无限增长。
+	info, err := w.file.Stat()
+	if err != nil || info.Size() <= w.maxBytes/2 {
+		return nil
+	}
+	tmpPath := w.path + ".compact"
+	tmp, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("open compact wal: %w", err)
+	}
+	var newUsed int64
+	for i := range w.queue {
+		payload, mErr := json.Marshal(w.queue[i].event)
+		if mErr != nil {
+			_ = tmp.Close()
+			return mErr
+		}
+		frame := make([]byte, frameHeaderSize+len(payload))
+		binary.BigEndian.PutUint32(frame[:4], uint32(len(payload)))
+		binary.BigEndian.PutUint32(frame[4:8], crc32.ChecksumIEEE(payload))
+		copy(frame[frameHeaderSize:], payload)
+		if _, wErr := tmp.Write(frame); wErr != nil {
+			_ = tmp.Close()
+			return wErr
+		}
+		w.queue[i].bytes = int64(len(frame))
+		newUsed += int64(len(frame))
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	_ = w.file.Close()
+	if err := os.Rename(tmpPath, w.path); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	w.file = tmp
+	w.usedBytes = newUsed
+	return nil
+}
+
+func (w *RingWAL) PendingCount() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(w.queue)
+}
+
+func (w *RingWAL) Close() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.file == nil {
+		return nil
+	}
+	err := w.file.Close()
+	w.file = nil
+	return err
+}
