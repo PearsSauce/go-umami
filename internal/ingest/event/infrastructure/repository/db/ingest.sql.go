@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const allocateSiteSeqBlock = `-- name: AllocateSiteSeqBlock :one
@@ -32,12 +33,59 @@ func (q *Queries) AllocateSiteSeqBlock(ctx context.Context, arg AllocateSiteSeqB
 	return last_seq, err
 }
 
-const insertBatchWatermark = `-- name: InsertBatchWatermark :exec
+const claimSafeWatermarks = `-- name: ClaimSafeWatermarks :many
+SELECT
+    batch_id, website_id, event_count, min_created_at, max_created_at
+FROM ingest_batch_watermark
+WHERE NOT processed
+  AND commit_xid < pg_snapshot_xmin(pg_current_snapshot())
+ORDER BY commit_xid ASC, batch_id ASC
+LIMIT $1
+FOR UPDATE SKIP LOCKED
+`
+
+type ClaimSafeWatermarksRow struct {
+	BatchID      int64     `json:"batch_id"`
+	WebsiteID    uuid.UUID `json:"website_id"`
+	EventCount   int32     `json:"event_count"`
+	MinCreatedAt time.Time `json:"min_created_at"`
+	MaxCreatedAt time.Time `json:"max_created_at"`
+}
+
+// 仅认领 commit_xid 严格小于当前事务快照最小活跃事务号的已提交批次，消除并发事务未提交导致的跳批（规范 §8.4）。
+func (q *Queries) ClaimSafeWatermarks(ctx context.Context, limit int32) ([]ClaimSafeWatermarksRow, error) {
+	rows, err := q.db.Query(ctx, claimSafeWatermarks, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ClaimSafeWatermarksRow{}
+	for rows.Next() {
+		var i ClaimSafeWatermarksRow
+		if err := rows.Scan(
+			&i.BatchID,
+			&i.WebsiteID,
+			&i.EventCount,
+			&i.MinCreatedAt,
+			&i.MaxCreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const insertBatchWatermark = `-- name: InsertBatchWatermark :one
 INSERT INTO ingest_batch_watermark (
     website_id, event_count, min_created_at, max_created_at
 ) VALUES (
     $1, $2, $3, $4
 )
+RETURNING batch_id
 `
 
 type InsertBatchWatermarkParams struct {
@@ -47,14 +95,16 @@ type InsertBatchWatermarkParams struct {
 	MaxCreatedAt time.Time `json:"max_created_at"`
 }
 
-func (q *Queries) InsertBatchWatermark(ctx context.Context, arg InsertBatchWatermarkParams) error {
-	_, err := q.db.Exec(ctx, insertBatchWatermark,
+func (q *Queries) InsertBatchWatermark(ctx context.Context, arg InsertBatchWatermarkParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertBatchWatermark,
 		arg.WebsiteID,
 		arg.EventCount,
 		arg.MinCreatedAt,
 		arg.MaxCreatedAt,
 	)
-	return err
+	var batch_id int64
+	err := row.Scan(&batch_id)
+	return batch_id, err
 }
 
 const insertSessionSeqNoOp = `-- name: InsertSessionSeqNoOp :exec
@@ -83,6 +133,74 @@ func (q *Queries) InsertSessionSeqNoOp(ctx context.Context, arg InsertSessionSeq
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listEventsByBatchIDs = `-- name: ListEventsByBatchIDs :many
+SELECT
+    event_id, website_id, session_seq, visit_id, event_type,
+    url_path, referrer_domain, country, browser, os, device,
+    utm_source, event_name, created_at
+FROM ingest_website_events
+WHERE website_id = $1
+  AND batch_id = ANY($2::bigint[])
+ORDER BY created_at ASC
+`
+
+type ListEventsByBatchIDsParams struct {
+	WebsiteID uuid.UUID `json:"website_id"`
+	Column2   []int64   `json:"column_2"`
+}
+
+type ListEventsByBatchIDsRow struct {
+	EventID        uuid.UUID   `json:"event_id"`
+	WebsiteID      uuid.UUID   `json:"website_id"`
+	SessionSeq     int32       `json:"session_seq"`
+	VisitID        uuid.UUID   `json:"visit_id"`
+	EventType      int16       `json:"event_type"`
+	UrlPath        string      `json:"url_path"`
+	ReferrerDomain pgtype.Text `json:"referrer_domain"`
+	Country        pgtype.Text `json:"country"`
+	Browser        string      `json:"browser"`
+	Os             string      `json:"os"`
+	Device         string      `json:"device"`
+	UtmSource      pgtype.Text `json:"utm_source"`
+	EventName      pgtype.Text `json:"event_name"`
+	CreatedAt      time.Time   `json:"created_at"`
+}
+
+func (q *Queries) ListEventsByBatchIDs(ctx context.Context, arg ListEventsByBatchIDsParams) ([]ListEventsByBatchIDsRow, error) {
+	rows, err := q.db.Query(ctx, listEventsByBatchIDs, arg.WebsiteID, arg.Column2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListEventsByBatchIDsRow{}
+	for rows.Next() {
+		var i ListEventsByBatchIDsRow
+		if err := rows.Scan(
+			&i.EventID,
+			&i.WebsiteID,
+			&i.SessionSeq,
+			&i.VisitID,
+			&i.EventType,
+			&i.UrlPath,
+			&i.ReferrerDomain,
+			&i.Country,
+			&i.Browser,
+			&i.Os,
+			&i.Device,
+			&i.UtmSource,
+			&i.EventName,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lookupSessionSeqBatch = `-- name: LookupSessionSeqBatch :many
@@ -123,4 +241,15 @@ func (q *Queries) LookupSessionSeqBatch(ctx context.Context, arg LookupSessionSe
 		return nil, err
 	}
 	return items, nil
+}
+
+const markWatermarksProcessed = `-- name: MarkWatermarksProcessed :exec
+UPDATE ingest_batch_watermark
+SET processed = TRUE
+WHERE batch_id = ANY($1::bigint[])
+`
+
+func (q *Queries) MarkWatermarksProcessed(ctx context.Context, dollar_1 []int64) error {
+	_, err := q.db.Exec(ctx, markWatermarksProcessed, dollar_1)
+	return err
 }

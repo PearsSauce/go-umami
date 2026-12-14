@@ -12,7 +12,7 @@ import (
 )
 
 // FlushEvents 为泳道 1 后台批刷写用例：
-// 整批事件在单条 database.RunTx 内原子完成 session_seq 解析、CopyFrom 落库与 xid8 水位登记（规范 §4.3）。
+// 整批事件在单条 database.RunTx 内原子完成 session_seq 解析、xid8 水位登记与带 batch_id 归属的 CopyFrom 落库（规范 §4.3）。
 type FlushEvents struct {
 	txMgr database.TransactionManager
 	repo  eventdomain.EventRepository
@@ -82,17 +82,21 @@ func (uc *FlushEvents) Handle(ctx context.Context, events []eventdomain.Normaliz
 			}
 		}
 
-		n, err := uc.repo.CopyEvents(txCtx, enriched)
+		// 先按站登记 xid8 水位拿到 batch_id，再随 CopyFrom 写入事件表，保证下游 rollup 零重复累加。
+		batchIDs := make(map[uuid.UUID]int64, len(bounds))
+		for siteID, b := range bounds {
+			batchID, err := uc.repo.RecordBatchWatermark(txCtx, siteID, b.count, b.minAt, b.maxAt)
+			if err != nil {
+				return fmt.Errorf("record watermark for site %s: %w", siteID, err)
+			}
+			batchIDs[siteID] = batchID
+		}
+
+		n, err := uc.repo.CopyEvents(txCtx, enriched, batchIDs)
 		if err != nil {
 			return fmt.Errorf("copy events: %w", err)
 		}
 		copied = n
-
-		for siteID, b := range bounds {
-			if err := uc.repo.RecordBatchWatermark(txCtx, siteID, b.count, b.minAt, b.maxAt); err != nil {
-				return fmt.Errorf("record watermark for site %s: %w", siteID, err)
-			}
-		}
 		return nil
 	}); err != nil {
 		return 0, err

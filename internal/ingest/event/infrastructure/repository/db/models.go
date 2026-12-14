@@ -87,6 +87,7 @@ type IngestWebsiteEvent struct {
 	EventName      pgtype.Text `json:"event_name"`
 	Props          []byte      `json:"props"`
 	CreatedAt      time.Time   `json:"created_at"`
+	BatchID        int64       `json:"batch_id"`
 }
 
 type WorkspaceWebsite struct {

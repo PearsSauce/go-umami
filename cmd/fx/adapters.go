@@ -9,6 +9,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 
+	overviewdomain "umami-go/internal/analytics/overview/domain"
+	rollupdomain "umami-go/internal/analytics/rollup/domain"
 	authndomain "umami-go/internal/iam/authn/domain"
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
 	userdomain "umami-go/internal/iam/user/domain"
@@ -126,4 +128,105 @@ func (a *websiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.
 	}
 	a.mu.Unlock()
 	return exists, nil
+}
+
+type ingestBatchSourceAdapter struct {
+	reader eventdomain.WatermarkReader
+}
+
+// NewIngestBatchSourceAdapter 将 ingest.event 水位读取契约绑定至 analytics.rollup 消费方窄口。
+func NewIngestBatchSourceAdapter(reader eventdomain.WatermarkReader) rollupdomain.IngestBatchSource {
+	return &ingestBatchSourceAdapter{reader: reader}
+}
+
+func (a *ingestBatchSourceAdapter) ClaimSafeWatermarks(ctx context.Context, limit int32) ([]rollupdomain.SafeBatchWatermark, error) {
+	rows, err := a.reader.ClaimSafeWatermarks(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]rollupdomain.SafeBatchWatermark, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rollupdomain.SafeBatchWatermark{
+			BatchID:      r.BatchID,
+			WebsiteID:    r.WebsiteID,
+			EventCount:   r.EventCount,
+			MinCreatedAt: r.MinCreatedAt,
+			MaxCreatedAt: r.MaxCreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (a *ingestBatchSourceAdapter) ListEventsByBatchIDs(ctx context.Context, websiteID uuid.UUID, batchIDs []int64) ([]rollupdomain.SourceEvent, error) {
+	rows, err := a.reader.ListEventsByBatchIDs(ctx, websiteID, batchIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]rollupdomain.SourceEvent, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, rollupdomain.SourceEvent{
+			EventID:        r.EventID,
+			WebsiteID:      r.WebsiteID,
+			SessionSeq:     r.SessionSeq,
+			VisitID:        r.VisitID,
+			EventType:      r.EventType,
+			URLPath:        r.URLPath,
+			ReferrerDomain: r.ReferrerDomain,
+			Country:        r.Country,
+			Browser:        r.Browser,
+			OS:             r.OS,
+			Device:         r.Device,
+			UTMSource:      r.UTMSource,
+			EventName:      r.EventName,
+			CreatedAt:      r.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (a *ingestBatchSourceAdapter) MarkWatermarksProcessed(ctx context.Context, batchIDs []int64) error {
+	return a.reader.MarkWatermarksProcessed(ctx, batchIDs)
+}
+
+type websiteTimezoneAdapter struct {
+	sites websitedomain.Repository
+}
+
+// NewWebsiteTimezoneAdapter 将 workspace.website 绑定至 analytics.rollup 时区窄口。
+func NewWebsiteTimezoneAdapter(sites websitedomain.Repository) rollupdomain.WebsiteTimezoneReader {
+	return &websiteTimezoneAdapter{sites: sites}
+}
+
+func (a *websiteTimezoneAdapter) GetReportTimezone(ctx context.Context, websiteID uuid.UUID) (string, error) {
+	site, err := a.sites.FindByID(ctx, websiteID)
+	if err != nil {
+		return "", err
+	}
+	return site.ReportTimezone, nil
+}
+
+type websiteAccessAdapter struct {
+	sites websitedomain.Repository
+}
+
+// NewWebsiteAccessAdapter 将 workspace.website 绑定至 analytics.overview 多租户鉴权窄口。
+func NewWebsiteAccessAdapter(sites websitedomain.Repository) overviewdomain.WebsiteAccessReader {
+	return &websiteAccessAdapter{sites: sites}
+}
+
+func (a *websiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (overviewdomain.WebsiteScope, error) {
+	site, err := a.sites.FindByID(ctx, websiteID)
+	if err != nil {
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteNotFound
+		}
+		return overviewdomain.WebsiteScope{}, err
+	}
+	if site.UserID != principalID {
+		return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
+	}
+	return overviewdomain.WebsiteScope{
+		WebsiteID:      site.ID,
+		ReportTimezone: site.ReportTimezone,
+	}, nil
 }

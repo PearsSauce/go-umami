@@ -15,7 +15,7 @@ import (
 	"umami-go/shared/infrastructure/database"
 )
 
-// EventRepo 实现泳道 1 批刷仓储，每个方法首行通过 inTx(ctx) 取事务守卫（规范 §4.2）。
+// EventRepo 实现泳道 1 批刷与安全水位交接仓储，每个方法首行通过 inTx(ctx) 取事务守卫（规范 §4.2）。
 type EventRepo struct{}
 
 func NewEventRepo() *EventRepo {
@@ -88,7 +88,6 @@ func (r *EventRepo) ResolveSessionSeqs(ctx context.Context, keys []eventdomain.S
 			continue
 		}
 
-		// 一次预申请连续 32 位整段，单次更新计数器行，避免逐条竞争。
 		endSeq, err := q.AllocateSiteSeqBlock(ctx, db.AllocateSiteSeqBlockParams{
 			WebsiteID: gk.websiteID,
 			LastSeq:   int32(len(missing)),
@@ -110,7 +109,6 @@ func (r *EventRepo) ResolveSessionSeqs(ctx context.Context, keys []eventdomain.S
 			}
 		}
 
-		// 回查最终权威序号，消除与其它并发 Flusher 撞车时的双号可能。
 		resolved, err := q.LookupSessionSeqBatch(ctx, db.LookupSessionSeqBatchParams{
 			SaltPeriod: gk.saltPeriod,
 			WebsiteID:  gk.websiteID,
@@ -131,8 +129,8 @@ func (r *EventRepo) ResolveSessionSeqs(ctx context.Context, keys []eventdomain.S
 	return result, nil
 }
 
-// CopyEvents 通过 pgx CopyFrom 协议在事务内批量写入核心事件表。
-func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.NormalizedEvent) (int64, error) {
+// CopyEvents 通过 pgx CopyFrom 协议在事务内批量写入核心事件表，并打上权威 batch_id 归属。
+func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.NormalizedEvent, batchIDs map[uuid.UUID]int64) (int64, error) {
 	_, tx, err := inTx(ctx)
 	if err != nil {
 		return 0, err
@@ -173,6 +171,7 @@ func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.Normali
 			nullableString(ev.EventName),
 			propsVal,
 			ev.CreatedAt,
+			batchIDs[ev.WebsiteID],
 		})
 	}
 
@@ -181,7 +180,7 @@ func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.Normali
 		"event_type", "url_path", "url_query", "referrer_path", "referrer_query",
 		"referrer_domain", "page_title", "hostname", "browser", "os",
 		"device", "screen", "language", "country", "utm_source",
-		"utm_medium", "utm_campaign", "event_name", "props", "created_at",
+		"utm_medium", "utm_campaign", "event_name", "props", "created_at", "batch_id",
 	}
 	n, err := tx.CopyFrom(ctx, pgx.Identifier{"ingest_website_events"}, cols, pgx.CopyFromRows(rows))
 	if err != nil {
@@ -190,18 +189,86 @@ func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.Normali
 	return n, nil
 }
 
-func (r *EventRepo) RecordBatchWatermark(ctx context.Context, websiteID uuid.UUID, count int32, minAt, maxAt time.Time) error {
+func (r *EventRepo) RecordBatchWatermark(ctx context.Context, websiteID uuid.UUID, count int32, minAt, maxAt time.Time) (int64, error) {
 	q, _, err := inTx(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if err := q.InsertBatchWatermark(ctx, db.InsertBatchWatermarkParams{
+	batchID, err := q.InsertBatchWatermark(ctx, db.InsertBatchWatermarkParams{
 		WebsiteID:    websiteID,
 		EventCount:   count,
 		MinCreatedAt: minAt,
 		MaxCreatedAt: maxAt,
-	}); err != nil {
-		return fmt.Errorf("insert batch watermark: %w", err)
+	})
+	if err != nil {
+		return 0, fmt.Errorf("insert batch watermark: %w", err)
+	}
+	return batchID, nil
+}
+
+func (r *EventRepo) ClaimSafeWatermarks(ctx context.Context, limit int32) ([]eventdomain.SafeWatermark, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ClaimSafeWatermarks(ctx, limit)
+	if err != nil {
+		return nil, fmt.Errorf("claim safe watermarks: %w", err)
+	}
+	out := make([]eventdomain.SafeWatermark, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, eventdomain.SafeWatermark{
+			BatchID:      row.BatchID,
+			WebsiteID:    row.WebsiteID,
+			EventCount:   row.EventCount,
+			MinCreatedAt: row.MinCreatedAt,
+			MaxCreatedAt: row.MaxCreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (r *EventRepo) ListEventsByBatchIDs(ctx context.Context, websiteID uuid.UUID, batchIDs []int64) ([]eventdomain.RollupSourceEvent, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListEventsByBatchIDs(ctx, db.ListEventsByBatchIDsParams{
+		WebsiteID: websiteID,
+		Column2:   batchIDs,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list events by batch ids: %w", err)
+	}
+	out := make([]eventdomain.RollupSourceEvent, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, eventdomain.RollupSourceEvent{
+			EventID:        row.EventID,
+			WebsiteID:      row.WebsiteID,
+			SessionSeq:     row.SessionSeq,
+			VisitID:        row.VisitID,
+			EventType:      row.EventType,
+			URLPath:        row.UrlPath,
+			ReferrerDomain: row.ReferrerDomain.String,
+			Country:        row.Country.String,
+			Browser:        row.Browser,
+			OS:             row.Os,
+			Device:         row.Device,
+			UTMSource:      row.UtmSource.String,
+			EventName:      row.EventName.String,
+			CreatedAt:      row.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (r *EventRepo) MarkWatermarksProcessed(ctx context.Context, batchIDs []int64) error {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.MarkWatermarksProcessed(ctx, batchIDs); err != nil {
+		return fmt.Errorf("mark watermarks processed: %w", err)
 	}
 	return nil
 }

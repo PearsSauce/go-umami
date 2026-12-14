@@ -1,10 +1,10 @@
 openapi: 3.1.0
 info:
   title: Umami Analytics API
-  version: 0.1.0
+  version: 0.2.0
   description: >
     控制台端点遵循 /v1/<域>/<座>/{admin|me}/... 面分离与 200 业务本体响应约定；
-    公开采集端点（/api/send 等）归属公开协议面。
+    公开采集端点（/api/send、/api/batch 等）归属公开协议面。
 paths:
   /v1/health/drain:
     get:
@@ -25,6 +25,27 @@ paths:
                   database:
                     type: string
                     enum: [up, down]
+  /v1/iam/authn/me/login:
+    post:
+      operationId: loginMe
+      summary: 口令登录并签发 ES256 访问令牌与续签令牌
+      responses:
+        "200":
+          description: 登录结果
+  /v1/iam/authn/me/refresh:
+    post:
+      operationId: refreshMe
+      summary: 原子 CAS 轮换续签令牌（检测重放立即撤销全会话）
+      responses:
+        "200":
+          description: 新令牌对
+  /v1/iam/authn/me/logout:
+    post:
+      operationId: logoutMe
+      summary: 吊销当前会话
+      responses:
+        "200":
+          description: 登出结果
   /v1/workspace/website/me:
     get:
       operationId: listMyWebsites
@@ -32,36 +53,104 @@ paths:
       responses:
         "200":
           description: 站点列表
+    post:
+      operationId: createMyWebsite
+      summary: 创建站点并设定主报表时区
+      responses:
+        "200":
+          description: 新建站点本体
+  /v1/analytics/overview/me/{website_id}/stats:
+    get:
+      operationId: getOverviewStats
+      summary: 查询全时区 100% 精确 UV 与大盘汇总（自动路由位图/小时拼接/Hypercore）
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: start_at
+          in: query
+          schema:
+            type: string
+        - name: end_at
+          in: query
+          schema:
+            type: string
+        - name: tz
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 大盘概览结果
           content:
             application/json:
               schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items:
-                      $ref: "#/components/schemas/Website"
+                $ref: "#/components/schemas/OverviewStats"
+  /v1/analytics/overview/me/{website_id}/timeseries:
+    get:
+      operationId: getOverviewTimeSeries
+      summary: 查询按目标时区自然日切分的 PV 与 100% 精确 UV 时序
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 按日时序
+  /v1/analytics/overview/me/{website_id}/active:
+    get:
+      operationId: getActiveVisitors
+      summary: 查询近 30 分钟实时活跃精确访客数
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 实时活跃访客数
+  /api/send:
+    post:
+      operationId: ingestSend
+      summary: 公开采集单条事件（64 KiB 上限，写本地环形 WAL 立即返回）
+      responses:
+        "200":
+          description: 受理结果
+  /api/batch:
+    post:
+      operationId: ingestBatch
+      summary: 公开批量采集事件（512 KiB 上限，最多 100 条）
+      responses:
+        "200":
+          description: 批量受理结果
 components:
   schemas:
-    Website:
+    OverviewStats:
       type: object
-      required: [id, name, domain, report_timezone, created_at]
+      required: [website_id, timezone, route_used, pageviews, events, visitors]
       properties:
-        id:
+        website_id:
           type: string
           format: uuid
-        name:
+        timezone:
           type: string
-        domain:
+        route_used:
           type: string
-        report_timezone:
-          type: string
-        share_id:
-          type: string
-        created_at:
-          type: string
-          format: date-time
+          enum: [site_tz_bitmap, utc_hourly_splice, hypercore_exact]
+        pageviews:
+          type: integer
+        events:
+          type: integer
+        visitors:
+          type: integer
     ErrorResponse:
       type: object
       required: [code, message, request_id]

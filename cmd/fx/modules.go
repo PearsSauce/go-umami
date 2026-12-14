@@ -11,6 +11,7 @@ import (
 	"go.uber.org/fx"
 
 	analyticsoverview "umami-go/internal/analytics/overview"
+	analyticsrollup "umami-go/internal/analytics/rollup"
 	iamauthn "umami-go/internal/iam/authn"
 	iamsecurity "umami-go/internal/iam/security"
 	iamteam "umami-go/internal/iam/team"
@@ -36,6 +37,9 @@ var AllModules = fx.Options(
 		NewUserCredentialAdapter,
 		NewAuthMiddleware,
 		NewWebsiteLookupAdapter,
+		NewIngestBatchSourceAdapter,
+		NewWebsiteTimezoneAdapter,
+		NewWebsiteAccessAdapter,
 	),
 
 	// 1. iam 域：用户与团队表为被引用根，必须排在 authn 与 workspace 之前。
@@ -50,7 +54,8 @@ var AllModules = fx.Options(
 	// 3. ingest 域：泳道 1 采集表引用 workspace_websites。
 	ingestevent.Module,
 
-	// 4. analytics 域：分析与全时区精确 UV 路由。
+	// 4. analytics 域：rollup 汇总表引用 workspace_websites 并消费 ingest 水位；overview 只读查询其产出。
+	analyticsrollup.Module,
 	analyticsoverview.Module,
 
 	// 5. platform 域：运行配置与健康探针。
