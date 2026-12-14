@@ -15,6 +15,7 @@ import (
 	iamapikey "umami-go/internal/iam/apikey"
 	iamauthn "umami-go/internal/iam/authn"
 	authndomain "umami-go/internal/iam/authn/domain"
+	iamsecurity "umami-go/internal/iam/security"
 	iamteam "umami-go/internal/iam/team"
 	iamuser "umami-go/internal/iam/user"
 	userdomain "umami-go/internal/iam/user/domain"
@@ -38,6 +39,7 @@ func OrderedSeatMigrations() []database.SeatMigrations {
 	return []database.SeatMigrations{
 		{Seat: "iam.user", FS: iamuser.Migrations},
 		{Seat: "iam.team", FS: iamteam.Migrations},
+		{Seat: "iam.security", FS: iamsecurity.Migrations},
 		{Seat: "iam.authn", FS: iamauthn.Migrations},
 		{Seat: "iam.apikey", FS: iamapikey.Migrations},
 		{Seat: "workspace.website", FS: workspacewebsite.Migrations},

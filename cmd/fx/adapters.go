@@ -18,12 +18,14 @@ import (
 	apikeydomain "umami-go/internal/iam/apikey/domain"
 	authndomain "umami-go/internal/iam/authn/domain"
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
+	secdomain "umami-go/internal/iam/security/domain"
 	teamdomain "umami-go/internal/iam/team/domain"
 	userdomain "umami-go/internal/iam/user/domain"
 	eventdomain "umami-go/internal/ingest/event/domain"
 	recordingdomain "umami-go/internal/ingest/recording/domain"
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
+	settingsdomain "umami-go/internal/platform/settings/domain"
 	webembeddomain "umami-go/internal/platform/webembed/domain"
 	boarddomain "umami-go/internal/workspace/board/domain"
 	linkdomain "umami-go/internal/workspace/link/domain"
@@ -727,4 +729,35 @@ func (a *experienceErrorIssueStatusAdapter) SetIssueStatus(
 		LastURLPath:     issue.LastURLPath,
 		LastRelease:     issue.LastRelease,
 	}, nil
+}
+
+type settingsStepUpVerifierAdapter struct {
+	repo secdomain.Repository
+}
+
+// NewSettingsStepUpVerifierAdapter 将 iam.security 的 2FA 状态与一次性票消费绑定至 platform.settings 窄口。
+func NewSettingsStepUpVerifierAdapter(repo secdomain.Repository) settingsdomain.StepUpVerifier {
+	return &settingsStepUpVerifierAdapter{repo: repo}
+}
+
+func (a *settingsStepUpVerifierAdapter) HasActive2FA(ctx context.Context, userID uuid.UUID) (bool, error) {
+	rec, err := a.repo.FindTOTPByUser(ctx, userID)
+	if err != nil {
+		if errors.Is(err, secdomain.ErrTOTPNotEnrolled) {
+			return false, nil
+		}
+		return false, err
+	}
+	return rec.Enabled, nil
+}
+
+func (a *settingsStepUpVerifierAdapter) ConsumeStepUp(ctx context.Context, userID uuid.UUID, scene, rawTicket string, now time.Time) (bool, error) {
+	if strings.TrimSpace(rawTicket) == "" {
+		return false, nil
+	}
+	affected, err := a.repo.ConsumeStepUpTicket(ctx, userID, scene, secdomain.HashToken(rawTicket), now)
+	if err != nil {
+		return false, err
+	}
+	return affected > 0, nil
 }

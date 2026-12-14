@@ -65,6 +65,7 @@ var AllModules = fx.Options(
 		NewExperienceErrorIssueStatusAdapter,
 		NewShareSiteAccessAdapter,
 		NewWebembedShareReaderAdapter,
+		NewSettingsStepUpVerifierAdapter,
 	),
 
 	// 1. iam 域：用户与团队表为被引用根，必须排在 authn、apikey 与 workspace 之前。

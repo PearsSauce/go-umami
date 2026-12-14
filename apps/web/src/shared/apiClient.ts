@@ -394,6 +394,48 @@ export interface WorkspaceBoardItem {
   updated_at: string;
 }
 
+export interface Security2FAStatus {
+  enabled: boolean;
+  enrolled: boolean;
+  remaining_recovery_codes: number;
+  available_step_up_methods: string[];
+}
+
+export interface TOTPEnrollmentResponse {
+  secret: string;
+  otpauth_uri: string;
+  issuer: string;
+  period: number;
+  digits: number;
+}
+
+export interface TOTPEnableResponse {
+  enabled: boolean;
+  recovery_codes: string[];
+}
+
+export interface StepUpTicketResponse {
+  ticket: string;
+  scene: string;
+  method: string;
+  expires_at: string;
+}
+
+export interface PlatformRuntimeSettings {
+  allow_public_registration: boolean;
+  default_data_retention_days: number;
+  max_events_per_minute_per_site: number;
+  replay_sample_rate: number;
+  allowed_webhook_domains: string[];
+  require_step_up_for_admin_writes: boolean;
+  updated_at?: string;
+}
+
+export interface PlatformSettingsResponse {
+  settings: PlatformRuntimeSettings;
+  refresh_interval_seconds: number;
+}
+
 async function requestJson<T>(url: string, init: RequestInit = {}, token?: string): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -878,6 +920,101 @@ export function updateWorkspaceBoard(
 
 export function deleteWorkspaceBoard(token: string, websiteId: string, boardId: string): Promise<{ ok: boolean }> {
   return requestJson<{ ok: boolean }>(`/v1/workspace/board/me/${websiteId}/${boardId}`, { method: "DELETE" }, token);
+}
+
+export function getSecurity2FAStatus(token: string): Promise<Security2FAStatus> {
+  return requestJson<Security2FAStatus>("/v1/iam/security/me/2fa/status", {}, token);
+}
+
+export function enrollSecurityTOTP(token: string, account?: string): Promise<TOTPEnrollmentResponse> {
+  return requestJson<TOTPEnrollmentResponse>(
+    "/v1/iam/security/me/2fa/enroll",
+    {
+      method: "POST",
+      body: JSON.stringify({ account: account || "" }),
+    },
+    token,
+  );
+}
+
+export function enableSecurityTOTP(token: string, code: string): Promise<TOTPEnableResponse> {
+  return requestJson<TOTPEnableResponse>(
+    "/v1/iam/security/me/2fa/enable",
+    {
+      method: "POST",
+      body: JSON.stringify({ code }),
+    },
+    token,
+  );
+}
+
+export function verifySecurityFactor(
+  token: string,
+  method: "totp" | "recovery_code",
+  code: string,
+): Promise<{ verified: boolean; method: string }> {
+  return requestJson<{ verified: boolean; method: string }>(
+    "/v1/iam/security/me/2fa/verify",
+    {
+      method: "POST",
+      body: JSON.stringify({ method, code }),
+    },
+    token,
+  );
+}
+
+export function issueStepUpTicket(
+  token: string,
+  payload: { scene: string; method: "totp" | "recovery_code"; code: string },
+): Promise<StepUpTicketResponse> {
+  return requestJson<StepUpTicketResponse>(
+    "/v1/iam/security/me/step-up",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function disableSecurityTOTP(token: string, stepUpTicket: string): Promise<{ enabled: boolean }> {
+  return requestJson<{ enabled: boolean }>(
+    "/v1/iam/security/me/2fa/disable",
+    {
+      method: "POST",
+      headers: {
+        "X-Umami-Confirm": "me.iam.security.write",
+        "X-Umami-Step-Up": stepUpTicket,
+      },
+    },
+    token,
+  );
+}
+
+export function getPlatformSettings(token: string): Promise<PlatformSettingsResponse> {
+  return requestJson<PlatformSettingsResponse>("/v1/platform/settings/admin", {}, token);
+}
+
+export function updatePlatformSettings(
+  token: string,
+  settings: PlatformRuntimeSettings,
+  stepUpTicket?: string,
+): Promise<PlatformSettingsResponse> {
+  const headers: Record<string, string> = {
+    "X-Umami-Confirm": "platform.settings.write",
+  };
+  if (stepUpTicket && stepUpTicket.trim() !== "") {
+    headers["X-Umami-Step-Up"] = stepUpTicket.trim();
+  }
+  return requestJson<PlatformSettingsResponse>(
+    "/v1/platform/settings/admin",
+    {
+      method: "PATCH",
+      headers,
+      body: JSON.stringify(settings),
+    },
+    token,
+  );
 }
 
 export function fetchSharedOverview(

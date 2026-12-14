@@ -17,6 +17,7 @@ type EnvConfig struct {
 	BlobStoreDir        string
 	IngestWALPath       string
 	IngestSalt          string
+	FieldEncryptionKey  string
 	ReplaySandboxOrigin string
 	CORSAllowedOrigins  []string
 }
@@ -39,6 +40,10 @@ func LoadEnv() EnvConfig {
 	if ingestSalt == "" {
 		ingestSalt = "umami-dev-salt"
 	}
+	fieldKey := os.Getenv("FIELD_ENCRYPTION_KEY")
+	if fieldKey == "" {
+		fieldKey = "umami-dev-field-encryption-key-change-in-prod"
+	}
 	var origins []string
 	if raw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); raw != "" {
 		for _, item := range strings.Split(raw, ",") {
@@ -54,6 +59,7 @@ func LoadEnv() EnvConfig {
 		BlobStoreDir:        blobDir,
 		IngestWALPath:       walPath,
 		IngestSalt:          ingestSalt,
+		FieldEncryptionKey:  fieldKey,
 		ReplaySandboxOrigin: os.Getenv("REPLAY_SANDBOX_ORIGIN"),
 		CORSAllowedOrigins:  origins,
 	}

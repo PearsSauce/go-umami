@@ -19,6 +19,7 @@ import {
   type OverviewStats,
   sendLiveBeaconEvent,
   type SessionSummaryItem,
+  type StepUpTicketResponse,
   type TimeSeriesPoint,
   updateWebsiteShare,
   type WebsiteItem,
@@ -66,6 +67,18 @@ const BoardBuilder = lazy(() =>
   })),
 );
 
+const SecurityCenter = lazy(() =>
+  import("../../iam/security/SecurityCenter").then((m) => ({
+    default: m.SecurityCenter,
+  })),
+);
+
+const PlatformSettingsPanel = lazy(() =>
+  import("../../platform/settings/PlatformSettingsPanel").then((m) => ({
+    default: m.PlatformSettingsPanel,
+  })),
+);
+
 const TIMEZONE_OPTIONS = [
   { id: "Asia/Shanghai", label: "Asia/Shanghai (主时区)" },
   { id: "America/New_York", label: "America/New_York (跨整点/DST)" },
@@ -100,8 +113,9 @@ export function LiveDashboard() {
   const [principalId, setPrincipalId] = useState<string>("");
   const [sessionNo, setSessionNo] = useState<string>("");
   const [workspaceView, setWorkspaceView] = useState<
-    "analytics" | "reports" | "experience" | "segments" | "links" | "boards" | "teams" | "apikeys"
+    "analytics" | "reports" | "experience" | "segments" | "links" | "boards" | "teams" | "apikeys" | "security" | "settings"
   >("analytics");
+  const [latestStepUp, setLatestStepUp] = useState<StepUpTicketResponse | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -377,6 +391,20 @@ export function LiveDashboard() {
           >
             开放 API Key（apikey）
           </Button>
+          <Button
+            size="sm"
+            variant={workspaceView === "security" ? "primary" : "secondary"}
+            onPress={() => setWorkspaceView("security")}
+          >
+            安全中心（2FA / Step-Up）
+          </Button>
+          <Button
+            size="sm"
+            variant={workspaceView === "settings" ? "primary" : "secondary"}
+            onPress={() => setWorkspaceView("settings")}
+          >
+            平台配置（settings）
+          </Button>
         </div>
         <div className="flex items-center gap-2">
           <Chip color="default" variant="secondary" size="sm">
@@ -388,7 +416,31 @@ export function LiveDashboard() {
         </div>
       </div>
 
-      {workspaceView === "teams" ? (
+      {workspaceView === "security" ? (
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-border p-8 text-center text-sm text-muted">
+              正在按需加载账户安全中心（2FA / Step-Up）...
+            </div>
+          }
+        >
+          <SecurityCenter
+            token={token}
+            username={username}
+            onStepUpIssued={(ticket) => setLatestStepUp(ticket)}
+          />
+        </Suspense>
+      ) : workspaceView === "settings" ? (
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-border p-8 text-center text-sm text-muted">
+              正在按需加载平台运行配置管理面板...
+            </div>
+          }
+        >
+          <PlatformSettingsPanel token={token} latestStepUp={latestStepUp} />
+        </Suspense>
+      ) : workspaceView === "teams" ? (
         <Suspense
           fallback={
             <div className="rounded-xl border border-border p-8 text-center text-sm text-muted">

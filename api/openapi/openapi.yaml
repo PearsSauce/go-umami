@@ -545,6 +545,61 @@ paths:
       responses:
         "200":
           description: 删除成功
+  /v1/iam/security/me/2fa/status:
+    get:
+      operationId: getSecurity2FAStatus
+      summary: 查询当前账号 2FA 启用状态、剩余恢复码数与实时动态可用 Step-Up 方式（不含密码）
+      responses:
+        "200":
+          description: 2FA 与 Step-Up 状态
+  /v1/iam/security/me/2fa/enroll:
+    post:
+      operationId: enrollSecurityTOTP
+      summary: 发起 RFC 6238 HMAC-SHA256 TOTP 密钥注册（落库采用 AES-256-GCM 密文存储）
+      responses:
+        "200":
+          description: 一次性明文密钥与 otpauth URI
+  /v1/iam/security/me/2fa/enable:
+    post:
+      operationId: enableSecurityTOTP
+      summary: 核验 6 位 TOTP 验证码激活 2FA 并一次性返回 8 组恢复码
+      responses:
+        "200":
+          description: 激活状态与一次性恢复码清单
+  /v1/iam/security/me/2fa/disable:
+    post:
+      operationId: disableSecurityTOTP
+      summary: 核验 X-Umami-Confirm 与 X-Umami-Step-Up 一次性票据后停用 2FA
+      responses:
+        "200":
+          description: 已停用
+  /v1/iam/security/me/2fa/verify:
+    post:
+      operationId: verifySecurityFactor
+      summary: 独立核验 TOTP 或一次性恢复码（纳入 authSurfacePrefixes 限流保护，失败降级 400）
+      responses:
+        "200":
+          description: 核验通过
+  /v1/iam/security/me/step-up:
+    post:
+      operationId: issueStepUpTicket
+      summary: 核验 TOTP 或恢复码签发 5 分钟一次性场景票据（严禁使用密码）
+      responses:
+        "200":
+          description: 一次性 X-Umami-Step-Up 票据
+  /v1/platform/settings/admin:
+    get:
+      operationId: getPlatformRuntimeSettings
+      summary: 读取管理员动态运行配置快照（支持保存即刷新 + 15 秒周期复读）
+      responses:
+        "200":
+          description: 运行配置与刷新周期
+    patch:
+      operationId: updatePlatformRuntimeSettings
+      summary: 保存平台运行配置（强制校验 X-Umami-Confirm 与可选/强制 X-Umami-Step-Up）
+      responses:
+        "200":
+          description: 更新并即时刷新的运行配置
 components:
   schemas:
     OverviewStats:
