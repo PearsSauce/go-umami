@@ -4,7 +4,7 @@ GOPATH_BIN := $(shell go env GOPATH)/bin
 GOLANGCI_LINT := $(shell command -v golangci-lint 2>/dev/null || echo $(GOPATH_BIN)/golangci-lint)
 SQLC := $(shell command -v sqlc 2>/dev/null || echo $(HOME)/.local/bin/sqlc)
 
-.PHONY: build vet lint sqlc-check sql-scan ddlcheck routecheck proccheck txcheck test-unit test-poc-pg18 frontend-check build-single-binary gates
+.PHONY: build vet lint sqlc-check sql-scan ddlcheck routecheck proccheck txcheck test-unit test-golden test-poc-pg18 frontend-check build-single-binary build-migrate-cli gates ci
 
 build:
 	go build ./...
@@ -67,5 +67,16 @@ build-single-binary: frontend-check
 	go build -trimpath -ldflags="-s -w" -o bin/umami-server ./cmd/server
 	ls -lh bin/umami-server
 
+build-migrate-cli:
+	mkdir -p bin
+	go build -trimpath -ldflags="-s -w" -o bin/umami-migrate ./cmd/migrate-umami
+	ls -lh bin/umami-migrate
+
+test-golden:
+	go test -v -race ./tests/golden/...
+
 # 按规范 §10.2 顺序执行后端门禁。
 gates: build vet lint sql-scan ddlcheck routecheck proccheck txcheck test-unit
+
+# 全栈 CI 一键验收入口（十二道门禁 + 黄金测试 + 双二进制构建）。
+ci: gates sqlc-check test-golden build-single-binary build-migrate-cli

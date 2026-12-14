@@ -1,0 +1,16 @@
+.git
+.DS_Store
+bin/
+data/
+node_modules/
+apps/web/dist/
+apps/web/node_modules/
+packages/tracker/dist/
+packages/recorder/dist/
+internal/platform/webembed/assets/dist/*
+!internal/platform/webembed/assets/dist/.gitkeep
+internal/platform/webembed/assets/scripts/*.js
+bench/
+docs/
+*.log
+.env
