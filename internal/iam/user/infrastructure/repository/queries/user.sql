@@ -16,3 +16,9 @@ SELECT
     id, username, password_hash, role, disabled, created_at, updated_at
 FROM iam_users
 WHERE id = $1;
+
+-- name: ListUsersByIDs :many
+SELECT
+    id, username, password_hash, role, disabled, created_at, updated_at
+FROM iam_users
+WHERE id = ANY($1::uuid[]);

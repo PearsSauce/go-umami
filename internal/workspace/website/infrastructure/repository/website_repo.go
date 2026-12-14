@@ -114,6 +114,52 @@ func (r *WebsiteRepo) SetShareID(ctx context.Context, websiteID, userID uuid.UUI
 	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
 }
 
+func (r *WebsiteRepo) SetShareIDByID(ctx context.Context, websiteID uuid.UUID, shareID string, updatedAt time.Time) (websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.Website{}, err
+	}
+	var nullableShare pgtype.Text
+	if shareID != "" {
+		nullableShare = pgtype.Text{String: shareID, Valid: true}
+	}
+	row, err := q.UpdateWebsiteShareIDByID(ctx, db.UpdateWebsiteShareIDByIDParams{
+		ID:        websiteID,
+		ShareID:   nullableShare,
+		UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.Website{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.Website{}, fmt.Errorf("update website share_id by id: %w", err)
+	}
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+}
+
+func (r *WebsiteRepo) AssignTeam(ctx context.Context, websiteID uuid.UUID, teamID *uuid.UUID, updatedAt time.Time) (websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.Website{}, err
+	}
+	var nullableTeam pgtype.UUID
+	if teamID != nil {
+		nullableTeam = pgtype.UUID{Bytes: *teamID, Valid: true}
+	}
+	row, err := q.AssignWebsiteTeam(ctx, db.AssignWebsiteTeamParams{
+		ID:        websiteID,
+		TeamID:    nullableTeam,
+		UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.Website{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.Website{}, fmt.Errorf("assign website team: %w", err)
+	}
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+}
+
 func (r *WebsiteRepo) ListByUser(ctx context.Context, userID uuid.UUID, limit, offset int32) ([]websitedomain.Website, error) {
 	q, err := inTx(ctx)
 	if err != nil {
@@ -126,6 +172,30 @@ func (r *WebsiteRepo) ListByUser(ctx context.Context, userID uuid.UUID, limit, o
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list websites by user: %w", err)
+	}
+	out := make([]websitedomain.Website, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt))
+	}
+	return out, nil
+}
+
+func (r *WebsiteRepo) ListVisible(ctx context.Context, userID uuid.UUID, teamIDs []uuid.UUID, limit, offset int32) ([]websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if teamIDs == nil {
+		teamIDs = []uuid.UUID{}
+	}
+	rows, err := q.ListVisibleWebsites(ctx, db.ListVisibleWebsitesParams{
+		UserID:  userID,
+		Column2: teamIDs,
+		Limit:   limit,
+		Offset:  offset,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list visible websites: %w", err)
 	}
 	out := make([]websitedomain.Website, 0, len(rows))
 	for _, row := range rows {

@@ -86,3 +86,38 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (IamUs
 	)
 	return i, err
 }
+
+const listUsersByIDs = `-- name: ListUsersByIDs :many
+SELECT
+    id, username, password_hash, role, disabled, created_at, updated_at
+FROM iam_users
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]IamUser, error) {
+	rows, err := q.db.Query(ctx, listUsersByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IamUser{}
+	for rows.Next() {
+		var i IamUser
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.PasswordHash,
+			&i.Role,
+			&i.Disabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}

@@ -13,6 +13,7 @@ import (
 	rollupdomain "umami-go/internal/analytics/rollup/domain"
 	authndomain "umami-go/internal/iam/authn/domain"
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
+	teamdomain "umami-go/internal/iam/team/domain"
 	userdomain "umami-go/internal/iam/user/domain"
 	eventdomain "umami-go/internal/ingest/event/domain"
 	webembeddomain "umami-go/internal/platform/webembed/domain"
@@ -208,11 +209,13 @@ func (a *websiteTimezoneAdapter) GetReportTimezone(ctx context.Context, websiteI
 
 type websiteAccessAdapter struct {
 	sites websitedomain.Repository
+	teams teamdomain.Repository
 }
 
-// NewWebsiteAccessAdapter 将 workspace.website 绑定至 analytics.overview 多租户鉴权窄口。
-func NewWebsiteAccessAdapter(sites websitedomain.Repository) overviewdomain.WebsiteAccessReader {
-	return &websiteAccessAdapter{sites: sites}
+// NewWebsiteAccessAdapter 将 workspace.website 与 iam.team 绑定至 analytics.overview 多租户鉴权窄口。
+// 站点创建者及所属团队的任意合法角色（含 team-view-only）均可读取分析报表，非成员一律拒绝。
+func NewWebsiteAccessAdapter(sites websitedomain.Repository, teams teamdomain.Repository) overviewdomain.WebsiteAccessReader {
+	return &websiteAccessAdapter{sites: sites, teams: teams}
 }
 
 func (a *websiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (overviewdomain.WebsiteScope, error) {
@@ -224,12 +227,102 @@ func (a *websiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID
 		return overviewdomain.WebsiteScope{}, err
 	}
 	if site.UserID != principalID {
-		return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
+		if site.TeamID == nil {
+			return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
+		}
+		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+		if mErr != nil {
+			if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+				return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
+			}
+			return overviewdomain.WebsiteScope{}, mErr
+		}
+		if !teamdomain.CanReadWebsite(member.Role) {
+			return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
+		}
 	}
 	return overviewdomain.WebsiteScope{
 		WebsiteID:      site.ID,
 		ReportTimezone: site.ReportTimezone,
 	}, nil
+}
+
+type teamUserDirectoryAdapter struct {
+	users userdomain.Repository
+}
+
+// NewTeamUserDirectoryAdapter 将 iam.user 仓储绑定至 iam.team 成员用户名目录窄口。
+func NewTeamUserDirectoryAdapter(users userdomain.Repository) teamdomain.UserDirectoryReader {
+	return &teamUserDirectoryAdapter{users: users}
+}
+
+func (a *teamUserDirectoryAdapter) FindByUsername(ctx context.Context, username string) (teamdomain.UserSummary, error) {
+	u, err := a.users.FindByUsername(ctx, username)
+	if err != nil {
+		if errors.Is(err, userdomain.ErrUserNotFound) {
+			return teamdomain.UserSummary{}, teamdomain.ErrTargetUserNotFound
+		}
+		return teamdomain.UserSummary{}, err
+	}
+	return teamdomain.UserSummary{
+		ID:       u.ID,
+		Username: u.Username,
+		Disabled: u.Disabled,
+	}, nil
+}
+
+func (a *teamUserDirectoryAdapter) FindByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]teamdomain.UserSummary, error) {
+	rows, err := a.users.FindByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]teamdomain.UserSummary, len(rows))
+	for _, u := range rows {
+		out[u.ID] = teamdomain.UserSummary{
+			ID:       u.ID,
+			Username: u.Username,
+			Disabled: u.Disabled,
+		}
+	}
+	return out, nil
+}
+
+type websiteTeamPermissionAdapter struct {
+	teams teamdomain.Repository
+}
+
+// NewWebsiteTeamPermissionAdapter 将 iam.team 仓储绑定至 workspace.website 团队权限窄口。
+func NewWebsiteTeamPermissionAdapter(teams teamdomain.Repository) websitedomain.TeamPermissionReader {
+	return &websiteTeamPermissionAdapter{teams: teams}
+}
+
+func (a *websiteTeamPermissionAdapter) ListUserTeamIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := a.teams.ListTeamsByUser(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	return ids, nil
+}
+
+func (a *websiteTeamPermissionAdapter) CheckTeamAccess(ctx context.Context, teamID, userID uuid.UUID) (websitedomain.TeamAccessLevel, error) {
+	member, err := a.teams.FindMember(ctx, teamID, userID)
+	if err != nil {
+		if errors.Is(err, teamdomain.ErrMemberNotFound) {
+			return websitedomain.TeamAccessNone, nil
+		}
+		return websitedomain.TeamAccessNone, err
+	}
+	if teamdomain.CanWriteWebsite(member.Role) {
+		return websitedomain.TeamAccessWrite, nil
+	}
+	if teamdomain.CanReadWebsite(member.Role) {
+		return websitedomain.TeamAccessRead, nil
+	}
+	return websitedomain.TeamAccessNone, nil
 }
 
 type shareSiteAccessAdapter struct {

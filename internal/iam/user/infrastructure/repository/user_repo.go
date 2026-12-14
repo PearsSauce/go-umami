@@ -92,3 +92,30 @@ func (r *UserRepo) FindByID(ctx context.Context, id uuid.UUID) (userdomain.User,
 		UpdatedAt:    row.UpdatedAt,
 	}, nil
 }
+
+func (r *UserRepo) FindByIDs(ctx context.Context, ids []uuid.UUID) ([]userdomain.User, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return []userdomain.User{}, nil
+	}
+	rows, err := q.ListUsersByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list users by ids: %w", err)
+	}
+	out := make([]userdomain.User, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, userdomain.User{
+			ID:           row.ID,
+			Username:     row.Username,
+			PasswordHash: row.PasswordHash,
+			Role:         row.Role,
+			Disabled:     row.Disabled,
+			CreatedAt:    row.CreatedAt,
+			UpdatedAt:    row.UpdatedAt,
+		})
+	}
+	return out, nil
+}

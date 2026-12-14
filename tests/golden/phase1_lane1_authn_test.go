@@ -23,6 +23,7 @@ import (
 	authnrepo "umami-go/internal/iam/authn/infrastructure/repository"
 	authnhttp "umami-go/internal/iam/authn/interfaces/http"
 	sechttp "umami-go/internal/iam/security/interfaces/http"
+	teamrepo "umami-go/internal/iam/team/infrastructure/repository"
 	userdomain "umami-go/internal/iam/user/domain"
 	userrepo "umami-go/internal/iam/user/infrastructure/repository"
 	eventcmd "umami-go/internal/ingest/event/application/command"
@@ -101,6 +102,7 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 	// 2. 装配核心依赖（全部遵循真实组合根装配拓扑）。
 	txMgr := database.NewPoolManager(pool, pool)
 	uRepo := userrepo.NewUserRepo()
+	tRepo := teamrepo.NewTeamRepo()
 	sRepo := authnrepo.NewSessionRepo()
 	wRepo := websiterepo.NewWebsiteRepo()
 	evRepo := eventrepo.NewEventRepo()
@@ -123,10 +125,12 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 	logoutUC := authncmd.NewLogout(txMgr, sRepo)
 	authnhttp.NewHandler(loginUC, refreshUC, logoutUC, authMW).RegisterRoutes(e)
 
-	createSiteUC := websitecmd.NewCreateWebsite(txMgr, wRepo)
-	updateShareUC := websitecmd.NewUpdateShare(txMgr, wRepo)
-	listSiteUC := websitequery.NewListWebsites(txMgr, wRepo)
-	websitehttp.NewHandler(createSiteUC, updateShareUC, listSiteUC, authMW).RegisterRoutes(e)
+	teamPerm := fxapp.NewWebsiteTeamPermissionAdapter(tRepo)
+	createSiteUC := websitecmd.NewCreateWebsite(txMgr, wRepo, teamPerm)
+	updateShareUC := websitecmd.NewUpdateShare(txMgr, wRepo, teamPerm)
+	assignTeamUC := websitecmd.NewAssignTeam(txMgr, wRepo, teamPerm)
+	listSiteUC := websitequery.NewListWebsites(txMgr, wRepo, teamPerm)
+	websitehttp.NewHandler(createSiteUC, updateShareUC, assignTeamUC, listSiteUC, authMW).RegisterRoutes(e)
 
 	ringWAL, err := eventwal.Open(filepath.Join(t.TempDir(), "lane1.wal"), 1<<20)
 	if err != nil {

@@ -46,6 +46,59 @@ paths:
       responses:
         "200":
           description: 登出结果
+  /v1/iam/team/me:
+    get:
+      operationId: listMyTeams
+      summary: 查询当前主体所属团队及角色（邀请码仅向 owner/manager 返回）
+      responses:
+        "200":
+          description: 团队列表
+    post:
+      operationId: createMyTeam
+      summary: 创建团队并将创建者绑定为 team-owner
+      responses:
+        "200":
+          description: 新建团队视图
+  /v1/iam/team/me/memberships:
+    post:
+      operationId: joinTeamByAccessCode
+      summary: 凭团队邀请码加入团队（默认授予 team-member）
+      responses:
+        "200":
+          description: 加入结果
+  /v1/iam/team/me/{team_id}/members:
+    get:
+      operationId: listTeamMembers
+      summary: 查询团队成员清单与角色
+      responses:
+        "200":
+          description: 成员列表
+    post:
+      operationId: addTeamMember
+      summary: 按用户名邀请成员并授予指定 RBAC 角色（拦截越权提权）
+      responses:
+        "200":
+          description: 新增成员明细
+  /v1/iam/team/me/{team_id}/members/{user_id}:
+    patch:
+      operationId: updateTeamMemberRole
+      summary: 调整团队成员角色（守卫末位 owner 不可降级）
+      responses:
+        "200":
+          description: 更新后成员明细
+    delete:
+      operationId: removeTeamMember
+      summary: 移出团队成员或主动退出团队（守卫末位 owner 不可移出）
+      responses:
+        "200":
+          description: 移除结果
+  /v1/iam/team/me/{team_id}/access-code:
+    post:
+      operationId: rotateTeamAccessCode
+      summary: 重置团队邀请码并使旧码即时失效
+      responses:
+        "200":
+          description: 最新团队视图
   /v1/workspace/website/me:
     get:
       operationId: listMyWebsites
@@ -63,6 +116,20 @@ paths:
     patch:
       operationId: updateMyWebsiteShare
       summary: 开启或关闭站点公开只读分享链接（返回最新 share_id）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 更新后的站点本体
+  /v1/workspace/website/me/{id}/team:
+    patch:
+      operationId: assignWebsiteTeam
+      summary: 将站点绑定至具备写权限的团队或解绑回个人空间
       parameters:
         - name: id
           in: path

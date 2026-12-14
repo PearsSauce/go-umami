@@ -16,10 +16,31 @@ export interface LoginResponse {
 
 export interface WebsiteItem {
   ID: string;
+  UserID?: string;
+  TeamID?: string | null;
   Name: string;
   Domain: string;
   ShareID: string;
   ReportTimezone: string;
+}
+
+export type TeamRole = "team-owner" | "team-manager" | "team-member" | "team-view-only";
+
+export interface TeamMembershipView {
+  id: string;
+  name: string;
+  role: TeamRole;
+  access_code?: string;
+  created_at: string;
+}
+
+export interface TeamMemberDetail {
+  id: string;
+  team_id: string;
+  user_id: string;
+  username: string;
+  role: TeamRole;
+  created_at: string;
 }
 
 export interface ShareScope {
@@ -141,6 +162,87 @@ export function updateWebsiteShare(token: string, websiteId: string, enabled: bo
     },
     token,
   );
+}
+
+export function assignWebsiteTeam(token: string, websiteId: string, teamId: string | null): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(
+    `/v1/workspace/website/me/${websiteId}/team`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ team_id: teamId }),
+    },
+    token,
+  );
+}
+
+export function listMyTeams(token: string): Promise<{ items: TeamMembershipView[] }> {
+  return requestJson<{ items: TeamMembershipView[] }>("/v1/iam/team/me", {}, token);
+}
+
+export function createTeam(token: string, name: string): Promise<TeamMembershipView> {
+  return requestJson<TeamMembershipView>(
+    "/v1/iam/team/me",
+    {
+      method: "POST",
+      body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function joinTeamByCode(token: string, accessCode: string): Promise<TeamMembershipView> {
+  return requestJson<TeamMembershipView>(
+    "/v1/iam/team/me/memberships",
+    {
+      method: "POST",
+      body: JSON.stringify({ access_code: accessCode }),
+    },
+    token,
+  );
+}
+
+export function listTeamMembers(token: string, teamId: string): Promise<{ items: TeamMemberDetail[] }> {
+  return requestJson<{ items: TeamMemberDetail[] }>(`/v1/iam/team/me/${teamId}/members`, {}, token);
+}
+
+export function addTeamMember(
+  token: string,
+  teamId: string,
+  username: string,
+  role: TeamRole,
+): Promise<TeamMemberDetail> {
+  return requestJson<TeamMemberDetail>(
+    `/v1/iam/team/me/${teamId}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify({ username, role }),
+    },
+    token,
+  );
+}
+
+export function updateTeamMemberRole(
+  token: string,
+  teamId: string,
+  userId: string,
+  role: TeamRole,
+): Promise<TeamMemberDetail> {
+  return requestJson<TeamMemberDetail>(
+    `/v1/iam/team/me/${teamId}/members/${userId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    },
+    token,
+  );
+}
+
+export function removeTeamMember(token: string, teamId: string, userId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/v1/iam/team/me/${teamId}/members/${userId}`, { method: "DELETE" }, token);
+}
+
+export function rotateTeamAccessCode(token: string, teamId: string): Promise<TeamMembershipView> {
+  return requestJson<TeamMembershipView>(`/v1/iam/team/me/${teamId}/access-code`, { method: "POST" }, token);
 }
 
 export function fetchSharedOverview(

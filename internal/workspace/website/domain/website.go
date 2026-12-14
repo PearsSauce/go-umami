@@ -9,10 +9,11 @@ import (
 )
 
 var (
-	ErrWebsiteNotFound = errors.New("website: not found")
-	ErrInvalidName     = errors.New("website: invalid name")
-	ErrInvalidDomain   = errors.New("website: invalid domain")
-	ErrInvalidTimezone = errors.New("website: invalid report_timezone")
+	ErrWebsiteNotFound  = errors.New("website: not found")
+	ErrWebsiteForbidden = errors.New("website: forbidden")
+	ErrInvalidName      = errors.New("website: invalid name")
+	ErrInvalidDomain    = errors.New("website: invalid domain")
+	ErrInvalidTimezone  = errors.New("website: invalid report_timezone")
 )
 
 // Website 为被分析站点聚合根。

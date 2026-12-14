@@ -28,6 +28,7 @@ import (
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
 	authnrepo "umami-go/internal/iam/authn/infrastructure/repository"
 	authnhttp "umami-go/internal/iam/authn/interfaces/http"
+	teamrepo "umami-go/internal/iam/team/infrastructure/repository"
 	userdomain "umami-go/internal/iam/user/domain"
 	userrepo "umami-go/internal/iam/user/infrastructure/repository"
 	eventcmd "umami-go/internal/ingest/event/application/command"
@@ -103,6 +104,7 @@ func TestPhase1RollupXid8AndOverviewThreeTimezonesPG18(t *testing.T) {
 	// 装配完整五域依赖（iam -> workspace -> ingest -> analytics.rollup -> analytics.overview）。
 	txMgr := database.NewPoolManager(pool, pool)
 	uRepo := userrepo.NewUserRepo()
+	tRepo := teamrepo.NewTeamRepo()
 	sRepo := authnrepo.NewSessionRepo()
 	wRepo := websiterepo.NewWebsiteRepo()
 	evRepo := eventrepo.NewEventRepo()
@@ -123,10 +125,12 @@ func TestPhase1RollupXid8AndOverviewThreeTimezonesPG18(t *testing.T) {
 	logoutUC := authncmd.NewLogout(txMgr, sRepo)
 	authnhttp.NewHandler(loginUC, refreshUC, logoutUC, authMW).RegisterRoutes(e)
 
+	teamPerm := fxapp.NewWebsiteTeamPermissionAdapter(tRepo)
 	websitehttp.NewHandler(
-		websitecmd.NewCreateWebsite(txMgr, wRepo),
-		websitecmd.NewUpdateShare(txMgr, wRepo),
-		websitequery.NewListWebsites(txMgr, wRepo),
+		websitecmd.NewCreateWebsite(txMgr, wRepo, teamPerm),
+		websitecmd.NewUpdateShare(txMgr, wRepo, teamPerm),
+		websitecmd.NewAssignTeam(txMgr, wRepo, teamPerm),
+		websitequery.NewListWebsites(txMgr, wRepo, teamPerm),
 		authMW,
 	).RegisterRoutes(e)
 
@@ -139,7 +143,7 @@ func TestPhase1RollupXid8AndOverviewThreeTimezonesPG18(t *testing.T) {
 	)
 	rollupRunner := rollupworker.NewRunner(advanceUC, time.Second, 50)
 
-	accessAdapter := fxapp.NewWebsiteAccessAdapter(wRepo)
+	accessAdapter := fxapp.NewWebsiteAccessAdapter(wRepo, tRepo)
 	shareAccessAdapter := fxapp.NewShareSiteAccessAdapter(wRepo)
 	overviewUC := overviewquery.NewGetOverview(txMgr, txMgr, accessAdapter, oRepo)
 	activeUC := overviewquery.NewGetActive(txMgr, accessAdapter, oRepo)

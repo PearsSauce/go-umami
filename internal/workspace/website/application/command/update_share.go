@@ -22,27 +22,32 @@ type UpdateShareInput struct {
 
 // UpdateShare 在单条事务内开启（生成随机 share_id）或关闭（清空 share_id）站点公开分享。
 type UpdateShare struct {
-	txMgr database.TransactionManager
-	repo  websitedomain.Repository
+	txMgr    database.TransactionManager
+	repo     websitedomain.Repository
+	teamPerm websitedomain.TeamPermissionReader
 }
 
-func NewUpdateShare(txMgr database.TransactionManager, repo websitedomain.Repository) *UpdateShare {
-	return &UpdateShare{txMgr: txMgr, repo: repo}
+func NewUpdateShare(
+	txMgr database.TransactionManager,
+	repo websitedomain.Repository,
+	teamPerm websitedomain.TeamPermissionReader,
+) *UpdateShare {
+	return &UpdateShare{txMgr: txMgr, repo: repo, teamPerm: teamPerm}
 }
 
 func (uc *UpdateShare) Handle(ctx context.Context, in UpdateShareInput) (websitedomain.Website, error) {
 	now := time.Now().UTC()
 	var updated websitedomain.Website
 	err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		cur, err := uc.repo.FindByID(txCtx, in.WebsiteID)
+		if err != nil {
+			return err
+		}
+		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, uc.teamPerm); err != nil {
+			return err
+		}
 		nextShare := ""
 		if in.Enabled {
-			cur, err := uc.repo.FindByID(txCtx, in.WebsiteID)
-			if err != nil {
-				return err
-			}
-			if cur.UserID != in.UserID {
-				return websitedomain.ErrWebsiteNotFound
-			}
 			if cur.ShareID != "" {
 				updated = cur
 				return nil
@@ -53,14 +58,39 @@ func (uc *UpdateShare) Handle(ctx context.Context, in UpdateShareInput) (website
 			}
 			nextShare = slug
 		}
-		var err error
-		updated, err = uc.repo.SetShareID(txCtx, in.WebsiteID, in.UserID, nextShare, now)
+		updated, err = uc.repo.SetShareIDByID(txCtx, in.WebsiteID, nextShare, now)
 		return err
 	})
 	if err != nil {
 		return websitedomain.Website{}, fmt.Errorf("update website share: %w", err)
 	}
 	return updated, nil
+}
+
+func authorizeWebsiteWrite(
+	ctx context.Context,
+	site websitedomain.Website,
+	actorID uuid.UUID,
+	teamPerm websitedomain.TeamPermissionReader,
+) error {
+	if site.UserID == actorID {
+		return nil
+	}
+	if site.TeamID == nil {
+		return websitedomain.ErrWebsiteNotFound
+	}
+	level, err := teamPerm.CheckTeamAccess(ctx, *site.TeamID, actorID)
+	if err != nil {
+		return err
+	}
+	switch level {
+	case websitedomain.TeamAccessWrite:
+		return nil
+	case websitedomain.TeamAccessRead:
+		return websitedomain.ErrWebsiteForbidden
+	default:
+		return websitedomain.ErrWebsiteNotFound
+	}
 }
 
 func generateShareSlug() (string, error) {

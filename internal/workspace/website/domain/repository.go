@@ -13,5 +13,8 @@ type Repository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (Website, error)
 	FindByShareID(ctx context.Context, shareID string) (Website, error)
 	SetShareID(ctx context.Context, websiteID, userID uuid.UUID, shareID string, updatedAt time.Time) (Website, error)
+	SetShareIDByID(ctx context.Context, websiteID uuid.UUID, shareID string, updatedAt time.Time) (Website, error)
+	AssignTeam(ctx context.Context, websiteID uuid.UUID, teamID *uuid.UUID, updatedAt time.Time) (Website, error)
 	ListByUser(ctx context.Context, userID uuid.UUID, limit, offset int32) ([]Website, error)
+	ListVisible(ctx context.Context, userID uuid.UUID, teamIDs []uuid.UUID, limit, offset int32) ([]Website, error)
 }

@@ -106,6 +106,30 @@ func BootstrapAdminAndDemo(
 		return nil
 	}
 
+	// 幂等初始化演示协作成员账号 analyst，便于在浏览器联调多角色团队协作与只读权限边界。
+	if err := database.RunTx(ctx, txMgr, func(txCtx context.Context) error {
+		if _, findErr := users.FindByUsername(txCtx, "analyst"); findErr == nil {
+			return nil
+		} else if !errors.Is(findErr, userdomain.ErrUserNotFound) {
+			return findErr
+		}
+		passHash, hErr := hasher.Hash("UmamiAnalyst2026!")
+		if hErr != nil {
+			return hErr
+		}
+		now := time.Now().UTC()
+		return users.Create(txCtx, userdomain.User{
+			ID:           uuid.New(),
+			Username:     "analyst",
+			PasswordHash: passHash,
+			Role:         "user",
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		})
+	}); err != nil {
+		return err
+	}
+
 	var demoSiteID uuid.UUID
 	needSeedEvents := false
 	const demoShareSlug = "umami-go-demo"

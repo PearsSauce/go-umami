@@ -18,6 +18,7 @@ import (
 type Handler struct {
 	create      *websitecmd.CreateWebsite
 	updateShare *websitecmd.UpdateShare
+	assignTeam  *websitecmd.AssignTeam
 	list        *websitequery.ListWebsites
 	authMW      echo.MiddlewareFunc
 }
@@ -25,12 +26,14 @@ type Handler struct {
 func NewHandler(
 	create *websitecmd.CreateWebsite,
 	updateShare *websitecmd.UpdateShare,
+	assignTeam *websitecmd.AssignTeam,
 	list *websitequery.ListWebsites,
 	authMW echo.MiddlewareFunc,
 ) *Handler {
 	return &Handler{
 		create:      create,
 		updateShare: updateShare,
+		assignTeam:  assignTeam,
 		list:        list,
 		authMW:      authMW,
 	}
@@ -44,6 +47,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.POST("/v1/workspace/website/me", h.Create, h.authMW)
 	// perm: me.workspace.website.write
 	e.PATCH("/v1/workspace/website/me/:id/share", h.UpdateShare, h.authMW)
+	// perm: me.workspace.website.write
+	e.PATCH("/v1/workspace/website/me/:id/team", h.AssignTeam, h.authMW)
 }
 
 type createWebsiteReq struct {
@@ -55,6 +60,10 @@ type createWebsiteReq struct {
 
 type updateShareReq struct {
 	Enabled bool `json:"enabled"`
+}
+
+type assignTeamReq struct {
+	TeamID *uuid.UUID `json:"team_id"`
 }
 
 func (h *Handler) List(c *echo.Context) error {
@@ -118,12 +127,38 @@ func (h *Handler) UpdateShare(c *echo.Context) error {
 	return response.Success(c, site)
 }
 
+func (h *Handler) AssignTeam(c *echo.Context) error {
+	principal, ok := auth.PrincipalFromContext(c)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	siteID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	var req assignTeamReq
+	if err := c.Bind(&req); err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+	}
+	site, err := h.assignTeam.Handle(c.Request().Context(), websitecmd.AssignTeamInput{
+		UserID:    principal.ID,
+		WebsiteID: siteID,
+		TeamID:    req.TeamID,
+	})
+	if err != nil {
+		return response.FailErr(c, mapDomainError(err))
+	}
+	return response.Success(c, site)
+}
+
 func mapDomainError(err error) error {
 	switch {
 	case errors.Is(err, websitedomain.ErrInvalidTimezone):
 		return apperr.New(apperr.CodeInvalidTimezone, err)
 	case errors.Is(err, websitedomain.ErrInvalidName), errors.Is(err, websitedomain.ErrInvalidDomain):
 		return apperr.New(apperr.CodeInvalidRequest, err)
+	case errors.Is(err, websitedomain.ErrWebsiteForbidden):
+		return apperr.New(apperr.CodeForbidden, err)
 	case errors.Is(err, websitedomain.ErrWebsiteNotFound):
 		return apperr.New(apperr.CodeNotFound, err)
 	default:

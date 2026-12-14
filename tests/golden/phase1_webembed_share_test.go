@@ -27,6 +27,7 @@ import (
 	authncmd "umami-go/internal/iam/authn/application/command"
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
 	authnrepo "umami-go/internal/iam/authn/infrastructure/repository"
+	teamrepo "umami-go/internal/iam/team/infrastructure/repository"
 	userdomain "umami-go/internal/iam/user/domain"
 	userrepo "umami-go/internal/iam/user/infrastructure/repository"
 	eventcmd "umami-go/internal/ingest/event/application/command"
@@ -88,6 +89,7 @@ func TestPhase1WebEmbedAndPublicShareEndToEndPG18(t *testing.T) {
 
 	txMgr := database.NewPoolManager(pool, pool)
 	uRepo := userrepo.NewUserRepo()
+	tRepo := teamrepo.NewTeamRepo()
 	sRepo := authnrepo.NewSessionRepo()
 	wRepo := websiterepo.NewWebsiteRepo()
 	evRepo := eventrepo.NewEventRepo()
@@ -105,14 +107,16 @@ func TestPhase1WebEmbedAndPublicShareEndToEndPG18(t *testing.T) {
 	e := fxapp.NewEcho(config.EnvConfig{})
 	loginUC := authncmd.NewLogin(txMgr, fxapp.NewUserCredentialAdapter(uRepo), sRepo, sRepo, hasher, signer)
 
+	teamPerm := fxapp.NewWebsiteTeamPermissionAdapter(tRepo)
 	websitehttp.NewHandler(
-		websitecmd.NewCreateWebsite(txMgr, wRepo),
-		websitecmd.NewUpdateShare(txMgr, wRepo),
-		websitequery.NewListWebsites(txMgr, wRepo),
+		websitecmd.NewCreateWebsite(txMgr, wRepo, teamPerm),
+		websitecmd.NewUpdateShare(txMgr, wRepo, teamPerm),
+		websitecmd.NewAssignTeam(txMgr, wRepo, teamPerm),
+		websitequery.NewListWebsites(txMgr, wRepo, teamPerm),
 		authMW,
 	).RegisterRoutes(e)
 
-	accessAdapter := fxapp.NewWebsiteAccessAdapter(wRepo)
+	accessAdapter := fxapp.NewWebsiteAccessAdapter(wRepo, tRepo)
 	shareAccessAdapter := fxapp.NewShareSiteAccessAdapter(wRepo)
 	overviewhttp.NewHandler(
 		overviewquery.NewGetOverview(txMgr, txMgr, accessAdapter, oRepo),

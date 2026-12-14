@@ -1,5 +1,5 @@
 import { Button, Card, Chip, Tabs } from "@heroui/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   type ActiveVisitorsResponse,
@@ -21,6 +21,12 @@ import {
   updateWebsiteShare,
   type WebsiteItem,
 } from "../../../shared/apiClient";
+
+const TeamWorkspace = lazy(() =>
+  import("../../iam/team/TeamWorkspace").then((m) => ({
+    default: m.TeamWorkspace,
+  })),
+);
 
 const TIMEZONE_OPTIONS = [
   { id: "Asia/Shanghai", label: "Asia/Shanghai (主时区)" },
@@ -53,7 +59,9 @@ export function LiveDashboard() {
   const [username, setUsername] = useState("admin");
   const [password, setPassword] = useState("UmamiDev2026!");
   const [token, setToken] = useState<string | null>(null);
+  const [principalId, setPrincipalId] = useState<string>("");
   const [sessionNo, setSessionNo] = useState<string>("");
+  const [workspaceView, setWorkspaceView] = useState<"analytics" | "teams">("analytics");
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -102,19 +110,27 @@ export function LiveDashboard() {
     [windowBounds],
   );
 
+  const refreshWebsites = useCallback(async (authToken: string) => {
+    const list = await listWebsites(authToken);
+    setWebsites(list.items);
+    setSelectedSiteId((prev) => {
+      if (prev && list.items.some((w) => w.ID === prev)) return prev;
+      return list.items[0]?.ID ?? "";
+    });
+    if (list.items.length > 0) {
+      setTimezone((prev) => prev || list.items[0].ReportTimezone || "Asia/Shanghai");
+    }
+  }, []);
+
   const handleLogin = async () => {
     setLoading(true);
     setAuthError(null);
     try {
       const res = await loginWithPassword(username, password);
       setToken(res.access_token);
+      setPrincipalId(res.principal_id);
       setSessionNo(res.session_no);
-      const list = await listWebsites(res.access_token);
-      setWebsites(list.items);
-      if (list.items.length > 0) {
-        setSelectedSiteId(list.items[0].ID);
-        setTimezone(list.items[0].ReportTimezone || "Asia/Shanghai");
-      }
+      await refreshWebsites(res.access_token);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : "登录失败");
     } finally {
@@ -131,7 +147,10 @@ export function LiveDashboard() {
       }
     }
     setToken(null);
+    setPrincipalId("");
     setSessionNo("");
+    setWebsites([]);
+    setSelectedSiteId("");
     setStats(null);
     setSeries([]);
     setMetrics([]);
@@ -214,6 +233,29 @@ export function LiveDashboard() {
               className="rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none focus:border-accent"
             />
           </div>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-muted">
+            <span>演示账号快捷填充：</span>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                setUsername("admin");
+                setPassword("UmamiDev2026!");
+              }}
+            >
+              admin（所有者）
+            </Button>
+            <Button
+              size="sm"
+              variant="secondary"
+              onPress={() => {
+                setUsername("analyst");
+                setPassword("UmamiAnalyst2026!");
+              }}
+            >
+              analyst（协作成员）
+            </Button>
+          </div>
           {authError && <div className="rounded-lg bg-danger/10 px-3 py-2 text-xs text-danger">{authError}</div>}
           <Button variant="primary" isDisabled={loading} onPress={() => void handleLogin()}>
             {loading ? "正在验密并签发 ES256..." : "登录并加载实时大盘"}
@@ -234,56 +276,128 @@ export function LiveDashboard() {
 
   return (
     <div className="flex flex-col gap-5">
-      <Card className="border border-border">
-        <Card.Content className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-foreground">{currentSite?.Name || "站点"}</span>
-            <Chip color={routeBadgeColor} variant="soft" size="sm">
-              <Chip.Label>路由层：{stats?.route_used ?? "-"}</Chip.Label>
-            </Chip>
-            <Chip color="default" variant="secondary" size="sm">
-              <Chip.Label>会话：{sessionNo.slice(0, 14)}…</Chip.Label>
-            </Chip>
-            {currentSite?.ShareID ? (
-              <a
-                href={`/share/${currentSite.ShareID}`}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 font-mono text-xs text-success transition hover:bg-success/20"
-              >
-                公开页 /share/{currentSite.ShareID} ↗
-              </a>
-            ) : (
-              <Chip color="default" variant="soft" size="sm">
-                <Chip.Label>公开分享已关闭</Chip.Label>
-              </Chip>
-            )}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              size="sm"
-              variant={currentSite?.ShareID ? "secondary" : "primary"}
-              isDisabled={sharePending}
-              onPress={() => void handleToggleShare()}
-            >
-              {sharePending ? "更新分享..." : currentSite?.ShareID ? "关闭公开分享" : "开启公开分享"}
-            </Button>
-            <Button size="sm" variant="primary" onPress={() => void handleFireBeacon()}>
-              触发真实埋点（/api/send）
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onPress={() => void loadAnalytics(token, selectedSiteId, timezone, dimension)}
-            >
-              立即刷新
-            </Button>
-            <Button size="sm" variant="tertiary" onPress={() => void handleLogout()}>
-              退出登录
-            </Button>
-          </div>
-        </Card.Content>
-      </Card>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={workspaceView === "analytics" ? "primary" : "secondary"}
+            onPress={() => setWorkspaceView("analytics")}
+          >
+            实时分析大盘（{websites.length} 站点）
+          </Button>
+          <Button
+            size="sm"
+            variant={workspaceView === "teams" ? "primary" : "secondary"}
+            onPress={() => setWorkspaceView("teams")}
+          >
+            团队协作与 RBAC（iam.team）
+          </Button>
+        </div>
+        <div className="flex items-center gap-2">
+          <Chip color="default" variant="secondary" size="sm">
+            <Chip.Label>当前账号：{username}</Chip.Label>
+          </Chip>
+          <Button size="sm" variant="tertiary" onPress={() => void handleLogout()}>
+            退出登录
+          </Button>
+        </div>
+      </div>
+
+      {workspaceView === "teams" ? (
+        <Suspense
+          fallback={
+            <div className="rounded-xl border border-border p-8 text-center text-sm text-muted">
+              正在按需加载团队协作与 RBAC 工作区...
+            </div>
+          }
+        >
+          <TeamWorkspace
+            token={token}
+            currentUserId={principalId}
+            websites={websites}
+            onWebsitesChanged={() => refreshWebsites(token)}
+          />
+        </Suspense>
+      ) : (
+        <>
+          {websites.length === 0 ? (
+            <Card className="border border-border">
+              <Card.Header>
+                <Card.Title className="text-base">当前账号暂无可见站点</Card.Title>
+                <Card.Description>
+                  请前往「团队协作与 RBAC」加入包含站点的团队，或等待团队所有者将站点绑定至团队。
+                </Card.Description>
+              </Card.Header>
+            </Card>
+          ) : (
+            <>
+              <Card className="border border-border">
+                <Card.Content className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-foreground">{currentSite?.Name || "站点"}</span>
+                    <Chip color={currentSite?.TeamID ? "accent" : "default"} variant="soft" size="sm">
+                      <Chip.Label>{currentSite?.TeamID ? "团队共享站点" : "个人站点"}</Chip.Label>
+                    </Chip>
+                    <Chip color={routeBadgeColor} variant="soft" size="sm">
+                      <Chip.Label>路由层：{stats?.route_used ?? "-"}</Chip.Label>
+                    </Chip>
+                    <Chip color="default" variant="secondary" size="sm">
+                      <Chip.Label>会话：{sessionNo.slice(0, 14)}…</Chip.Label>
+                    </Chip>
+                    {currentSite?.ShareID ? (
+                      <a
+                        href={`/share/${currentSite.ShareID}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 font-mono text-xs text-success transition hover:bg-success/20"
+                      >
+                        公开页 /share/{currentSite.ShareID} ↗
+                      </a>
+                    ) : (
+                      <Chip color="default" variant="soft" size="sm">
+                        <Chip.Label>公开分享已关闭</Chip.Label>
+                      </Chip>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      size="sm"
+                      variant={currentSite?.ShareID ? "secondary" : "primary"}
+                      isDisabled={sharePending}
+                      onPress={() => void handleToggleShare()}
+                    >
+                      {sharePending ? "更新分享..." : currentSite?.ShareID ? "关闭公开分享" : "开启公开分享"}
+                    </Button>
+                    <Button size="sm" variant="primary" onPress={() => void handleFireBeacon()}>
+                      触发真实埋点（/api/send）
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => void loadAnalytics(token, selectedSiteId, timezone, dimension)}
+                    >
+                      立即刷新
+                    </Button>
+                  </div>
+                </Card.Content>
+              </Card>
+
+              {websites.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-muted">切换可见站点：</span>
+                  {websites.map((w) => (
+                    <Button
+                      key={w.ID}
+                      size="sm"
+                      variant={w.ID === selectedSiteId ? "primary" : "secondary"}
+                      onPress={() => setSelectedSiteId(w.ID)}
+                    >
+                      {w.Name}
+                      {w.TeamID ? "（团队）" : ""}
+                    </Button>
+                  ))}
+                </div>
+              )}
 
       {beaconNote && (
         <div className="rounded-xl border border-accent/40 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
@@ -463,6 +577,10 @@ export function LiveDashboard() {
           </Card.Content>
         </Card>
       </div>
+            </>
+          )}
+        </>
+      )}
     </div>
   );
 }

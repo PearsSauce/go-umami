@@ -36,6 +36,8 @@ var AllModules = fx.Options(
 		NewEcho,
 		// 跨座窄口适配器（cmd/fx/adapters.go）。
 		NewUserCredentialAdapter,
+		NewTeamUserDirectoryAdapter,
+		NewWebsiteTeamPermissionAdapter,
 		NewAuthMiddleware,
 		NewWebsiteLookupAdapter,
 		NewIngestBatchSourceAdapter,

@@ -26,4 +26,5 @@ type Repository interface {
 	Create(ctx context.Context, u User) error
 	FindByUsername(ctx context.Context, username string) (User, error)
 	FindByID(ctx context.Context, id uuid.UUID) (User, error)
+	FindByIDs(ctx context.Context, ids []uuid.UUID) ([]User, error)
 }

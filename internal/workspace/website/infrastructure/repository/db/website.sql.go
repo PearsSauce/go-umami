@@ -13,6 +13,50 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const assignWebsiteTeam = `-- name: AssignWebsiteTeam :one
+UPDATE workspace_websites
+SET team_id = $2,
+    updated_at = $3
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+`
+
+type AssignWebsiteTeamParams struct {
+	ID        uuid.UUID   `json:"id"`
+	TeamID    pgtype.UUID `json:"team_id"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+type AssignWebsiteTeamRow struct {
+	ID             uuid.UUID   `json:"id"`
+	UserID         uuid.UUID   `json:"user_id"`
+	TeamID         pgtype.UUID `json:"team_id"`
+	Name           string      `json:"name"`
+	Domain         string      `json:"domain"`
+	ShareID        pgtype.Text `json:"share_id"`
+	ReportTimezone string      `json:"report_timezone"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) AssignWebsiteTeam(ctx context.Context, arg AssignWebsiteTeamParams) (AssignWebsiteTeamRow, error) {
+	row := q.db.QueryRow(ctx, assignWebsiteTeam, arg.ID, arg.TeamID, arg.UpdatedAt)
+	var i AssignWebsiteTeamRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TeamID,
+		&i.Name,
+		&i.Domain,
+		&i.ShareID,
+		&i.ReportTimezone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const createWebsite = `-- name: CreateWebsite :exec
 INSERT INTO workspace_websites (
     id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
@@ -120,6 +164,70 @@ func (q *Queries) GetWebsiteByShareID(ctx context.Context, shareID pgtype.Text) 
 	return i, err
 }
 
+const listVisibleWebsites = `-- name: ListVisibleWebsites :many
+SELECT
+    id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+FROM workspace_websites
+WHERE deleted_at IS NULL
+  AND (user_id = $1 OR team_id = ANY($2::uuid[]))
+ORDER BY created_at DESC
+LIMIT $3 OFFSET $4
+`
+
+type ListVisibleWebsitesParams struct {
+	UserID  uuid.UUID   `json:"user_id"`
+	Column2 []uuid.UUID `json:"column_2"`
+	Limit   int32       `json:"limit"`
+	Offset  int32       `json:"offset"`
+}
+
+type ListVisibleWebsitesRow struct {
+	ID             uuid.UUID   `json:"id"`
+	UserID         uuid.UUID   `json:"user_id"`
+	TeamID         pgtype.UUID `json:"team_id"`
+	Name           string      `json:"name"`
+	Domain         string      `json:"domain"`
+	ShareID        pgtype.Text `json:"share_id"`
+	ReportTimezone string      `json:"report_timezone"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) ListVisibleWebsites(ctx context.Context, arg ListVisibleWebsitesParams) ([]ListVisibleWebsitesRow, error) {
+	rows, err := q.db.Query(ctx, listVisibleWebsites,
+		arg.UserID,
+		arg.Column2,
+		arg.Limit,
+		arg.Offset,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVisibleWebsitesRow{}
+	for rows.Next() {
+		var i ListVisibleWebsitesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.TeamID,
+			&i.Name,
+			&i.Domain,
+			&i.ShareID,
+			&i.ReportTimezone,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listWebsitesByUser = `-- name: ListWebsitesByUser :many
 SELECT
     id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
@@ -214,6 +322,50 @@ func (q *Queries) UpdateWebsiteShareID(ctx context.Context, arg UpdateWebsiteSha
 		arg.UserID,
 	)
 	var i UpdateWebsiteShareIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TeamID,
+		&i.Name,
+		&i.Domain,
+		&i.ShareID,
+		&i.ReportTimezone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const updateWebsiteShareIDByID = `-- name: UpdateWebsiteShareIDByID :one
+UPDATE workspace_websites
+SET share_id = $2,
+    updated_at = $3
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+`
+
+type UpdateWebsiteShareIDByIDParams struct {
+	ID        uuid.UUID   `json:"id"`
+	ShareID   pgtype.Text `json:"share_id"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+type UpdateWebsiteShareIDByIDRow struct {
+	ID             uuid.UUID   `json:"id"`
+	UserID         uuid.UUID   `json:"user_id"`
+	TeamID         pgtype.UUID `json:"team_id"`
+	Name           string      `json:"name"`
+	Domain         string      `json:"domain"`
+	ShareID        pgtype.Text `json:"share_id"`
+	ReportTimezone string      `json:"report_timezone"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) UpdateWebsiteShareIDByID(ctx context.Context, arg UpdateWebsiteShareIDByIDParams) (UpdateWebsiteShareIDByIDRow, error) {
+	row := q.db.QueryRow(ctx, updateWebsiteShareIDByID, arg.ID, arg.ShareID, arg.UpdatedAt)
+	var i UpdateWebsiteShareIDByIDRow
 	err := row.Scan(
 		&i.ID,
 		&i.UserID,
