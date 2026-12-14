@@ -4,6 +4,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"go.uber.org/fx"
 
+	expcmd "umami-go/internal/analytics/experience/application/command"
 	expquery "umami-go/internal/analytics/experience/application/query"
 	expdomain "umami-go/internal/analytics/experience/domain"
 	exprepo "umami-go/internal/analytics/experience/infrastructure/repository"
@@ -16,6 +17,7 @@ var Module = fx.Module("analytics.experience",
 		exprepo.NewExperienceRepo,
 		func(r *exprepo.ExperienceRepo) expdomain.Repository { return r },
 		expquery.NewGetExperience,
+		expcmd.NewUpdateErrorIssue,
 		exphttp.NewHandler,
 	),
 	fx.Invoke(func(e *echo.Echo, h *exphttp.Handler) {

@@ -428,6 +428,50 @@ paths:
       responses:
         "200":
           description: 原始 gzip HTML 快照流
+  /api/error:
+    post:
+      operationId: ingestErrorTelemetry
+      summary: 泳道 3 公开错误采集入口（64 KiB 硬限、内存令牌桶防风暴、RE2 堆栈归一化与异步落库）
+      responses:
+        "200":
+          description: 错误上报已进入异步批刷队列并返回稳定指纹
+        "429":
+          description: 触发站点错误风暴令牌桶限流（RATE_LIMITED）
+  /api/vitals:
+    post:
+      operationId: ingestWebVitals
+      summary: 泳道 1 扩展 Core Web Vitals 公开采集入口（32 KiB 硬限、服务端权威评级与异步落库）
+      responses:
+        "200":
+          description: Core Web Vitals 样本已进入异步批刷队列
+  /v1/analytics/experience/me/{website_id}/errors:
+    get:
+      operationId: listErrorIssues
+      summary: 按状态与时间窗查询聚合后的错误问题清单（含影响会话数与归一化堆栈）
+      responses:
+        "200":
+          description: 错误问题列表
+  /v1/analytics/experience/me/{website_id}/errors/{issue_id}/events:
+    get:
+      operationId: listErrorEvents
+      summary: 查询单条错误问题下的原始堆栈与设备上下文明细
+      responses:
+        "200":
+          description: 错误事件样本列表
+  /v1/analytics/experience/me/{website_id}/errors/{issue_id}:
+    patch:
+      operationId: updateErrorIssueStatus
+      summary: 流转错误问题处理状态（open / resolved / ignored，需写权限）
+      responses:
+        "200":
+          description: 更新后的错误问题
+  /v1/analytics/experience/me/{website_id}/vitals:
+    get:
+      operationId: getWebVitalsReport
+      summary: 查询 LCP / INP / CLS / FCP / TTFB 精确分位数（P50/P75/P95）与按路径慢页排行
+      responses:
+        "200":
+          description: Core Web Vitals 聚合报表
 components:
   schemas:
     OverviewStats:

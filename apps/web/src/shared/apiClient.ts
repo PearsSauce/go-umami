@@ -278,6 +278,72 @@ export interface EventDetailItem {
   created_at: string;
 }
 
+export interface ErrorIssueItem {
+  id: string;
+  website_id: string;
+  fingerprint: string;
+  name: string;
+  message: string;
+  normalized_stack: string;
+  status: "open" | "resolved" | "ignored";
+  occurrences: number;
+  affected_sessions: number;
+  first_seen_at: string;
+  last_seen_at: string;
+  last_url_path: string;
+  last_release: string;
+}
+
+export interface ErrorEventItem {
+  id: string;
+  issue_id: string;
+  website_id: string;
+  session_id: string;
+  url_path: string;
+  name: string;
+  message: string;
+  raw_stack: string;
+  release: string;
+  environment: string;
+  browser: string;
+  os: string;
+  device: string;
+  metadata: Record<string, unknown>;
+  occurred_at: string;
+}
+
+export interface VitalMetricSummary {
+  metric_name: "LCP" | "INP" | "CLS" | "FCP" | "TTFB";
+  samples: number;
+  p50: number;
+  p75: number;
+  p95: number;
+  good_count: number;
+  needs_improvement_count: number;
+  poor_count: number;
+  good_rate: number;
+  p75_rating: "good" | "needs-improvement" | "poor";
+}
+
+export interface VitalPathBreakdown {
+  url_path: string;
+  samples: number;
+  lcp_p75?: number;
+  inp_p75?: number;
+  cls_p75?: number;
+  fcp_p75?: number;
+  ttfb_p75?: number;
+  poor_rate: number;
+}
+
+export interface VitalsReportResponse {
+  website_id: string;
+  url_path?: string;
+  total_samples: number;
+  metrics: VitalMetricSummary[];
+  paths: VitalPathBreakdown[];
+}
+
 async function requestJson<T>(url: string, init: RequestInit = {}, token?: string): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -592,6 +658,74 @@ export async function fetchHeatmapSnapshotHtml(token: string, websiteId: string,
     throw new Error(`HTTP ${res.status}`);
   }
   return res.text();
+}
+
+export function postErrorReport(payload: Record<string, unknown>): Promise<{ accepted: boolean; fingerprint: string }> {
+  return requestJson<{ accepted: boolean; fingerprint: string }>("/api/error", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function postVitalsReport(payload: Record<string, unknown>): Promise<{ accepted: number }> {
+  return requestJson<{ accepted: number }>("/api/vitals", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listErrorIssues(
+  token: string,
+  websiteId: string,
+  status?: string,
+): Promise<{ items: ErrorIssueItem[] }> {
+  const qs = new URLSearchParams();
+  if (status && status !== "all") {
+    qs.set("status", status);
+  }
+  const suffix = qs.toString() ? `?${qs}` : "";
+  return requestJson<{ items: ErrorIssueItem[] }>(`/v1/analytics/experience/me/${websiteId}/errors${suffix}`, {}, token);
+}
+
+export function listErrorEvents(
+  token: string,
+  websiteId: string,
+  issueId: string,
+): Promise<{ items: ErrorEventItem[] }> {
+  return requestJson<{ items: ErrorEventItem[] }>(
+    `/v1/analytics/experience/me/${websiteId}/errors/${issueId}/events`,
+    {},
+    token,
+  );
+}
+
+export function updateErrorIssueStatus(
+  token: string,
+  websiteId: string,
+  issueId: string,
+  status: "open" | "resolved" | "ignored",
+): Promise<ErrorIssueItem> {
+  return requestJson<ErrorIssueItem>(
+    `/v1/analytics/experience/me/${websiteId}/errors/${issueId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    },
+    token,
+  );
+}
+
+export function fetchVitalsReport(
+  token: string,
+  websiteId: string,
+  urlPath?: string,
+): Promise<VitalsReportResponse> {
+  const qs = new URLSearchParams();
+  if (urlPath) {
+    qs.set("url_path", urlPath);
+  }
+  const suffix = qs.toString() ? `?${qs}` : "";
+  return requestJson<VitalsReportResponse>(`/v1/analytics/experience/me/${websiteId}/vitals${suffix}`, {}, token);
 }
 
 export function fetchSharedOverview(

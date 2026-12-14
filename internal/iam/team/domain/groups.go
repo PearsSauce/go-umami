@@ -62,7 +62,8 @@ var Actions = map[string]ActionSpec{
 	"me.workspace.segment.write": {Code: "me.workspace.segment.write", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.segment"},
 	"me.analytics.overview.read":   {Code: "me.analytics.overview.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.overview"},
 	"me.analytics.report.read":     {Code: "me.analytics.report.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.report"},
-	"me.analytics.experience.read": {Code: "me.analytics.experience.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.experience"},
+	"me.analytics.experience.read":  {Code: "me.analytics.experience.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.experience"},
+	"me.analytics.experience.write": {Code: "me.analytics.experience.write", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.experience"},
 }
 
 // ValidateCatalogs 在服务启动期守六条不变量（规范 §10.1）：

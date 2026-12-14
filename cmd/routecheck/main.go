@@ -19,6 +19,8 @@ var publicProtocolPaths = map[string]bool{
 	"/api/send":                 true,
 	"/api/batch":                true,
 	"/api/record":               true,
+	"/api/error":                true,
+	"/api/vitals":               true,
 	"/api/share/:slug/overview": true,
 	"/script.js":                true,
 	"/recorder.js":              true,

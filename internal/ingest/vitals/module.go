@@ -1,0 +1,39 @@
+package vitals
+
+import (
+	"context"
+	"time"
+
+	"go.uber.org/fx"
+
+	vitalscmd "umami-go/internal/ingest/vitals/application/command"
+	vitalsdomain "umami-go/internal/ingest/vitals/domain"
+	vitalsrepo "umami-go/internal/ingest/vitals/infrastructure/repository"
+	vitalshttp "umami-go/internal/ingest/vitals/interfaces/http"
+	vitalsworker "umami-go/internal/ingest/vitals/interfaces/worker"
+)
+
+// Module 是 ingest.vitals 座唯一允许出现 fx. 的出口（规范 §2.3）。
+var Module = fx.Module("ingest.vitals",
+	fx.Provide(
+		vitalsrepo.NewVitalsRepo,
+		func(r *vitalsrepo.VitalsRepo) vitalsdomain.Repository { return r },
+		vitalscmd.NewFlushVitals,
+		func(flush *vitalscmd.FlushVitals) *vitalsworker.Spool {
+			return vitalsworker.NewSpool(flush, 400*time.Millisecond)
+		},
+		vitalshttp.NewHandler,
+	),
+	fx.Invoke((*vitalshttp.Handler).RegisterRoutes),
+	fx.Invoke(func(lc fx.Lifecycle, spool *vitalsworker.Spool) {
+		lc.Append(fx.Hook{
+			OnStart: func(_ context.Context) error {
+				spool.Start()
+				return nil
+			},
+			OnStop: func(ctx context.Context) error {
+				return spool.Stop(ctx)
+			},
+		})
+	}),
+)

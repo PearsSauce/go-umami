@@ -21,6 +21,8 @@ import (
 	iamuser "umami-go/internal/iam/user"
 	ingestevent "umami-go/internal/ingest/event"
 	ingestrecording "umami-go/internal/ingest/recording"
+	ingesttelemetry "umami-go/internal/ingest/telemetry"
+	ingestvitals "umami-go/internal/ingest/vitals"
 	platformhealth "umami-go/internal/platform/health"
 	platformsettings "umami-go/internal/platform/settings"
 	platformwebembed "umami-go/internal/platform/webembed"
@@ -49,11 +51,14 @@ var AllModules = fx.Options(
 		NewAuthMiddleware,
 		NewWebsiteLookupAdapter,
 		NewRecordingWebsiteLookupAdapter,
+		NewTelemetryWebsiteLookupAdapter,
+		NewVitalsWebsiteLookupAdapter,
 		NewIngestBatchSourceAdapter,
 		NewWebsiteTimezoneAdapter,
 		NewWebsiteAccessAdapter,
 		NewReportWebsiteAccessAdapter,
 		NewExperienceWebsiteAccessAdapter,
+		NewExperienceErrorIssueStatusAdapter,
 		NewShareSiteAccessAdapter,
 		NewWebembedShareReaderAdapter,
 	),
@@ -69,9 +74,11 @@ var AllModules = fx.Options(
 	workspacewebsite.Module,
 	workspacesegment.Module,
 
-	// 3. ingest 域：泳道 1 事件与泳道 2 录屏/热图表引用 workspace_websites。
+	// 3. ingest 域：泳道 1 事件与 CWV、泳道 2 录屏/热图及泳道 3 错误表引用 workspace_websites。
 	ingestevent.Module,
+	ingestvitals.Module,
 	ingestrecording.Module,
+	ingesttelemetry.Module,
 
 	// 4. analytics 域：rollup 汇总表引用 workspace_websites 并消费 ingest 水位；overview/report/experience 只读查询其产出。
 	analyticsrollup.Module,

@@ -22,6 +22,8 @@ import (
 	userdomain "umami-go/internal/iam/user/domain"
 	eventdomain "umami-go/internal/ingest/event/domain"
 	recordingdomain "umami-go/internal/ingest/recording/domain"
+	teledomain "umami-go/internal/ingest/telemetry/domain"
+	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	webembeddomain "umami-go/internal/platform/webembed/domain"
 	segmentdomain "umami-go/internal/workspace/segment/domain"
 	websitedomain "umami-go/internal/workspace/website/domain"
@@ -527,6 +529,32 @@ func (a *recordingWebsiteLookupAdapter) ExistsActive(ctx context.Context, websit
 	return a.inner.ExistsActive(ctx, websiteID)
 }
 
+type telemetryWebsiteLookupAdapter struct {
+	inner eventdomain.WebsiteLookup
+}
+
+// NewTelemetryWebsiteLookupAdapter 复用 60s 站点短缓存校验，确保 /api/error 零同步库事务（规范 §4.3）。
+func NewTelemetryWebsiteLookupAdapter(inner eventdomain.WebsiteLookup) teledomain.WebsiteLookup {
+	return &telemetryWebsiteLookupAdapter{inner: inner}
+}
+
+func (a *telemetryWebsiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.UUID) (bool, error) {
+	return a.inner.ExistsActive(ctx, websiteID)
+}
+
+type vitalsWebsiteLookupAdapter struct {
+	inner eventdomain.WebsiteLookup
+}
+
+// NewVitalsWebsiteLookupAdapter 复用 60s 站点短缓存校验，确保 /api/vitals 零同步库事务（规范 §4.3）。
+func NewVitalsWebsiteLookupAdapter(inner eventdomain.WebsiteLookup) vitalsdomain.WebsiteLookup {
+	return &vitalsWebsiteLookupAdapter{inner: inner}
+}
+
+func (a *vitalsWebsiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.UUID) (bool, error) {
+	return a.inner.ExistsActive(ctx, websiteID)
+}
+
 type experienceWebsiteAccessAdapter struct {
 	sites websitedomain.Repository
 	teams teamdomain.Repository
@@ -538,6 +566,14 @@ func NewExperienceWebsiteAccessAdapter(sites websitedomain.Repository, teams tea
 }
 
 func (a *experienceWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (expdomain.WebsiteScope, error) {
+	return a.authorize(ctx, principalID, websiteID, false)
+}
+
+func (a *experienceWebsiteAccessAdapter) AuthorizeWebsiteWrite(ctx context.Context, principalID, websiteID uuid.UUID) (expdomain.WebsiteScope, error) {
+	return a.authorize(ctx, principalID, websiteID, true)
+}
+
+func (a *experienceWebsiteAccessAdapter) authorize(ctx context.Context, principalID, websiteID uuid.UUID, requireWrite bool) (expdomain.WebsiteScope, error) {
 	site, err := a.sites.FindByID(ctx, websiteID)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
@@ -556,12 +592,57 @@ func (a *experienceWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, p
 			}
 			return expdomain.WebsiteScope{}, mErr
 		}
-		if !teamdomain.CanReadWebsite(member.Role) {
+		if requireWrite {
+			if !teamdomain.CanWriteWebsite(member.Role) {
+				return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
+			}
+		} else if !teamdomain.CanReadWebsite(member.Role) {
 			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
 		}
 	}
 	return expdomain.WebsiteScope{
 		WebsiteID:      site.ID,
 		ReportTimezone: site.ReportTimezone,
+	}, nil
+}
+
+type experienceErrorIssueStatusAdapter struct {
+	repo teledomain.Repository
+}
+
+// NewExperienceErrorIssueStatusAdapter 将 ingest.telemetry 错误状态写能力经窄口暴露给 analytics.experience，
+// 保持两域基础设施包零直接导入（规范 §2.6）。
+func NewExperienceErrorIssueStatusAdapter(repo teledomain.Repository) expdomain.ErrorIssueStatusWriter {
+	return &experienceErrorIssueStatusAdapter{repo: repo}
+}
+
+func (a *experienceErrorIssueStatusAdapter) SetIssueStatus(
+	ctx context.Context,
+	websiteID, issueID uuid.UUID,
+	status string,
+) (expdomain.ErrorIssueItem, error) {
+	issue, err := a.repo.UpdateErrorIssueStatus(ctx, websiteID, issueID, status)
+	if err != nil {
+		if errors.Is(err, teledomain.ErrIssueNotFound) {
+			return expdomain.ErrorIssueItem{}, expdomain.ErrIssueNotFound
+		}
+		if errors.Is(err, teledomain.ErrInvalidStatus) {
+			return expdomain.ErrorIssueItem{}, expdomain.ErrInvalidIssueStatus
+		}
+		return expdomain.ErrorIssueItem{}, err
+	}
+	return expdomain.ErrorIssueItem{
+		ID:              issue.ID,
+		WebsiteID:       issue.WebsiteID,
+		Fingerprint:     issue.Fingerprint,
+		Name:            issue.Name,
+		Message:         issue.Message,
+		NormalizedStack: issue.NormalizedStack,
+		Status:          issue.Status,
+		Occurrences:     issue.Occurrences,
+		FirstSeenAt:     issue.FirstSeenAt,
+		LastSeenAt:      issue.LastSeenAt,
+		LastURLPath:     issue.LastURLPath,
+		LastRelease:     issue.LastRelease,
 	}, nil
 }

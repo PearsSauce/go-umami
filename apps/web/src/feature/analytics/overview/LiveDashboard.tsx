@@ -326,7 +326,7 @@ export function LiveDashboard() {
             variant={workspaceView === "experience" ? "primary" : "secondary"}
             onPress={() => setWorkspaceView("experience")}
           >
-            体验分析（录屏 / 热图）
+            体验分析（录屏 / 热图 / 错误 / 性能）
           </Button>
           <Button
             size="sm"

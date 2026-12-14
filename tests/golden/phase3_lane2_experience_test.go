@@ -116,7 +116,7 @@ func TestPhase3Lane2RecordingBlobStoreAndExperienceEndToEndPG18(t *testing.T) {
 	recordinghttp.NewHandler(fxapp.NewRecordingWebsiteLookupAdapter(siteLookup), spool).RegisterRoutes(e)
 
 	expAccess := fxapp.NewExperienceWebsiteAccessAdapter(wRepo, tRepo)
-	exphttp.NewHandler(expquery.NewGetExperience(txMgr, txMgr, expAccess, expRepo, blobs), authMW).RegisterRoutes(e)
+	exphttp.NewHandler(expquery.NewGetExperience(txMgr, txMgr, expAccess, expRepo, blobs), nil, authMW).RegisterRoutes(e)
 
 	// 1. 建立 ownerA、viewerA（team-view-only）与 ownerB（独立租户）。
 	passHash, err := hasher.Hash("ExpPass2026!")
