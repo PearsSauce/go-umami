@@ -1,0 +1,9 @@
+{
+  "name": "@umami/recorder",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build ./src/bootstrap.ts --outfile ./dist/recorder.js --target=browser --format=iife --minify && bun build ./src/heatmap.ts --outfile ./dist/recorder-heatmap.js --target=browser --format=iife --minify",
+    "check:size": "bun run ./scripts/check-size.ts"
+  }
+}

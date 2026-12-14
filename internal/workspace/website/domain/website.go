@@ -1,0 +1,59 @@
+package domain
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+var (
+	ErrWebsiteNotFound = errors.New("website: not found")
+	ErrInvalidName     = errors.New("website: invalid name")
+	ErrInvalidDomain   = errors.New("website: invalid domain")
+	ErrInvalidTimezone = errors.New("website: invalid report_timezone")
+)
+
+// Website 为被分析站点聚合根。
+// ReportTimezone 决定站点主报表日/月精确 UV 位图的自然日边界（含夏令时切分）。
+type Website struct {
+	ID             uuid.UUID
+	UserID         uuid.UUID
+	TeamID         *uuid.UUID
+	Name           string
+	Domain         string
+	ShareID        string
+	ReportTimezone string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
+// NewWebsite 在领域层执行纯判据校验；时间点由调用方显式传入（通则 §2.1）。
+func NewWebsite(id, userID uuid.UUID, teamID *uuid.UUID, name, domain, reportTZ string, now time.Time) (Website, error) {
+	name = strings.TrimSpace(name)
+	domain = strings.TrimSpace(domain)
+	reportTZ = strings.TrimSpace(reportTZ)
+	if name == "" || len(name) > 100 {
+		return Website{}, ErrInvalidName
+	}
+	if domain == "" || len(domain) > 500 || strings.ContainsAny(domain, " \t\r\n") {
+		return Website{}, ErrInvalidDomain
+	}
+	if reportTZ == "" {
+		reportTZ = "UTC"
+	}
+	if _, err := time.LoadLocation(reportTZ); err != nil {
+		return Website{}, ErrInvalidTimezone
+	}
+	return Website{
+		ID:             id,
+		UserID:         userID,
+		TeamID:         teamID,
+		Name:           name,
+		Domain:         domain,
+		ReportTimezone: reportTZ,
+		CreatedAt:      now.UTC(),
+		UpdatedAt:      now.UTC(),
+	}, nil
+}

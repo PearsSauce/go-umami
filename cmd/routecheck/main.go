@@ -1,0 +1,185 @@
+package main
+
+import (
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"os"
+	"path/filepath"
+	"strings"
+
+	sechttp "umami-go/internal/iam/security/interfaces/http"
+	teamdomain "umami-go/internal/iam/team/domain"
+)
+
+// publicProtocolPaths 为显式豁免控制台 /v1/<域>/<座> 前缀与权限码的公开采集与探针路径（规范 §7.1）。
+var publicProtocolPaths = map[string]bool{
+	"/v1/health/drain": true,
+	"/api/send":        true,
+	"/api/batch":       true,
+	"/api/record":      true,
+	"/script.js":       true,
+	"/recorder.js":     true,
+	"/q/:slug":         true,
+	"/p/:slug":         true,
+	"/share/:slug*":    true,
+}
+
+type routeRecord struct {
+	file   string
+	line   int
+	method string
+	path   string
+	perm   string
+	public bool
+}
+
+func main() {
+	if err := selfTest(); err != nil {
+		fmt.Fprintf(os.Stderr, "routecheck self-test failed: %v\n", err)
+		os.Exit(1)
+	}
+	if err := run("."); err != nil {
+		fmt.Fprintf(os.Stderr, "routecheck failed:\n%v\n", err)
+		os.Exit(1)
+	}
+	fmt.Println("routecheck: OK (route prefixes, surface isolation, permission catalog, and auth throttle coverage verified)")
+}
+
+func selfTest() error {
+	bad := []routeRecord{
+		{file: "synthetic.go", line: 10, method: "POST", path: "/v1/workspace/website/me", perm: "iam.user.read"},
+	}
+	if err := validateRoutes(bad); err == nil {
+		return fmt.Errorf("expected cross-surface permission mismatch to fail")
+	}
+	if !sechttp.IsAuthSurfacePath("/v1/iam/authn/me/login") {
+		return fmt.Errorf("authSurfacePrefixes missing /v1/iam/authn/me/login")
+	}
+	return nil
+}
+
+func run(root string) error {
+	if err := teamdomain.ValidateCatalogs(); err != nil {
+		return fmt.Errorf("permission catalog invalid: %w", err)
+	}
+	if len(sechttp.AuthSurfacePrefixes()) == 0 {
+		return fmt.Errorf("scanner blind: authSurfacePrefixes is empty")
+	}
+
+	var routes []routeRecord
+	err := filepath.WalkDir(filepath.Join(root, "internal"), func(path string, d os.DirEntry, walkErr error) error {
+		if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return walkErr
+		}
+		if !strings.Contains(filepath.ToSlash(path), "/interfaces/http/") {
+			return nil
+		}
+		found, err := extractRoutes(path)
+		if err != nil {
+			return err
+		}
+		routes = append(routes, found...)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(routes) == 0 {
+		return fmt.Errorf("scanner blind: zero HTTP routes discovered")
+	}
+	return validateRoutes(routes)
+}
+
+func extractRoutes(path string) ([]routeRecord, error) {
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, path, nil, parser.ParseComments)
+	if err != nil {
+		return nil, fmt.Errorf("parse %s: %w", path, err)
+	}
+	lineComments := map[int]string{}
+	for _, cg := range file.Comments {
+		for _, c := range cg.List {
+			pos := fset.Position(c.Pos())
+			lineComments[pos.Line] = strings.TrimSpace(strings.TrimPrefix(c.Text, "//"))
+		}
+	}
+
+	httpMethods := map[string]bool{
+		"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true,
+	}
+	var out []routeRecord
+	ast.Inspect(file, func(n ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || len(call.Args) < 2 {
+			return true
+		}
+		sel, ok := call.Fun.(*ast.SelectorExpr)
+		if !ok || !httpMethods[sel.Sel.Name] {
+			return true
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return true
+		}
+		routePath := strings.Trim(lit.Value, `"`)
+		line := fset.Position(call.Pos()).Line
+		rec := routeRecord{
+			file:   path,
+			line:   line,
+			method: sel.Sel.Name,
+			path:   routePath,
+		}
+		if comment, ok := lineComments[line-1]; ok {
+			if strings.HasPrefix(comment, "perm:") {
+				rec.perm = strings.TrimSpace(strings.TrimPrefix(comment, "perm:"))
+			} else if strings.HasPrefix(comment, "public-protocol:") {
+				rec.public = true
+			}
+		}
+		out = append(out, rec)
+		return true
+	})
+	return out, nil
+}
+
+func validateRoutes(routes []routeRecord) error {
+	var errs []string
+	for _, r := range routes {
+		if r.public || publicProtocolPaths[r.path] {
+			if !publicProtocolPaths[r.path] {
+				errs = append(errs, fmt.Sprintf("%s:%d: public-protocol path %q is not in publicProtocolPaths whitelist", r.file, r.line, r.path))
+			}
+			continue
+		}
+		if !strings.HasPrefix(r.path, "/v1/") {
+			errs = append(errs, fmt.Sprintf("%s:%d: console route %q must start with /v1/<domain>/<seat>", r.file, r.line, r.path))
+			continue
+		}
+		if r.perm == "" {
+			errs = append(errs, fmt.Sprintf("%s:%d: route %s %q missing // perm: <code> annotation", r.file, r.line, r.method, r.path))
+			continue
+		}
+		action, exists := teamdomain.Actions[r.perm]
+		if !exists {
+			errs = append(errs, fmt.Sprintf("%s:%d: permission %q not registered in teamdomain.Actions", r.file, r.line, r.perm))
+			continue
+		}
+		if strings.Contains(r.path, "/me") && action.Surface != teamdomain.SurfaceMe {
+			errs = append(errs, fmt.Sprintf("%s:%d: /me route %q bound to non-me permission %q", r.file, r.line, r.path, r.perm))
+		}
+		if strings.Contains(r.path, "/admin") && action.Surface != teamdomain.SurfaceAdmin {
+			errs = append(errs, fmt.Sprintf("%s:%d: /admin route %q bound to non-admin permission %q", r.file, r.line, r.path, r.perm))
+		}
+		if strings.Contains(r.path, "/login") || strings.Contains(r.path, "/refresh") || strings.Contains(r.path, "/2fa/verify") {
+			if !sechttp.IsAuthSurfacePath(r.path) {
+				errs = append(errs, fmt.Sprintf("%s:%d: credential route %q missing from authSurfacePrefixes", r.file, r.line, r.path))
+			}
+		}
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", strings.Join(errs, "\n"))
+	}
+	return nil
+}

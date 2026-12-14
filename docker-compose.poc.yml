@@ -1,0 +1,54 @@
+# Phase 0 硬门禁 PoC 生产级压测环境（适用于独立 NVMe 宿主机）。
+# 锁定 PostgreSQL 18.7 + TimescaleDB 2.32.3（TSL Hypercore）+ pg_roaringbitmap v1.3.0。
+services:
+  tsdb-primary:
+    image: timescale/timescaledb-ha:pg18-latest
+    container_name: umami-poc-tsdb-primary
+    environment:
+      POSTGRES_USER: umami
+      POSTGRES_PASSWORD: umami_poc_password
+      POSTGRES_DB: umami_poc
+    command:
+      - postgres
+      - -c
+      - shared_buffers=8GB
+      - -c
+      - effective_cache_size=24GB
+      - -c
+      - work_mem=64MB
+      - -c
+      - maintenance_work_mem=2GB
+      - -c
+      - max_wal_size=8GB
+      - -c
+      - wal_level=replica
+      - -c
+      - max_wal_senders=6
+      - -c
+      - max_replication_slots=6
+      - -c
+      - lock_timeout=2000
+      - -c
+      - shared_preload_libraries=timescaledb
+    ports:
+      - "5433:5432"
+    volumes:
+      - tsdb_primary_data:/home/postgres/pgdata/data
+      - ./bench/poc/backend/schema_timescaledb.sql:/docker-entrypoint-initdb.d/01_schema.sql:ro
+
+  minio:
+    image: minio/minio:latest
+    container_name: umami-poc-minio
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: umami
+      MINIO_ROOT_PASSWORD: umami_poc_password
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - minio_data:/data
+
+volumes:
+  tsdb_primary_data:
+  minio_data:

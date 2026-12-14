@@ -1,0 +1,101 @@
+package domain
+
+import (
+	"fmt"
+	"strings"
+)
+
+// Surface 标识权限所属交互面，管理面与客户面码与组均不互通（规范 §2.5、§10.1）。
+type Surface string
+
+const (
+	SurfaceAdmin Surface = "admin"
+	SurfaceMe    Surface = "me"
+)
+
+// GroupSpec 定义权限组目录项。
+type GroupSpec struct {
+	Key     string
+	Domain  string
+	Surface Surface
+	Name    string
+}
+
+// ActionSpec 定义动作权限码目录项；页面码的 GroupKey 必须为空。
+type ActionSpec struct {
+	Code     string
+	Domain   string
+	Surface  Surface
+	GroupKey string
+	IsPage   bool
+}
+
+// Groups 为全仓权限组唯一真源（规范 §10.1）。
+var Groups = map[string]GroupSpec{
+	"admin.iam.user":        {Key: "admin.iam.user", Domain: "iam", Surface: SurfaceAdmin, Name: "用户管理"},
+	"admin.iam.team":        {Key: "admin.iam.team", Domain: "iam", Surface: SurfaceAdmin, Name: "团队与权限管理"},
+	"admin.platform.config": {Key: "admin.platform.config", Domain: "platform", Surface: SurfaceAdmin, Name: "平台运行配置"},
+	"me.workspace.website":  {Key: "me.workspace.website", Domain: "workspace", Surface: SurfaceMe, Name: "站点管理"},
+	"me.analytics.overview": {Key: "me.analytics.overview", Domain: "analytics", Surface: SurfaceMe, Name: "概览分析"},
+}
+
+// Actions 为全仓动作与页面权限码唯一真源，由 cmd/routecheck 与启动期 ValidateCatalogs 共同校验。
+var Actions = map[string]ActionSpec{
+	"iam.user.read":              {Code: "iam.user.read", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.user"},
+	"iam.user.write":             {Code: "iam.user.write", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.user"},
+	"iam.team.read":              {Code: "iam.team.read", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.team"},
+	"platform.settings.write":    {Code: "platform.settings.write", Domain: "platform", Surface: SurfaceAdmin, GroupKey: "admin.platform.config"},
+	"me.workspace.website.read":  {Code: "me.workspace.website.read", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
+	"me.workspace.website.write": {Code: "me.workspace.website.write", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
+	"me.analytics.overview.read": {Code: "me.analytics.overview.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.overview"},
+}
+
+// ValidateCatalogs 在服务启动期守六条不变量（规范 §10.1）：
+// 1. 每枚动作码字段完整且 map 键与 Code 一致；
+// 2. 动作码所挂 GroupKey 必须在 Groups 中已登记；
+// 3. Groups 的 map 键与 Key 一致；
+// 4. 动作码与所属组同域同面（不跨域、不跨面）；
+// 5. 页面码不挂动作组；
+// 6. 每个已登记组至少包含一枚动作码。
+func ValidateCatalogs() error {
+	groupCount := make(map[string]int, len(Groups))
+	for k, g := range Groups {
+		if k == "" || g.Key != k || g.Domain == "" {
+			return fmt.Errorf("invalid permission group %q", k)
+		}
+		groupCount[k] = 0
+	}
+
+	for k, a := range Actions {
+		if k == "" || a.Code != k || a.Domain == "" {
+			return fmt.Errorf("invalid permission action %q", k)
+		}
+		if a.Surface == SurfaceMe && !strings.HasPrefix(a.Code, "me.") {
+			return fmt.Errorf("me-surface permission %q missing me prefix", a.Code)
+		}
+		if a.Surface == SurfaceAdmin && strings.HasPrefix(a.Code, "me.") {
+			return fmt.Errorf("admin-surface permission %q must not carry me prefix", a.Code)
+		}
+		if a.IsPage {
+			if a.GroupKey != "" {
+				return fmt.Errorf("page permission %q must not attach to action group %q", a.Code, a.GroupKey)
+			}
+			continue
+		}
+		g, ok := Groups[a.GroupKey]
+		if !ok {
+			return fmt.Errorf("action %q references unregistered group %q", a.Code, a.GroupKey)
+		}
+		if g.Domain != a.Domain || g.Surface != a.Surface {
+			return fmt.Errorf("action %q (%s/%s) mismatches group %q (%s/%s)", a.Code, a.Domain, a.Surface, g.Key, g.Domain, g.Surface)
+		}
+		groupCount[g.Key]++
+	}
+
+	for k, cnt := range groupCount {
+		if cnt == 0 {
+			return fmt.Errorf("permission group %q has zero registered actions", k)
+		}
+	}
+	return nil
+}

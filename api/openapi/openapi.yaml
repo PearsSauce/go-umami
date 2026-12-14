@@ -1,0 +1,76 @@
+openapi: 3.1.0
+info:
+  title: Umami Analytics API
+  version: 0.1.0
+  description: >
+    控制台端点遵循 /v1/<域>/<座>/{admin|me}/... 面分离与 200 业务本体响应约定；
+    公开采集端点（/api/send 等）归属公开协议面。
+paths:
+  /v1/health/drain:
+    get:
+      operationId: getHealthDrain
+      summary: 服务健康与排空探针
+      responses:
+        "200":
+          description: 正常状态体
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, database]
+                properties:
+                  status:
+                    type: string
+                    enum: [ok, draining]
+                  database:
+                    type: string
+                    enum: [up, down]
+  /v1/workspace/website/me:
+    get:
+      operationId: listMyWebsites
+      summary: 查询当前主体可见站点列表
+      responses:
+        "200":
+          description: 站点列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Website"
+components:
+  schemas:
+    Website:
+      type: object
+      required: [id, name, domain, report_timezone, created_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        name:
+          type: string
+        domain:
+          type: string
+        report_timezone:
+          type: string
+        share_id:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+    ErrorResponse:
+      type: object
+      required: [code, message, request_id]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        request_id:
+          type: string
+        data:
+          type: object

@@ -1,0 +1,16 @@
+{
+  "name": "umami-monorepo",
+  "private": true,
+  "workspaces": [
+    "apps/web",
+    "packages/tracker",
+    "packages/recorder"
+  ],
+  "scripts": {
+    "dev:web": "bun run --cwd apps/web dev",
+    "build:web": "bun run --cwd apps/web build",
+    "build:scripts": "bun run --cwd packages/tracker build && bun run --cwd packages/recorder build",
+    "check:scripts": "bun run --cwd packages/tracker check:size && bun run --cwd packages/recorder check:size",
+    "test:web": "bun run --cwd apps/web test"
+  }
+}

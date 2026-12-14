@@ -1,0 +1,11 @@
+/* Tailwind CSS v4 必须置于 HeroUI v3 样式之前（HeroUI v3 规范）。 */
+@import "tailwindcss";
+@import "@heroui/styles";
+
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+body {
+  font-family: var(--font-sans);
+}

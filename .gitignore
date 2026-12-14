@@ -1,0 +1,27 @@
+# Go build artifacts
+/bin/
+*.exe
+*.test
+*.out
+coverage.txt
+
+# Frontend / Bun / Vite
+node_modules/
+apps/web/dist/
+packages/tracker/dist/
+packages/recorder/dist/
+.vite/
+*.tsbuildinfo
+
+# Local runtime state
+.env
+.env.local
+data/
+tmp/
+*.wal
+*.pack
+
+# OS & Editor
+.DS_Store
+.idea/
+.vscode/

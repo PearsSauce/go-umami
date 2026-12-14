@@ -1,0 +1,117 @@
+package fxapp
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/labstack/echo/v5"
+	"go.uber.org/fx"
+
+	analyticsoverview "umami-go/internal/analytics/overview"
+	iamauthn "umami-go/internal/iam/authn"
+	iamsecurity "umami-go/internal/iam/security"
+	iamteam "umami-go/internal/iam/team"
+	iamuser "umami-go/internal/iam/user"
+	platformhealth "umami-go/internal/platform/health"
+	platformsettings "umami-go/internal/platform/settings"
+	workspacewebsite "umami-go/internal/workspace/website"
+	"umami-go/shared/infrastructure/config"
+	"umami-go/shared/infrastructure/database"
+)
+
+// AllModules 是全仓唯一装配清单（规范 §2.4）。
+// 书写行号即模块执行顺序与建表依赖顺序，由 cmd/ddlcheck 在构建期计算依赖图强制校验。
+var AllModules = fx.Options(
+	fx.Provide(
+		config.LoadEnv,
+		NewPools,
+		NewTransactionManager,
+		NewReplicaTransactionManager,
+		NewEcho,
+	),
+
+	// 1. iam 域：用户与团队表为被引用根，必须排在 workspace 之前。
+	iamuser.Module,
+	iamteam.Module,
+	iamsecurity.Module,
+	iamauthn.Module,
+
+	// 2. workspace 域：站点引用 iam_users / iam_teams。
+	workspacewebsite.Module,
+
+	// 3. analytics 域：分析与全时区精确 UV 路由。
+	analyticsoverview.Module,
+
+	// 4. platform 域：运行配置与健康探针。
+	platformsettings.Module,
+	platformhealth.Module,
+
+	fx.Invoke(RegisterHTTPServerLifecycle),
+)
+
+type dbPools struct {
+	primary *pgxpool.Pool
+	replica *pgxpool.Pool
+}
+
+// NewPools 初始化主库与可选只读副本连接池，并绑定优雅关闭钩子。
+func NewPools(lc fx.Lifecycle, env config.EnvConfig) (*dbPools, error) {
+	if env.DatabaseURL == "" {
+		return nil, fmt.Errorf("DATABASE_URL is required")
+	}
+	ctx := context.Background()
+	primary, err := pgxpool.New(ctx, env.DatabaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("connect primary database: %w", err)
+	}
+	var replica *pgxpool.Pool
+	if env.DatabaseReplicaURL != "" {
+		replica, err = pgxpool.New(ctx, env.DatabaseReplicaURL)
+		if err != nil {
+			primary.Close()
+			return nil, fmt.Errorf("connect replica database: %w", err)
+		}
+	}
+	lc.Append(fx.Hook{
+		OnStop: func(context.Context) error {
+			if replica != nil {
+				replica.Close()
+			}
+			primary.Close()
+			return nil
+		},
+	})
+	return &dbPools{primary: primary, replica: replica}, nil
+}
+
+func NewTransactionManager(pools *dbPools) database.TransactionManager {
+	return database.NewPoolManager(pools.primary, pools.replica)
+}
+
+func NewReplicaTransactionManager(pools *dbPools) database.ReplicaTransactionManager {
+	return database.NewPoolManager(pools.primary, pools.replica)
+}
+
+// RegisterHTTPServerLifecycle 使用 Echo v5 标准 http.Server 启动与优雅停机。
+func RegisterHTTPServerLifecycle(lc fx.Lifecycle, e *echo.Echo, env config.EnvConfig) {
+	srv := &http.Server{
+		Addr:    env.ListenAddr,
+		Handler: e,
+	}
+	lc.Append(fx.Hook{
+		OnStart: func(context.Context) error {
+			go func() {
+				if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+					slog.Error("http server stopped unexpectedly", "error", err)
+				}
+			}()
+			return nil
+		},
+		OnStop: func(ctx context.Context) error {
+			return srv.Shutdown(ctx)
+		},
+	})
+}

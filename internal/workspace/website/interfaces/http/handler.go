@@ -1,0 +1,89 @@
+package http
+
+import (
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/labstack/echo/v5"
+
+	websitecmd "umami-go/internal/workspace/website/application/command"
+	websitequery "umami-go/internal/workspace/website/application/query"
+	websitedomain "umami-go/internal/workspace/website/domain"
+	"umami-go/shared/common/apperr"
+	"umami-go/shared/infrastructure/http/response"
+)
+
+// Handler 注册 /v1/workspace/website/me 客户面端点，四层同形（规范 §2.5、§7.1）。
+type Handler struct {
+	create *websitecmd.CreateWebsite
+	list   *websitequery.ListWebsites
+}
+
+func NewHandler(create *websitecmd.CreateWebsite, list *websitequery.ListWebsites) *Handler {
+	return &Handler{create: create, list: list}
+}
+
+// RegisterRoutes 在座内完成路由与权限码声明，供 cmd/routecheck 静态核对。
+func (h *Handler) RegisterRoutes(e *echo.Echo) {
+	// perm: me.workspace.website.read
+	e.GET("/v1/workspace/website/me", h.List)
+	// perm: me.workspace.website.write
+	e.POST("/v1/workspace/website/me", h.Create)
+}
+
+type createWebsiteReq struct {
+	Name           string     `json:"name"`
+	Domain         string     `json:"domain"`
+	TeamID         *uuid.UUID `json:"team_id"`
+	ReportTimezone string     `json:"report_timezone"`
+}
+
+func (h *Handler) List(c *echo.Context) error {
+	principalID, ok := c.Get("principal_id").(uuid.UUID)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	items, err := h.list.Handle(c.Request().Context(), websitequery.ListWebsitesInput{
+		UserID: principalID,
+		Limit:  50,
+	})
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
+	}
+	return response.Success(c, map[string]any{"items": items})
+}
+
+func (h *Handler) Create(c *echo.Context) error {
+	principalID, ok := c.Get("principal_id").(uuid.UUID)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	var req createWebsiteReq
+	if err := c.Bind(&req); err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+	}
+	site, err := h.create.Handle(c.Request().Context(), websitecmd.CreateWebsiteInput{
+		UserID:         principalID,
+		TeamID:         req.TeamID,
+		Name:           req.Name,
+		Domain:         req.Domain,
+		ReportTimezone: req.ReportTimezone,
+	})
+	if err != nil {
+		return response.FailErr(c, mapDomainError(err))
+	}
+	return response.Success(c, site)
+}
+
+func mapDomainError(err error) error {
+	switch {
+	case errors.Is(err, websitedomain.ErrInvalidTimezone):
+		return apperr.New(apperr.CodeInvalidTimezone, err)
+	case errors.Is(err, websitedomain.ErrInvalidName), errors.Is(err, websitedomain.ErrInvalidDomain):
+		return apperr.New(apperr.CodeInvalidRequest, err)
+	case errors.Is(err, websitedomain.ErrWebsiteNotFound):
+		return apperr.New(apperr.CodeNotFound, err)
+	default:
+		return apperr.New(apperr.CodeInternal, err)
+	}
+}

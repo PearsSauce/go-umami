@@ -1,0 +1,29 @@
+version: "2"
+
+run:
+  timeout: 5m
+
+linters:
+  default: standard
+  enable:
+    - gosec
+    - errorlint
+    - bodyclose
+    - sqlclosecheck
+  settings:
+    gosec:
+      includes:
+        - G201
+        - G202
+        - G401
+        - G402
+        - G501
+        - G505
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - gosec
+      - path: bench/poc/
+        linters:
+          - gosec
