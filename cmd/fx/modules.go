@@ -62,6 +62,9 @@ var AllModules = fx.Options(
 	platformsettings.Module,
 	platformhealth.Module,
 
+	// 6. 启动期按 AllModules 顺序执行内嵌迁移并按需引导首任管理员，随后暴露 HTTP 服务。
+	fx.Invoke(RunStartupMigrations),
+	fx.Invoke(BootstrapAdminAndDemo),
 	fx.Invoke(RegisterHTTPServerLifecycle),
 )
 

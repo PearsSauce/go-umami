@@ -1,0 +1,218 @@
+// 统一控制台 API 客户端：遵循 200 业务本体直出与 {code, message, request_id} 错误形状（规范 §7.3）。
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+  request_id?: string;
+}
+
+export interface LoginResponse {
+  access_token: string;
+  refresh_token: string;
+  session_no: string;
+  principal_id: string;
+  expires_at: string;
+}
+
+export interface WebsiteItem {
+  ID: string;
+  Name: string;
+  Domain: string;
+  ReportTimezone: string;
+}
+
+export interface OverviewStats {
+  website_id: string;
+  timezone: string;
+  route_used: "site_tz_bitmap" | "utc_hourly_splice" | "hypercore_exact";
+  pageviews: number;
+  events: number;
+  visitors: number;
+}
+
+export interface TimeSeriesPoint {
+  date: string;
+  pageviews: number;
+  visitors: number;
+}
+
+export interface TimeSeriesResponse {
+  website_id: string;
+  timezone: string;
+  route_used: "site_tz_bitmap" | "utc_hourly_splice" | "hypercore_exact";
+  series: TimeSeriesPoint[];
+}
+
+export interface ActiveVisitorsResponse {
+  website_id: string;
+  visitors: number;
+  window_minutes: number;
+}
+
+export interface MetricItem {
+  value: string;
+  pageviews: number;
+  visitors: number;
+}
+
+export interface SessionSummaryItem {
+  visit_id: string;
+  session_seq: number;
+  started_at: string;
+  ended_at: string;
+  pageviews: number;
+  entry_path: string;
+  exit_path: string;
+}
+
+export interface EventDetailItem {
+  event_id: string;
+  session_seq: number;
+  event_type: number;
+  url_path: string;
+  referrer_domain: string;
+  browser: string;
+  os: string;
+  device: string;
+  utm_source: string;
+  event_name: string;
+  created_at: string;
+}
+
+async function requestJson<T>(url: string, init: RequestInit = {}, token?: string): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  const res = await fetch(url, {
+    ...init,
+    headers,
+    credentials: "same-origin",
+  });
+  const text = await res.text();
+  const data = text ? (JSON.parse(text) as unknown) : {};
+  if (!res.ok) {
+    const errBody = data as Partial<ApiErrorBody>;
+    throw new Error(errBody.message || `HTTP ${res.status}`);
+  }
+  return data as T;
+}
+
+export function loginWithPassword(username: string, password: string): Promise<LoginResponse> {
+  return requestJson<LoginResponse>("/v1/iam/authn/me/login", {
+    method: "POST",
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export function logoutSession(token: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>("/v1/iam/authn/me/logout", { method: "POST" }, token);
+}
+
+export function listWebsites(token: string): Promise<{ items: WebsiteItem[] }> {
+  return requestJson<{ items: WebsiteItem[] }>("/v1/workspace/website/me", {}, token);
+}
+
+export function fetchOverviewStats(
+  token: string,
+  websiteId: string,
+  params: { startAt: string; endAt: string; tz: string; referrerNeq?: string },
+): Promise<OverviewStats> {
+  const qs = new URLSearchParams({
+    start_at: params.startAt,
+    end_at: params.endAt,
+    tz: params.tz,
+  });
+  if (params.referrerNeq) qs.set("referrer_neq", params.referrerNeq);
+  return requestJson<OverviewStats>(`/v1/analytics/overview/me/${websiteId}/stats?${qs}`, {}, token);
+}
+
+export function fetchOverviewTimeSeries(
+  token: string,
+  websiteId: string,
+  params: { startAt: string; endAt: string; tz: string },
+): Promise<TimeSeriesResponse> {
+  const qs = new URLSearchParams({
+    start_at: params.startAt,
+    end_at: params.endAt,
+    tz: params.tz,
+  });
+  return requestJson<TimeSeriesResponse>(`/v1/analytics/overview/me/${websiteId}/timeseries?${qs}`, {}, token);
+}
+
+export function fetchActiveVisitors(token: string, websiteId: string): Promise<ActiveVisitorsResponse> {
+  return requestJson<ActiveVisitorsResponse>(`/v1/analytics/overview/me/${websiteId}/active`, {}, token);
+}
+
+export function fetchOverviewMetrics(
+  token: string,
+  websiteId: string,
+  params: { startAt: string; endAt: string; dimension: string },
+): Promise<{ dimension: string; items: MetricItem[] }> {
+  const qs = new URLSearchParams({
+    start_at: params.startAt,
+    end_at: params.endAt,
+    type: params.dimension,
+    limit: "10",
+  });
+  return requestJson<{ dimension: string; items: MetricItem[] }>(
+    `/v1/analytics/overview/me/${websiteId}/metrics?${qs}`,
+    {},
+    token,
+  );
+}
+
+export function fetchOverviewSessions(
+  token: string,
+  websiteId: string,
+  params: { startAt: string; endAt: string },
+): Promise<{ items: SessionSummaryItem[] }> {
+  const qs = new URLSearchParams({
+    start_at: params.startAt,
+    end_at: params.endAt,
+    limit: "15",
+  });
+  return requestJson<{ items: SessionSummaryItem[] }>(
+    `/v1/analytics/overview/me/${websiteId}/sessions?${qs}`,
+    {},
+    token,
+  );
+}
+
+export function fetchOverviewEvents(
+  token: string,
+  websiteId: string,
+  params: { startAt: string; endAt: string },
+): Promise<{ items: EventDetailItem[] }> {
+  const qs = new URLSearchParams({
+    start_at: params.startAt,
+    end_at: params.endAt,
+    limit: "15",
+  });
+  return requestJson<{ items: EventDetailItem[] }>(
+    `/v1/analytics/overview/me/${websiteId}/events?${qs}`,
+    {},
+    token,
+  );
+}
+
+export function sendLiveBeaconEvent(websiteId: string, urlPath: string, eventName?: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>("/api/send", {
+    method: "POST",
+    body: JSON.stringify({
+      type: "event",
+      payload: {
+        website: websiteId,
+        url: urlPath,
+        hostname: "demo.umami.local",
+        referrer: "https://github.com/umami-software/umami",
+        title: "实时联调触发页",
+        name: eventName ?? "",
+        data: eventName ? { source: "live-dashboard" } : null,
+      },
+    }),
+  });
+}

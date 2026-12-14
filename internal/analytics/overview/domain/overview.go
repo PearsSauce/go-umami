@@ -65,6 +65,39 @@ type ActiveVisitors struct {
 	WindowMinutes int       `json:"window_minutes"`
 }
 
+// MetricItem 表示单一维度排行项（含精确 UV 与 PV）。
+type MetricItem struct {
+	Value     string `json:"value"`
+	Pageviews int64  `json:"pageviews"`
+	Visitors  uint64 `json:"visitors"`
+}
+
+// SessionSummaryItem 表示单次访问会话摘要明细。
+type SessionSummaryItem struct {
+	VisitID    uuid.UUID `json:"visit_id"`
+	SessionSeq int32     `json:"session_seq"`
+	StartedAt  time.Time `json:"started_at"`
+	EndedAt    time.Time `json:"ended_at"`
+	Pageviews  int32     `json:"pageviews"`
+	EntryPath  string    `json:"entry_path"`
+	ExitPath   string    `json:"exit_path"`
+}
+
+// EventDetailItem 表示单条规范事件明细。
+type EventDetailItem struct {
+	EventID        uuid.UUID `json:"event_id"`
+	SessionSeq     int32     `json:"session_seq"`
+	EventType      int16     `json:"event_type"`
+	URLPath        string    `json:"url_path"`
+	ReferrerDomain string    `json:"referrer_domain"`
+	Browser        string    `json:"browser"`
+	OS             string    `json:"os"`
+	Device         string    `json:"device"`
+	UTMSource      string    `json:"utm_source"`
+	EventName      string    `json:"event_name"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
 // OverviewResult 同时承载单窗大盘聚合与按日时序，避免同一查询重复解码位图。
 type OverviewResult struct {
 	Stats  OverviewStats     `json:"stats"`
@@ -77,4 +110,7 @@ type Repository interface {
 	QueryUTCHourlySplice(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time, singleDim *FilterClause) (OverviewResult, error)
 	QueryHypercoreExact(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time, filters []FilterClause) (OverviewResult, error)
 	QueryActiveVisitors(ctx context.Context, websiteID uuid.UUID, since, now time.Time) (uint64, error)
+	QueryMetrics(ctx context.Context, websiteID uuid.UUID, dimension string, start, end time.Time, filters []FilterClause, limit int32) ([]MetricItem, error)
+	QuerySessions(ctx context.Context, websiteID uuid.UUID, start, end time.Time, limit, offset int32) ([]SessionSummaryItem, error)
+	QueryEvents(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filters []FilterClause, limit, offset int32) ([]EventDetailItem, error)
 }

@@ -117,6 +117,53 @@ paths:
       responses:
         "200":
           description: 实时活跃访客数
+  /v1/analytics/overview/me/{website_id}/metrics:
+    get:
+      operationId: getOverviewMetrics
+      summary: 查询白名单维度（url_path/referrer_domain/browser/os/device/country/utm_source/event_name）精确 UV 排行
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: type
+          in: query
+          schema:
+            type: string
+            enum: [url_path, referrer_domain, browser, os, device, country, utm_source, event_name]
+      responses:
+        "200":
+          description: 维度排行列表
+  /v1/analytics/overview/me/{website_id}/sessions:
+    get:
+      operationId: listOverviewSessions
+      summary: 分页查询访问摘要明细（analytics_visit_summary）
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 访问摘要列表
+  /v1/analytics/overview/me/{website_id}/events:
+    get:
+      operationId: listOverviewEvents
+      summary: 分页查询规范事件明细（ingest_website_events）
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 事件明细列表
   /api/send:
     post:
       operationId: ingestSend

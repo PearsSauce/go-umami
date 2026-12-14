@@ -3,11 +3,13 @@ package golden_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/google/uuid"
@@ -79,23 +81,23 @@ func TestPhase1RollupXid8AndOverviewThreeTimezonesPG18(t *testing.T) {
 	}
 	defer pool.Close()
 
-	migrations := []string{
-		"../../internal/iam/user/infrastructure/repository/migrations/001_users.sql",
-		"../../internal/iam/team/infrastructure/repository/migrations/001_teams.sql",
-		"../../internal/iam/authn/infrastructure/repository/migrations/001_sessions.sql",
-		"../../internal/workspace/website/infrastructure/repository/migrations/001_websites.sql",
-		"../../internal/ingest/event/infrastructure/repository/migrations/001_ingest_events.sql",
-		"../../internal/ingest/event/infrastructure/repository/migrations/002_event_batch_id.sql",
-		"../../internal/analytics/rollup/infrastructure/repository/migrations/001_rollup_tables.sql",
+	// 使用组合根内嵌顺序迁移器建表，并验证幂等重跑与校验和篡改拦截（通则 §7.2）。
+	applied1, err := database.RunEmbeddedMigrations(ctx, pool, fxapp.OrderedSeatMigrations())
+	if err != nil || applied1 == 0 {
+		t.Fatalf("first embedded migration failed: applied=%d err=%v", applied1, err)
 	}
-	for _, mf := range migrations {
-		raw, rErr := os.ReadFile(mf)
-		if rErr != nil {
-			t.Fatalf("read migration %s: %v", mf, rErr)
-		}
-		if _, err := pool.Exec(ctx, extractGooseUp(string(raw))); err != nil {
-			t.Fatalf("apply migration %s: %v", mf, err)
-		}
+	applied2, err := database.RunEmbeddedMigrations(ctx, pool, fxapp.OrderedSeatMigrations())
+	if err != nil || applied2 != 0 {
+		t.Fatalf("second embedded migration must be idempotent (0 applied), got %d err=%v", applied2, err)
+	}
+	tampered := []database.SeatMigrations{{
+		Seat: "iam.user",
+		FS: fstest.MapFS{
+			"001_users.sql": {Data: []byte("-- +goose Up\nCREATE TABLE iam_users (id INT);")},
+		},
+	}}
+	if _, err := database.RunEmbeddedMigrations(ctx, pool, tampered); !errors.Is(err, database.ErrMigrationChecksumMismatch) {
+		t.Fatalf("expected ErrMigrationChecksumMismatch on tampered migration, got %v", err)
 	}
 
 	// 装配完整五域依赖（iam -> workspace -> ingest -> analytics.rollup -> analytics.overview）。
@@ -136,9 +138,13 @@ func TestPhase1RollupXid8AndOverviewThreeTimezonesPG18(t *testing.T) {
 	)
 	rollupRunner := rollupworker.NewRunner(advanceUC, time.Second, 50)
 
-	overviewUC := overviewquery.NewGetOverview(txMgr, txMgr, fxapp.NewWebsiteAccessAdapter(wRepo), oRepo)
-	activeUC := overviewquery.NewGetActive(txMgr, fxapp.NewWebsiteAccessAdapter(wRepo), oRepo)
-	overviewhttp.NewHandler(overviewUC, activeUC, authMW).RegisterRoutes(e)
+	accessAdapter := fxapp.NewWebsiteAccessAdapter(wRepo)
+	overviewUC := overviewquery.NewGetOverview(txMgr, txMgr, accessAdapter, oRepo)
+	activeUC := overviewquery.NewGetActive(txMgr, accessAdapter, oRepo)
+	metricsUC := overviewquery.NewGetMetrics(txMgr, txMgr, accessAdapter, oRepo)
+	sessionsUC := overviewquery.NewListSessions(txMgr, accessAdapter, oRepo)
+	eventsUC := overviewquery.NewListEvents(txMgr, txMgr, accessAdapter, oRepo)
+	overviewhttp.NewHandler(overviewUC, activeUC, metricsUC, sessionsUC, eventsUC, authMW).RegisterRoutes(e)
 
 	// 1. 建立两名独立租户用户（owner 与 outsider），验证多租户隔离。
 	passHash, err := hasher.Hash("RollupPass2026!")
@@ -278,7 +284,49 @@ func TestPhase1RollupXid8AndOverviewThreeTimezonesPG18(t *testing.T) {
 		t.Fatalf("expected 1 active visitor in 30m window, got %+v", activeOut)
 	}
 
-	// 7. 跨租户越权访问必须返回 403 FORBIDDEN。
+	// 7. 维度排行 /metrics、会话明细 /sessions、事件明细 /events 与白名单拦截验证。
+	metricsRec := doJSON(e, http.MethodGet, fmt.Sprintf("/v1/analytics/overview/me/%s/metrics?type=url_path&start_at=%s&end_at=%s", siteID, shStart, shEnd), "", ownerLogin.AccessToken)
+	if metricsRec.Code != http.StatusOK {
+		t.Fatalf("/metrics failed: %d %s", metricsRec.Code, metricsRec.Body.String())
+	}
+	var metricsResp struct {
+		Items []overviewdomain.MetricItem `json:"items"`
+	}
+	if err := json.Unmarshal(metricsRec.Body.Bytes(), &metricsResp); err != nil || len(metricsResp.Items) < 3 {
+		t.Fatalf("unexpected /metrics response: %+v err=%v", metricsResp, err)
+	}
+	if metricsResp.Items[0].Value != "/pricing" || metricsResp.Items[0].Visitors != 2 {
+		t.Fatalf("expected top url_path=/pricing with 2 exact visitors, got %+v", metricsResp.Items[0])
+	}
+
+	badDimRec := doJSON(e, http.MethodGet, fmt.Sprintf("/v1/analytics/overview/me/%s/metrics?type=password_hash&start_at=%s&end_at=%s", siteID, shStart, shEnd), "", ownerLogin.AccessToken)
+	if badDimRec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-whitelisted metric dimension, got %d", badDimRec.Code)
+	}
+
+	sessionsRec := doJSON(e, http.MethodGet, fmt.Sprintf("/v1/analytics/overview/me/%s/sessions?start_at=%s&end_at=%s", siteID, shStart, shEnd), "", ownerLogin.AccessToken)
+	if sessionsRec.Code != http.StatusOK {
+		t.Fatalf("/sessions failed: %d %s", sessionsRec.Code, sessionsRec.Body.String())
+	}
+	var sessionsResp struct {
+		Items []overviewdomain.SessionSummaryItem `json:"items"`
+	}
+	if err := json.Unmarshal(sessionsRec.Body.Bytes(), &sessionsResp); err != nil || len(sessionsResp.Items) == 0 {
+		t.Fatalf("expected non-empty /sessions items, got %+v err=%v", sessionsResp, err)
+	}
+
+	eventsRec := doJSON(e, http.MethodGet, fmt.Sprintf("/v1/analytics/overview/me/%s/events?start_at=%s&end_at=%s&limit=10", siteID, shStart, shEnd), "", ownerLogin.AccessToken)
+	if eventsRec.Code != http.StatusOK {
+		t.Fatalf("/events failed: %d %s", eventsRec.Code, eventsRec.Body.String())
+	}
+	var eventsResp struct {
+		Items []overviewdomain.EventDetailItem `json:"items"`
+	}
+	if err := json.Unmarshal(eventsRec.Body.Bytes(), &eventsResp); err != nil || len(eventsResp.Items) != 5 {
+		t.Fatalf("expected 5 events in window, got %d err=%v", len(eventsResp.Items), err)
+	}
+
+	// 8. 跨租户越权访问必须返回 403 FORBIDDEN。
 	forbidRec := doJSON(e, http.MethodGet, fmt.Sprintf("/v1/analytics/overview/me/%s/stats?start_at=%s&end_at=%s", siteID, shStart, shEnd), "", outsiderLogin.AccessToken)
 	if forbidRec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for cross-tenant access, got %d body=%s", forbidRec.Code, forbidRec.Body.String())

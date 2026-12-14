@@ -20,11 +20,28 @@ import (
 type Handler struct {
 	overview *overviewquery.GetOverview
 	active   *overviewquery.GetActive
+	metrics  *overviewquery.GetMetrics
+	sessions *overviewquery.ListSessions
+	events   *overviewquery.ListEvents
 	authMW   echo.MiddlewareFunc
 }
 
-func NewHandler(overview *overviewquery.GetOverview, active *overviewquery.GetActive, authMW echo.MiddlewareFunc) *Handler {
-	return &Handler{overview: overview, active: active, authMW: authMW}
+func NewHandler(
+	overview *overviewquery.GetOverview,
+	active *overviewquery.GetActive,
+	metrics *overviewquery.GetMetrics,
+	sessions *overviewquery.ListSessions,
+	events *overviewquery.ListEvents,
+	authMW echo.MiddlewareFunc,
+) *Handler {
+	return &Handler{
+		overview: overview,
+		active:   active,
+		metrics:  metrics,
+		sessions: sessions,
+		events:   events,
+		authMW:   authMW,
+	}
 }
 
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
@@ -34,6 +51,12 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/v1/analytics/overview/me/:website_id/timeseries", h.TimeSeries, h.authMW)
 	// perm: me.analytics.overview.read
 	e.GET("/v1/analytics/overview/me/:website_id/active", h.Active, h.authMW)
+	// perm: me.analytics.overview.read
+	e.GET("/v1/analytics/overview/me/:website_id/metrics", h.Metrics, h.authMW)
+	// perm: me.analytics.overview.read
+	e.GET("/v1/analytics/overview/me/:website_id/sessions", h.Sessions, h.authMW)
+	// perm: me.analytics.overview.read
+	e.GET("/v1/analytics/overview/me/:website_id/events", h.Events, h.authMW)
 }
 
 func (h *Handler) Stats(c *echo.Context) error {
@@ -73,35 +96,125 @@ func (h *Handler) Active(c *echo.Context) error {
 	return response.Success(c, out)
 }
 
+func (h *Handler) Metrics(c *echo.Context) error {
+	principal, siteID, start, end, err := parseCommonQuery(c)
+	if err != nil {
+		return response.FailErr(c, err)
+	}
+	dim := strings.TrimSpace(c.QueryParam("type"))
+	if dim == "" {
+		dim = "url_path"
+	}
+	items, err := h.metrics.Handle(c.Request().Context(), overviewquery.GetMetricsInput{
+		PrincipalID: principal.ID,
+		WebsiteID:   siteID,
+		Dimension:   dim,
+		Start:       start,
+		End:         end,
+		Filters:     parseFilters(c),
+		Limit:       parseInt32Param(c.QueryParam("limit"), 20),
+	})
+	if err != nil {
+		return response.FailErr(c, mapOverviewError(err))
+	}
+	return response.Success(c, map[string]any{
+		"website_id": siteID,
+		"dimension":  dim,
+		"items":      items,
+	})
+}
+
+func (h *Handler) Sessions(c *echo.Context) error {
+	principal, siteID, start, end, err := parseCommonQuery(c)
+	if err != nil {
+		return response.FailErr(c, err)
+	}
+	items, err := h.sessions.Handle(c.Request().Context(), overviewquery.ListDetailsInput{
+		PrincipalID: principal.ID,
+		WebsiteID:   siteID,
+		Start:       start,
+		End:         end,
+		Limit:       parseInt32Param(c.QueryParam("limit"), 25),
+		Offset:      parseInt32Param(c.QueryParam("offset"), 0),
+	})
+	if err != nil {
+		return response.FailErr(c, mapOverviewError(err))
+	}
+	return response.Success(c, map[string]any{
+		"website_id": siteID,
+		"items":      items,
+	})
+}
+
+func (h *Handler) Events(c *echo.Context) error {
+	principal, siteID, start, end, err := parseCommonQuery(c)
+	if err != nil {
+		return response.FailErr(c, err)
+	}
+	items, err := h.events.Handle(c.Request().Context(), overviewquery.ListDetailsInput{
+		PrincipalID: principal.ID,
+		WebsiteID:   siteID,
+		Start:       start,
+		End:         end,
+		Filters:     parseFilters(c),
+		Limit:       parseInt32Param(c.QueryParam("limit"), 25),
+		Offset:      parseInt32Param(c.QueryParam("offset"), 0),
+	})
+	if err != nil {
+		return response.FailErr(c, mapOverviewError(err))
+	}
+	return response.Success(c, map[string]any{
+		"website_id": siteID,
+		"items":      items,
+	})
+}
+
 func (h *Handler) executeOverview(c *echo.Context) (overviewdomain.OverviewResult, error) {
-	principal, ok := auth.PrincipalFromContext(c)
-	if !ok {
-		return overviewdomain.OverviewResult{}, apperr.New(apperr.CodeUnauthorized, nil)
-	}
-	siteID, err := uuid.Parse(c.Param("website_id"))
+	principal, siteID, start, end, err := parseCommonQuery(c)
 	if err != nil {
-		return overviewdomain.OverviewResult{}, apperr.New(apperr.CodeInvalidRequest, err)
+		return overviewdomain.OverviewResult{}, err
 	}
-
-	now := time.Now().UTC()
-	start, err := parseTimeParam(c.QueryParam("start_at"), now.Add(-24*time.Hour).Truncate(time.Hour))
-	if err != nil {
-		return overviewdomain.OverviewResult{}, apperr.New(apperr.CodeInvalidRequest, err)
-	}
-	end, err := parseTimeParam(c.QueryParam("end_at"), now.Truncate(time.Hour).Add(time.Hour))
-	if err != nil {
-		return overviewdomain.OverviewResult{}, apperr.New(apperr.CodeInvalidRequest, err)
-	}
-
-	filters := parseFilters(c)
 	return h.overview.Handle(c.Request().Context(), overviewquery.GetOverviewInput{
 		PrincipalID:    principal.ID,
 		WebsiteID:      siteID,
 		ViewerTimezone: c.QueryParam("tz"),
 		Start:          start,
 		End:            end,
-		Filters:        filters,
+		Filters:        parseFilters(c),
 	})
+}
+
+func parseCommonQuery(c *echo.Context) (auth.Principal, uuid.UUID, time.Time, time.Time, error) {
+	principal, ok := auth.PrincipalFromContext(c)
+	if !ok {
+		return auth.Principal{}, uuid.Nil, time.Time{}, time.Time{}, apperr.New(apperr.CodeUnauthorized, nil)
+	}
+	siteID, err := uuid.Parse(c.Param("website_id"))
+	if err != nil {
+		return auth.Principal{}, uuid.Nil, time.Time{}, time.Time{}, apperr.New(apperr.CodeInvalidRequest, err)
+	}
+	now := time.Now().UTC()
+	start, err := parseTimeParam(c.QueryParam("start_at"), now.Add(-7*24*time.Hour).Truncate(time.Hour))
+	if err != nil {
+		return auth.Principal{}, uuid.Nil, time.Time{}, time.Time{}, apperr.New(apperr.CodeInvalidRequest, err)
+	}
+	end, err := parseTimeParam(c.QueryParam("end_at"), now.Truncate(time.Hour).Add(time.Hour))
+	if err != nil {
+		return auth.Principal{}, uuid.Nil, time.Time{}, time.Time{}, apperr.New(apperr.CodeInvalidRequest, err)
+	}
+	return principal, siteID, start, end, nil
+}
+
+func parseInt32Param(raw string, fallback int32) int32 {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil {
+		return fallback
+	}
+	return int32(n)
 }
 
 func parseTimeParam(raw string, fallback time.Time) (time.Time, error) {

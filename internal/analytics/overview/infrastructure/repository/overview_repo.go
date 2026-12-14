@@ -341,6 +341,181 @@ func (r *OverviewRepo) QueryActiveVisitors(ctx context.Context, websiteID uuid.U
 	return active, nil
 }
 
+// QueryMetrics 按静态白名单维度列输出 Top-N 精确 UV 与 PV 排行（严禁拼接未白名单列名，规范 §8.1）。
+func (r *OverviewRepo) QueryMetrics(
+	ctx context.Context,
+	websiteID uuid.UUID,
+	dimension string,
+	start, end time.Time,
+	filters []overviewdomain.FilterClause,
+	limit int32,
+) ([]overviewdomain.MetricItem, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	meta, ok := builder.LookupColumn(dimension)
+	if !ok {
+		return nil, overviewdomain.ErrUnsupportedFilter
+	}
+	whereExtra, extraArgs, err := builder.BuildWhereSQL(filters, 4)
+	if err != nil {
+		return nil, err
+	}
+	limitArgIdx := 4 + len(extraArgs)
+	args := append([]any{websiteID, start.UTC(), end.UTC()}, extraArgs...)
+	args = append(args, limit)
+
+	// #nosec G202 -- meta.SQLIdent 与 whereExtra 均来自静态白名单列与参数占位符。
+	sqlStr := fmt.Sprintf(`
+		SELECT
+			COALESCE(NULLIF(%s, ''), '(direct)') AS dim_val,
+			COALESCE(COUNT(*) FILTER (WHERE event_type = 1), 0)::bigint AS pageviews,
+			COALESCE(COUNT(DISTINCT session_seq), 0)::bigint AS visitors
+		FROM ingest_website_events
+		WHERE website_id = $1
+		  AND created_at >= $2
+		  AND created_at < $3%s
+		GROUP BY 1
+		ORDER BY visitors DESC, pageviews DESC, dim_val ASC
+		LIMIT $%d
+	`, meta.SQLIdent, whereExtra, limitArgIdx)
+
+	rows, err := tx.Query(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query overview metrics (%s): %w", dimension, err)
+	}
+	defer rows.Close()
+
+	out := make([]overviewdomain.MetricItem, 0)
+	for rows.Next() {
+		var item overviewdomain.MetricItem
+		if err := rows.Scan(&item.Value, &item.Pageviews, &item.Visitors); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// QuerySessions 分页查询 analytics_visit_summary 访问摘要明细（显式列 + LIMIT/OFFSET，通则 §7.4）。
+func (r *OverviewRepo) QuerySessions(
+	ctx context.Context,
+	websiteID uuid.UUID,
+	start, end time.Time,
+	limit, offset int32,
+) ([]overviewdomain.SessionSummaryItem, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT
+			visit_id, session_seq, started_at, ended_at, pageviews, entry_path, exit_path
+		FROM analytics_visit_summary
+		WHERE website_id = $1
+		  AND started_at >= $2
+		  AND started_at < $3
+		ORDER BY started_at DESC, visit_id DESC
+		LIMIT $4 OFFSET $5
+	`, websiteID, start.UTC(), end.UTC(), limit, offset)
+	if err != nil {
+		return nil, fmt.Errorf("query session summaries: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]overviewdomain.SessionSummaryItem, 0)
+	for rows.Next() {
+		var item overviewdomain.SessionSummaryItem
+		if err := rows.Scan(
+			&item.VisitID,
+			&item.SessionSeq,
+			&item.StartedAt,
+			&item.EndedAt,
+			&item.Pageviews,
+			&item.EntryPath,
+			&item.ExitPath,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// QueryEvents 分页查询 ingest_website_events 事件明细（显式列 + 受控白名单筛选 + LIMIT/OFFSET）。
+func (r *OverviewRepo) QueryEvents(
+	ctx context.Context,
+	websiteID uuid.UUID,
+	start, end time.Time,
+	filters []overviewdomain.FilterClause,
+	limit, offset int32,
+) ([]overviewdomain.EventDetailItem, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	whereExtra, extraArgs, err := builder.BuildWhereSQL(filters, 4)
+	if err != nil {
+		return nil, err
+	}
+	limitIdx := 4 + len(extraArgs)
+	offsetIdx := limitIdx + 1
+	args := append([]any{websiteID, start.UTC(), end.UTC()}, extraArgs...)
+	args = append(args, limit, offset)
+
+	// #nosec G202 -- whereExtra 仅由静态白名单列与参数占位符拼装。
+	sqlStr := fmt.Sprintf(`
+		SELECT
+			event_id, session_seq, event_type, url_path,
+			COALESCE(referrer_domain, ''), browser, os, device,
+			COALESCE(utm_source, ''), COALESCE(event_name, ''), created_at
+		FROM ingest_website_events
+		WHERE website_id = $1
+		  AND created_at >= $2
+		  AND created_at < $3%s
+		ORDER BY created_at DESC, event_id DESC
+		LIMIT $%d OFFSET $%d
+	`, whereExtra, limitIdx, offsetIdx)
+
+	rows, err := tx.Query(ctx, sqlStr, args...)
+	if err != nil {
+		return nil, fmt.Errorf("query event details: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]overviewdomain.EventDetailItem, 0)
+	for rows.Next() {
+		var item overviewdomain.EventDetailItem
+		if err := rows.Scan(
+			&item.EventID,
+			&item.SessionSeq,
+			&item.EventType,
+			&item.URLPath,
+			&item.ReferrerDomain,
+			&item.Browser,
+			&item.OS,
+			&item.Device,
+			&item.UTMSource,
+			&item.EventName,
+			&item.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, item)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func decodeBitmap(raw []byte) (*roaring.Bitmap, error) {
 	bm := roaring.New()
 	if len(raw) == 0 {
