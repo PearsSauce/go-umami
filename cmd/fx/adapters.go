@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 
+	expdomain "umami-go/internal/analytics/experience/domain"
 	overviewdomain "umami-go/internal/analytics/overview/domain"
 	reportdomain "umami-go/internal/analytics/report/domain"
 	rollupdomain "umami-go/internal/analytics/rollup/domain"
@@ -20,9 +21,12 @@ import (
 	teamdomain "umami-go/internal/iam/team/domain"
 	userdomain "umami-go/internal/iam/user/domain"
 	eventdomain "umami-go/internal/ingest/event/domain"
+	recordingdomain "umami-go/internal/ingest/recording/domain"
 	webembeddomain "umami-go/internal/platform/webembed/domain"
 	segmentdomain "umami-go/internal/workspace/segment/domain"
 	websitedomain "umami-go/internal/workspace/website/domain"
+	"umami-go/shared/infrastructure/blobstore"
+	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
 	"umami-go/shared/infrastructure/http/auth"
 )
@@ -503,4 +507,61 @@ func (a *segmentWebsitePermissionAdapter) CheckWebsiteAccess(ctx context.Context
 		return segmentdomain.AccessRead, nil
 	}
 	return segmentdomain.AccessNone, nil
+}
+
+// NewBlobStore 依据部署期环境变量初始化本地持久化对象存储（MVP 单二进制卷；后续可无缝替换为 S3/MinIO）。
+func NewBlobStore(env config.EnvConfig) (blobstore.Store, error) {
+	return blobstore.NewLocalFS(env.BlobStoreDir)
+}
+
+type recordingWebsiteLookupAdapter struct {
+	inner eventdomain.WebsiteLookup
+}
+
+// NewRecordingWebsiteLookupAdapter 复用 60s 站点短缓存校验，确保 /api/record 零同步库事务（规范 §4.3）。
+func NewRecordingWebsiteLookupAdapter(inner eventdomain.WebsiteLookup) recordingdomain.WebsiteLookup {
+	return &recordingWebsiteLookupAdapter{inner: inner}
+}
+
+func (a *recordingWebsiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.UUID) (bool, error) {
+	return a.inner.ExistsActive(ctx, websiteID)
+}
+
+type experienceWebsiteAccessAdapter struct {
+	sites websitedomain.Repository
+	teams teamdomain.Repository
+}
+
+// NewExperienceWebsiteAccessAdapter 将 workspace.website 与 iam.team 绑定至 analytics.experience 多租户鉴权窄口。
+func NewExperienceWebsiteAccessAdapter(sites websitedomain.Repository, teams teamdomain.Repository) expdomain.WebsiteAccessReader {
+	return &experienceWebsiteAccessAdapter{sites: sites, teams: teams}
+}
+
+func (a *experienceWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (expdomain.WebsiteScope, error) {
+	site, err := a.sites.FindByID(ctx, websiteID)
+	if err != nil {
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteNotFound
+		}
+		return expdomain.WebsiteScope{}, err
+	}
+	if site.UserID != principalID {
+		if site.TeamID == nil {
+			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
+		}
+		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+		if mErr != nil {
+			if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+				return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
+			}
+			return expdomain.WebsiteScope{}, mErr
+		}
+		if !teamdomain.CanReadWebsite(member.Role) {
+			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
+		}
+	}
+	return expdomain.WebsiteScope{
+		WebsiteID:      site.ID,
+		ReportTimezone: site.ReportTimezone,
+	}, nil
 }

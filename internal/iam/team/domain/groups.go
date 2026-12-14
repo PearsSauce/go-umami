@@ -40,8 +40,9 @@ var Groups = map[string]GroupSpec{
 	"me.iam.apikey":         {Key: "me.iam.apikey", Domain: "iam", Surface: SurfaceMe, Name: "开放 API 密钥管理"},
 	"me.workspace.website":  {Key: "me.workspace.website", Domain: "workspace", Surface: SurfaceMe, Name: "站点管理"},
 	"me.workspace.segment":  {Key: "me.workspace.segment", Domain: "workspace", Surface: SurfaceMe, Name: "分段与时间线标注"},
-	"me.analytics.overview": {Key: "me.analytics.overview", Domain: "analytics", Surface: SurfaceMe, Name: "概览分析"},
-	"me.analytics.report":   {Key: "me.analytics.report", Domain: "analytics", Surface: SurfaceMe, Name: "高级分析报表"},
+	"me.analytics.overview":   {Key: "me.analytics.overview", Domain: "analytics", Surface: SurfaceMe, Name: "概览分析"},
+	"me.analytics.report":     {Key: "me.analytics.report", Domain: "analytics", Surface: SurfaceMe, Name: "高级分析报表"},
+	"me.analytics.experience": {Key: "me.analytics.experience", Domain: "analytics", Surface: SurfaceMe, Name: "用户体验（录屏与热图）"},
 }
 
 // Actions 为全仓动作与页面权限码唯一真源，由 cmd/routecheck 与启动期 ValidateCatalogs 共同校验。
@@ -59,8 +60,9 @@ var Actions = map[string]ActionSpec{
 	"me.workspace.website.write": {Code: "me.workspace.website.write", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.website"},
 	"me.workspace.segment.read":  {Code: "me.workspace.segment.read", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.segment"},
 	"me.workspace.segment.write": {Code: "me.workspace.segment.write", Domain: "workspace", Surface: SurfaceMe, GroupKey: "me.workspace.segment"},
-	"me.analytics.overview.read": {Code: "me.analytics.overview.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.overview"},
-	"me.analytics.report.read":   {Code: "me.analytics.report.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.report"},
+	"me.analytics.overview.read":   {Code: "me.analytics.overview.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.overview"},
+	"me.analytics.report.read":     {Code: "me.analytics.report.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.report"},
+	"me.analytics.experience.read": {Code: "me.analytics.experience.read", Domain: "analytics", Surface: SurfaceMe, GroupKey: "me.analytics.experience"},
 }
 
 // ValidateCatalogs 在服务启动期守六条不变量（规范 §10.1）：

@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v5"
 	"go.uber.org/fx"
 
+	analyticsexperience "umami-go/internal/analytics/experience"
 	analyticsoverview "umami-go/internal/analytics/overview"
 	analyticsreport "umami-go/internal/analytics/report"
 	analyticsrollup "umami-go/internal/analytics/rollup"
@@ -19,6 +20,7 @@ import (
 	iamteam "umami-go/internal/iam/team"
 	iamuser "umami-go/internal/iam/user"
 	ingestevent "umami-go/internal/ingest/event"
+	ingestrecording "umami-go/internal/ingest/recording"
 	platformhealth "umami-go/internal/platform/health"
 	platformsettings "umami-go/internal/platform/settings"
 	platformwebembed "umami-go/internal/platform/webembed"
@@ -34,6 +36,7 @@ var AllModules = fx.Options(
 	fx.Provide(
 		config.LoadEnv,
 		NewPools,
+		NewBlobStore,
 		NewTransactionManager,
 		NewReplicaTransactionManager,
 		NewEcho,
@@ -45,10 +48,12 @@ var AllModules = fx.Options(
 		NewSegmentWebsitePermissionAdapter,
 		NewAuthMiddleware,
 		NewWebsiteLookupAdapter,
+		NewRecordingWebsiteLookupAdapter,
 		NewIngestBatchSourceAdapter,
 		NewWebsiteTimezoneAdapter,
 		NewWebsiteAccessAdapter,
 		NewReportWebsiteAccessAdapter,
+		NewExperienceWebsiteAccessAdapter,
 		NewShareSiteAccessAdapter,
 		NewWebembedShareReaderAdapter,
 	),
@@ -64,13 +69,15 @@ var AllModules = fx.Options(
 	workspacewebsite.Module,
 	workspacesegment.Module,
 
-	// 3. ingest 域：泳道 1 采集表引用 workspace_websites。
+	// 3. ingest 域：泳道 1 事件与泳道 2 录屏/热图表引用 workspace_websites。
 	ingestevent.Module,
+	ingestrecording.Module,
 
-	// 4. analytics 域：rollup 汇总表引用 workspace_websites 并消费 ingest 水位；overview 与 report 只读查询其产出。
+	// 4. analytics 域：rollup 汇总表引用 workspace_websites 并消费 ingest 水位；overview/report/experience 只读查询其产出。
 	analyticsrollup.Module,
 	analyticsoverview.Module,
 	analyticsreport.Module,
+	analyticsexperience.Module,
 
 	// 5. platform 域：运行配置、健康探针与单二进制前端/脚本宿主（SPA 回退必须排在业务 API 之后）。
 	platformsettings.Module,

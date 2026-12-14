@@ -386,6 +386,48 @@ paths:
       responses:
         "200":
           description: 批量受理结果
+  /api/record:
+    post:
+      operationId: ingestRecordLane2
+      summary: 泳道 2 公开采集入口（1 MiB 硬限，支持 replay / heatmap / snapshot，异步入队不阻塞库事务）
+      responses:
+        "200":
+          description: 受理结果
+  /v1/analytics/experience/me/{website_id}/replays:
+    get:
+      operationId: listReplaySessions
+      summary: 查询站点 Session Replay 录屏会话清单
+      responses:
+        "200":
+          description: 录屏会话列表
+  /v1/analytics/experience/me/{website_id}/replays/{session_id}/chunks:
+    get:
+      operationId: listReplayChunks
+      summary: 查询单条录屏会话的有序分片索引清单
+      responses:
+        "200":
+          description: 分片索引列表
+  /v1/analytics/experience/me/{website_id}/replays/{session_id}/chunks/{chunk_id}/stream:
+    get:
+      operationId: streamReplayChunk
+      summary: 鉴权校验后零解压 Range 透传按站 .pack 录屏分片（Content-Encoding gzip）
+      responses:
+        "200":
+          description: 原始 gzip 录屏 JSON 流
+  /v1/analytics/experience/me/{website_id}/heatmaps:
+    get:
+      operationId: getHeatmapData
+      summary: 查询站点指定路径的热图双策略聚合点击点与最新快照元数据
+      responses:
+        "200":
+          description: 热图聚合数据
+  /v1/analytics/experience/me/{website_id}/heatmaps/snapshot:
+    get:
+      operationId: streamHeatmapSnapshot
+      summary: 鉴权流式返回最新压缩页面 DOM 快照（前端进入 sandbox="" 零脚本隔离渲染）
+      responses:
+        "200":
+          description: 原始 gzip HTML 快照流
 components:
   schemas:
     OverviewStats:

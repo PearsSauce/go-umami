@@ -48,6 +48,12 @@ const SegmentAnnotationManager = lazy(() =>
   })),
 );
 
+const ExperienceWorkbench = lazy(() =>
+  import("../experience/ExperienceWorkbench").then((m) => ({
+    default: m.ExperienceWorkbench,
+  })),
+);
+
 const TIMEZONE_OPTIONS = [
   { id: "Asia/Shanghai", label: "Asia/Shanghai (主时区)" },
   { id: "America/New_York", label: "America/New_York (跨整点/DST)" },
@@ -81,7 +87,7 @@ export function LiveDashboard() {
   const [token, setToken] = useState<string | null>(null);
   const [principalId, setPrincipalId] = useState<string>("");
   const [sessionNo, setSessionNo] = useState<string>("");
-  const [workspaceView, setWorkspaceView] = useState<"analytics" | "reports" | "segments" | "teams" | "apikeys">("analytics");
+  const [workspaceView, setWorkspaceView] = useState<"analytics" | "reports" | "experience" | "segments" | "teams" | "apikeys">("analytics");
   const [authError, setAuthError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
@@ -317,6 +323,13 @@ export function LiveDashboard() {
           </Button>
           <Button
             size="sm"
+            variant={workspaceView === "experience" ? "primary" : "secondary"}
+            onPress={() => setWorkspaceView("experience")}
+          >
+            体验分析（录屏 / 热图）
+          </Button>
+          <Button
+            size="sm"
             variant={workspaceView === "segments" ? "primary" : "secondary"}
             onPress={() => setWorkspaceView("segments")}
           >
@@ -384,6 +397,29 @@ export function LiveDashboard() {
             <Card.Header>
               <Card.Title className="text-base">当前账号暂无可见站点</Card.Title>
               <Card.Description>请先创建站点或加入团队后再运行高级报表。</Card.Description>
+            </Card.Header>
+          </Card>
+        )
+      ) : workspaceView === "experience" ? (
+        selectedSiteId ? (
+          <Suspense
+            fallback={
+              <div className="rounded-xl border border-border p-8 text-center text-sm text-muted">
+                正在按需加载 Session Replay 与 Heatmap 体验分析工作台...
+              </div>
+            }
+          >
+            <ExperienceWorkbench
+              token={token}
+              websiteId={selectedSiteId}
+              websiteName={currentSite?.Name || "站点"}
+            />
+          </Suspense>
+        ) : (
+          <Card className="border border-border">
+            <Card.Header>
+              <Card.Title className="text-base">当前账号暂无可见站点</Card.Title>
+              <Card.Description>请先创建站点或加入团队后再查看录屏与热图。</Card.Description>
             </Card.Header>
           </Card>
         )

@@ -21,6 +21,7 @@ import (
 	ingestevent "umami-go/internal/ingest/event"
 	eventcmd "umami-go/internal/ingest/event/application/command"
 	eventdomain "umami-go/internal/ingest/event/domain"
+	ingestrecording "umami-go/internal/ingest/recording"
 	platformsettings "umami-go/internal/platform/settings"
 	workspacesegment "umami-go/internal/workspace/segment"
 	workspacewebsite "umami-go/internal/workspace/website"
@@ -38,6 +39,7 @@ func OrderedSeatMigrations() []database.SeatMigrations {
 		{Seat: "workspace.website", FS: workspacewebsite.Migrations},
 		{Seat: "workspace.segment", FS: workspacesegment.Migrations},
 		{Seat: "ingest.event", FS: ingestevent.Migrations},
+		{Seat: "ingest.recording", FS: ingestrecording.Migrations},
 		{Seat: "analytics.rollup", FS: analyticsrollup.Migrations},
 		{Seat: "platform.settings", FS: platformsettings.Migrations},
 	}
