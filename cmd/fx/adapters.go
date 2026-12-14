@@ -25,6 +25,8 @@ import (
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	webembeddomain "umami-go/internal/platform/webembed/domain"
+	boarddomain "umami-go/internal/workspace/board/domain"
+	linkdomain "umami-go/internal/workspace/link/domain"
 	segmentdomain "umami-go/internal/workspace/segment/domain"
 	websitedomain "umami-go/internal/workspace/website/domain"
 	"umami-go/shared/infrastructure/blobstore"
@@ -509,6 +511,86 @@ func (a *segmentWebsitePermissionAdapter) CheckWebsiteAccess(ctx context.Context
 		return segmentdomain.AccessRead, nil
 	}
 	return segmentdomain.AccessNone, nil
+}
+
+type linkWebsitePermissionAdapter struct {
+	sites websitedomain.Repository
+	teams teamdomain.Repository
+}
+
+// NewLinkWebsitePermissionAdapter 将 workspace.website 与 iam.team 绑定至 workspace.link 站点读写权限窄口。
+func NewLinkWebsitePermissionAdapter(sites websitedomain.Repository, teams teamdomain.Repository) linkdomain.WebsitePermissionReader {
+	return &linkWebsitePermissionAdapter{sites: sites, teams: teams}
+}
+
+func (a *linkWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (linkdomain.AccessLevel, error) {
+	site, err := a.sites.FindByID(ctx, websiteID)
+	if err != nil {
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return linkdomain.AccessNone, linkdomain.ErrWebsiteNotFound
+		}
+		return linkdomain.AccessNone, err
+	}
+	if site.UserID == principalID {
+		return linkdomain.AccessWrite, nil
+	}
+	if site.TeamID == nil {
+		return linkdomain.AccessNone, nil
+	}
+	member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+	if mErr != nil {
+		if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+			return linkdomain.AccessNone, nil
+		}
+		return linkdomain.AccessNone, mErr
+	}
+	if teamdomain.CanWriteWebsite(member.Role) {
+		return linkdomain.AccessWrite, nil
+	}
+	if teamdomain.CanReadWebsite(member.Role) {
+		return linkdomain.AccessRead, nil
+	}
+	return linkdomain.AccessNone, nil
+}
+
+type boardWebsitePermissionAdapter struct {
+	sites websitedomain.Repository
+	teams teamdomain.Repository
+}
+
+// NewBoardWebsitePermissionAdapter 将 workspace.website 与 iam.team 绑定至 workspace.board 站点读写权限窄口。
+func NewBoardWebsitePermissionAdapter(sites websitedomain.Repository, teams teamdomain.Repository) boarddomain.WebsitePermissionReader {
+	return &boardWebsitePermissionAdapter{sites: sites, teams: teams}
+}
+
+func (a *boardWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (boarddomain.AccessLevel, error) {
+	site, err := a.sites.FindByID(ctx, websiteID)
+	if err != nil {
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return boarddomain.AccessNone, boarddomain.ErrWebsiteNotFound
+		}
+		return boarddomain.AccessNone, err
+	}
+	if site.UserID == principalID {
+		return boarddomain.AccessWrite, nil
+	}
+	if site.TeamID == nil {
+		return boarddomain.AccessNone, nil
+	}
+	member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+	if mErr != nil {
+		if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+			return boarddomain.AccessNone, nil
+		}
+		return boarddomain.AccessNone, mErr
+	}
+	if teamdomain.CanWriteWebsite(member.Role) {
+		return boarddomain.AccessWrite, nil
+	}
+	if teamdomain.CanReadWebsite(member.Role) {
+		return boarddomain.AccessRead, nil
+	}
+	return boarddomain.AccessNone, nil
 }
 
 // NewBlobStore 依据部署期环境变量初始化本地持久化对象存储（MVP 单二进制卷；后续可无缝替换为 S3/MinIO）。

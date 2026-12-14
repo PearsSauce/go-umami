@@ -472,6 +472,79 @@ paths:
       responses:
         "200":
           description: Core Web Vitals 聚合报表
+  /q/{slug}:
+    get:
+      operationId: redirectShortLink
+      summary: 公开短链跳转端点（记录访问留痕后返回 302 Found，拒绝非 http/https 协议）
+      responses:
+        "302":
+          description: 跳转至校验后的目标 URL
+  /p/{slug}:
+    get:
+      operationId: serveTrackingPixel
+      summary: 公开追踪像素端点（记录命中留痕后返回 43 字节 1x1 透明 GIF）
+      responses:
+        "200":
+          description: image/gif 1x1 透明像素
+  /v1/workspace/link/me/{website_id}:
+    get:
+      operationId: listWebsiteLinks
+      summary: 列出站点短链与追踪像素及命中计数
+      responses:
+        "200":
+          description: 短链与像素清单
+    post:
+      operationId: createWebsiteLink
+      summary: 创建短链（/q/:slug）或追踪像素（/p/:slug）
+      responses:
+        "200":
+          description: 创建完成的短链或像素
+  /v1/workspace/link/me/{website_id}/{link_id}:
+    patch:
+      operationId: updateWebsiteLink
+      summary: 更新短链/像素名称、目标地址或启停状态
+      responses:
+        "200":
+          description: 更新后的短链或像素
+    delete:
+      operationId: deleteWebsiteLink
+      summary: 删除短链或追踪像素及其命中记录
+      responses:
+        "200":
+          description: 删除成功
+  /v1/workspace/link/me/{website_id}/{link_id}/hits:
+    get:
+      operationId: listLinkHits
+      summary: 查询短链或追踪像素的最近命中日志
+      responses:
+        "200":
+          description: 命中留痕列表
+  /v1/workspace/board/me/{website_id}:
+    get:
+      operationId: listWebsiteBoards
+      summary: 列出站点自定义看板与 18 类受支持组件目录
+      responses:
+        "200":
+          description: 看板列表与组件目录
+    post:
+      operationId: createWebsiteBoard
+      summary: 创建站点自定义看板及组件布局
+      responses:
+        "200":
+          description: 创建完成的自定义看板
+  /v1/workspace/board/me/{website_id}/{board_id}:
+    patch:
+      operationId: updateWebsiteBoard
+      summary: 更新自定义看板名称、说明或 12 列网格组件布局
+      responses:
+        "200":
+          description: 更新后的自定义看板
+    delete:
+      operationId: deleteWebsiteBoard
+      summary: 删除自定义看板
+      responses:
+        "200":
+          description: 删除成功
 components:
   schemas:
     OverviewStats:

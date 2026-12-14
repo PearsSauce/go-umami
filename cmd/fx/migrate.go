@@ -25,6 +25,8 @@ import (
 	ingesttelemetry "umami-go/internal/ingest/telemetry"
 	ingestvitals "umami-go/internal/ingest/vitals"
 	platformsettings "umami-go/internal/platform/settings"
+	workspaceboard "umami-go/internal/workspace/board"
+	workspacelink "umami-go/internal/workspace/link"
 	workspacesegment "umami-go/internal/workspace/segment"
 	workspacewebsite "umami-go/internal/workspace/website"
 	websitedomain "umami-go/internal/workspace/website/domain"
@@ -40,6 +42,8 @@ func OrderedSeatMigrations() []database.SeatMigrations {
 		{Seat: "iam.apikey", FS: iamapikey.Migrations},
 		{Seat: "workspace.website", FS: workspacewebsite.Migrations},
 		{Seat: "workspace.segment", FS: workspacesegment.Migrations},
+		{Seat: "workspace.link", FS: workspacelink.Migrations},
+		{Seat: "workspace.board", FS: workspaceboard.Migrations},
 		{Seat: "ingest.event", FS: ingestevent.Migrations},
 		{Seat: "ingest.vitals", FS: ingestvitals.Migrations},
 		{Seat: "ingest.recording", FS: ingestrecording.Migrations},

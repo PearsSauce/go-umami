@@ -344,6 +344,56 @@ export interface VitalsReportResponse {
   paths: VitalPathBreakdown[];
 }
 
+export interface WorkspaceLinkItem {
+  id: string;
+  website_id: string;
+  kind: "link" | "pixel";
+  name: string;
+  slug: string;
+  target_url: string;
+  enabled: boolean;
+  hit_count: number;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkspaceLinkHitItem {
+  id: string;
+  link_id: string;
+  website_id: string;
+  referrer_domain: string;
+  user_agent: string;
+  created_at: string;
+}
+
+export interface BoardWidgetSpec {
+  type: string;
+  label: string;
+  category: string;
+  default_col_span: number;
+}
+
+export interface BoardWidgetConfig {
+  id: string;
+  type: string;
+  title: string;
+  col_span: number;
+  row_span: number;
+  config?: Record<string, unknown>;
+}
+
+export interface WorkspaceBoardItem {
+  id: string;
+  website_id: string;
+  name: string;
+  description: string;
+  widgets: BoardWidgetConfig[];
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+}
+
 async function requestJson<T>(url: string, init: RequestInit = {}, token?: string): Promise<T> {
   const headers = new Headers(init.headers);
   if (init.body && !headers.has("Content-Type")) {
@@ -726,6 +776,108 @@ export function fetchVitalsReport(
   }
   const suffix = qs.toString() ? `?${qs}` : "";
   return requestJson<VitalsReportResponse>(`/v1/analytics/experience/me/${websiteId}/vitals${suffix}`, {}, token);
+}
+
+export function listWorkspaceLinks(
+  token: string,
+  websiteId: string,
+  kind?: "link" | "pixel",
+): Promise<{ items: WorkspaceLinkItem[] }> {
+  const qs = kind ? `?kind=${kind}` : "";
+  return requestJson<{ items: WorkspaceLinkItem[] }>(`/v1/workspace/link/me/${websiteId}${qs}`, {}, token);
+}
+
+export function createWorkspaceLink(
+  token: string,
+  websiteId: string,
+  payload: { kind: "link" | "pixel"; name: string; slug?: string; target_url?: string },
+): Promise<WorkspaceLinkItem> {
+  return requestJson<WorkspaceLinkItem>(
+    `/v1/workspace/link/me/${websiteId}`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function updateWorkspaceLink(
+  token: string,
+  websiteId: string,
+  linkId: string,
+  payload: { name?: string; target_url?: string; enabled?: boolean },
+): Promise<WorkspaceLinkItem> {
+  return requestJson<WorkspaceLinkItem>(
+    `/v1/workspace/link/me/${websiteId}/${linkId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function deleteWorkspaceLink(token: string, websiteId: string, linkId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/v1/workspace/link/me/${websiteId}/${linkId}`, { method: "DELETE" }, token);
+}
+
+export function listWorkspaceLinkHits(
+  token: string,
+  websiteId: string,
+  linkId: string,
+): Promise<{ items: WorkspaceLinkHitItem[] }> {
+  return requestJson<{ items: WorkspaceLinkHitItem[] }>(
+    `/v1/workspace/link/me/${websiteId}/${linkId}/hits`,
+    {},
+    token,
+  );
+}
+
+export function listWorkspaceBoards(
+  token: string,
+  websiteId: string,
+): Promise<{ items: WorkspaceBoardItem[]; catalog: BoardWidgetSpec[] }> {
+  return requestJson<{ items: WorkspaceBoardItem[]; catalog: BoardWidgetSpec[] }>(
+    `/v1/workspace/board/me/${websiteId}`,
+    {},
+    token,
+  );
+}
+
+export function createWorkspaceBoard(
+  token: string,
+  websiteId: string,
+  payload: { name: string; description?: string; widgets: BoardWidgetConfig[] },
+): Promise<WorkspaceBoardItem> {
+  return requestJson<WorkspaceBoardItem>(
+    `/v1/workspace/board/me/${websiteId}`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function updateWorkspaceBoard(
+  token: string,
+  websiteId: string,
+  boardId: string,
+  payload: { name?: string; description?: string; widgets?: BoardWidgetConfig[] },
+): Promise<WorkspaceBoardItem> {
+  return requestJson<WorkspaceBoardItem>(
+    `/v1/workspace/board/me/${websiteId}/${boardId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function deleteWorkspaceBoard(token: string, websiteId: string, boardId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/v1/workspace/board/me/${websiteId}/${boardId}`, { method: "DELETE" }, token);
 }
 
 export function fetchSharedOverview(

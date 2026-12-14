@@ -26,6 +26,8 @@ import (
 	platformhealth "umami-go/internal/platform/health"
 	platformsettings "umami-go/internal/platform/settings"
 	platformwebembed "umami-go/internal/platform/webembed"
+	workspaceboard "umami-go/internal/workspace/board"
+	workspacelink "umami-go/internal/workspace/link"
 	workspacesegment "umami-go/internal/workspace/segment"
 	workspacewebsite "umami-go/internal/workspace/website"
 	"umami-go/shared/infrastructure/config"
@@ -48,6 +50,8 @@ var AllModules = fx.Options(
 		NewTeamUserDirectoryAdapter,
 		NewWebsiteTeamPermissionAdapter,
 		NewSegmentWebsitePermissionAdapter,
+		NewLinkWebsitePermissionAdapter,
+		NewBoardWebsitePermissionAdapter,
 		NewAuthMiddleware,
 		NewWebsiteLookupAdapter,
 		NewRecordingWebsiteLookupAdapter,
@@ -70,9 +74,11 @@ var AllModules = fx.Options(
 	iamauthn.Module,
 	iamapikey.Module,
 
-	// 2. workspace 域：站点引用 iam_users / iam_teams；分段与时间线标注引用 workspace_websites。
+	// 2. workspace 域：站点引用 iam_users / iam_teams；分段、短链/像素与自定义看板引用 workspace_websites。
 	workspacewebsite.Module,
 	workspacesegment.Module,
+	workspacelink.Module,
+	workspaceboard.Module,
 
 	// 3. ingest 域：泳道 1 事件与 CWV、泳道 2 录屏/热图及泳道 3 错误表引用 workspace_websites。
 	ingestevent.Module,
