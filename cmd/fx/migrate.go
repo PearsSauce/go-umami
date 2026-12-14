@@ -108,6 +108,7 @@ func BootstrapAdminAndDemo(
 
 	var demoSiteID uuid.UUID
 	needSeedEvents := false
+	const demoShareSlug = "umami-go-demo"
 	if err := database.RunTx(ctx, txMgr, func(txCtx context.Context) error {
 		existingSites, err := sites.ListByUser(txCtx, adminID, 10, 0)
 		if err != nil {
@@ -115,13 +116,22 @@ func BootstrapAdminAndDemo(
 		}
 		if len(existingSites) > 0 {
 			demoSiteID = existingSites[0].ID
+			if existingSites[0].ShareID == "" {
+				if _, shareErr := sites.SetShareID(txCtx, existingSites[0].ID, adminID, demoShareSlug, time.Now().UTC()); shareErr != nil {
+					return shareErr
+				}
+			}
 			return nil
 		}
-		site, err := websitedomain.NewWebsite(uuid.New(), adminID, nil, "Umami Go 演示站点", "demo.umami.local", "Asia/Shanghai", time.Now().UTC())
+		now := time.Now().UTC()
+		site, err := websitedomain.NewWebsite(uuid.New(), adminID, nil, "Umami Go 演示站点", "demo.umami.local", "Asia/Shanghai", now)
 		if err != nil {
 			return err
 		}
 		if err := sites.Create(txCtx, site); err != nil {
+			return err
+		}
+		if _, err := sites.SetShareID(txCtx, site.ID, adminID, demoShareSlug, now); err != nil {
 			return err
 		}
 		demoSiteID = site.ID

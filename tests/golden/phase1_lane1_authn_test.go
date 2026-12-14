@@ -124,8 +124,9 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 	authnhttp.NewHandler(loginUC, refreshUC, logoutUC, authMW).RegisterRoutes(e)
 
 	createSiteUC := websitecmd.NewCreateWebsite(txMgr, wRepo)
+	updateShareUC := websitecmd.NewUpdateShare(txMgr, wRepo)
 	listSiteUC := websitequery.NewListWebsites(txMgr, wRepo)
-	websitehttp.NewHandler(createSiteUC, listSiteUC, authMW).RegisterRoutes(e)
+	websitehttp.NewHandler(createSiteUC, updateShareUC, listSiteUC, authMW).RegisterRoutes(e)
 
 	ringWAL, err := eventwal.Open(filepath.Join(t.TempDir(), "lane1.wal"), 1<<20)
 	if err != nil {

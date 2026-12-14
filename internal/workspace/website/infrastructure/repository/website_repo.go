@@ -75,6 +75,45 @@ func (r *WebsiteRepo) FindByID(ctx context.Context, id uuid.UUID) (websitedomain
 	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
 }
 
+func (r *WebsiteRepo) FindByShareID(ctx context.Context, shareID string) (websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.Website{}, err
+	}
+	row, err := q.GetWebsiteByShareID(ctx, pgtype.Text{String: shareID, Valid: shareID != ""})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.Website{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.Website{}, fmt.Errorf("select website by share_id: %w", err)
+	}
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+}
+
+func (r *WebsiteRepo) SetShareID(ctx context.Context, websiteID, userID uuid.UUID, shareID string, updatedAt time.Time) (websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.Website{}, err
+	}
+	var nullableShare pgtype.Text
+	if shareID != "" {
+		nullableShare = pgtype.Text{String: shareID, Valid: true}
+	}
+	row, err := q.UpdateWebsiteShareID(ctx, db.UpdateWebsiteShareIDParams{
+		ID:        websiteID,
+		ShareID:   nullableShare,
+		UpdatedAt: updatedAt,
+		UserID:    userID,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.Website{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.Website{}, fmt.Errorf("update website share_id: %w", err)
+	}
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+}
+
 func (r *WebsiteRepo) ListByUser(ctx context.Context, userID uuid.UUID, limit, offset int32) ([]websitedomain.Website, error) {
 	q, err := inTx(ctx)
 	if err != nil {

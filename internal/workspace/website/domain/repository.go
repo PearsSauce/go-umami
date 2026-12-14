@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -10,5 +11,7 @@ import (
 type Repository interface {
 	Create(ctx context.Context, w Website) error
 	FindByID(ctx context.Context, id uuid.UUID) (Website, error)
+	FindByShareID(ctx context.Context, shareID string) (Website, error)
+	SetShareID(ctx context.Context, websiteID, userID uuid.UUID, shareID string, updatedAt time.Time) (Website, error)
 	ListByUser(ctx context.Context, userID uuid.UUID, limit, offset int32) ([]Website, error)
 }

@@ -84,6 +84,42 @@ func (q *Queries) GetWebsiteByID(ctx context.Context, id uuid.UUID) (GetWebsiteB
 	return i, err
 }
 
+const getWebsiteByShareID = `-- name: GetWebsiteByShareID :one
+SELECT
+    id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+FROM workspace_websites
+WHERE share_id = $1 AND deleted_at IS NULL
+`
+
+type GetWebsiteByShareIDRow struct {
+	ID             uuid.UUID   `json:"id"`
+	UserID         uuid.UUID   `json:"user_id"`
+	TeamID         pgtype.UUID `json:"team_id"`
+	Name           string      `json:"name"`
+	Domain         string      `json:"domain"`
+	ShareID        pgtype.Text `json:"share_id"`
+	ReportTimezone string      `json:"report_timezone"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) GetWebsiteByShareID(ctx context.Context, shareID pgtype.Text) (GetWebsiteByShareIDRow, error) {
+	row := q.db.QueryRow(ctx, getWebsiteByShareID, shareID)
+	var i GetWebsiteByShareIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TeamID,
+		&i.Name,
+		&i.Domain,
+		&i.ShareID,
+		&i.ReportTimezone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const listWebsitesByUser = `-- name: ListWebsitesByUser :many
 SELECT
     id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
@@ -139,4 +175,55 @@ func (q *Queries) ListWebsitesByUser(ctx context.Context, arg ListWebsitesByUser
 		return nil, err
 	}
 	return items, nil
+}
+
+const updateWebsiteShareID = `-- name: UpdateWebsiteShareID :one
+UPDATE workspace_websites
+SET share_id = $2,
+    updated_at = $3
+WHERE id = $1
+  AND user_id = $4
+  AND deleted_at IS NULL
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+`
+
+type UpdateWebsiteShareIDParams struct {
+	ID        uuid.UUID   `json:"id"`
+	ShareID   pgtype.Text `json:"share_id"`
+	UpdatedAt time.Time   `json:"updated_at"`
+	UserID    uuid.UUID   `json:"user_id"`
+}
+
+type UpdateWebsiteShareIDRow struct {
+	ID             uuid.UUID   `json:"id"`
+	UserID         uuid.UUID   `json:"user_id"`
+	TeamID         pgtype.UUID `json:"team_id"`
+	Name           string      `json:"name"`
+	Domain         string      `json:"domain"`
+	ShareID        pgtype.Text `json:"share_id"`
+	ReportTimezone string      `json:"report_timezone"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) UpdateWebsiteShareID(ctx context.Context, arg UpdateWebsiteShareIDParams) (UpdateWebsiteShareIDRow, error) {
+	row := q.db.QueryRow(ctx, updateWebsiteShareID,
+		arg.ID,
+		arg.ShareID,
+		arg.UpdatedAt,
+		arg.UserID,
+	)
+	var i UpdateWebsiteShareIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TeamID,
+		&i.Name,
+		&i.Domain,
+		&i.ShareID,
+		&i.ReportTimezone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }

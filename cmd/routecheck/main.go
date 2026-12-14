@@ -15,15 +15,21 @@ import (
 
 // publicProtocolPaths 为显式豁免控制台 /v1/<域>/<座> 前缀与权限码的公开采集与探针路径（规范 §7.1）。
 var publicProtocolPaths = map[string]bool{
-	"/v1/health/drain": true,
-	"/api/send":        true,
-	"/api/batch":       true,
-	"/api/record":      true,
-	"/script.js":       true,
-	"/recorder.js":     true,
-	"/q/:slug":         true,
-	"/p/:slug":         true,
-	"/share/:slug*":    true,
+	"/v1/health/drain":          true,
+	"/api/send":                 true,
+	"/api/batch":                true,
+	"/api/record":               true,
+	"/api/share/:slug/overview": true,
+	"/script.js":                true,
+	"/recorder.js":              true,
+	"/recorder-heatmap.js":      true,
+	"/q/:slug":                  true,
+	"/p/:slug":                  true,
+	"/share/:slug":              true,
+	"/share/:slug/*":            true,
+	"/":                         true,
+	"/assets/*":                 true,
+	"/*":                        true,
 }
 
 type routeRecord struct {

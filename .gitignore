@@ -10,6 +10,10 @@ node_modules/
 apps/web/dist/
 packages/tracker/dist/
 packages/recorder/dist/
+internal/platform/webembed/assets/dist/*
+!internal/platform/webembed/assets/dist/.gitkeep
+internal/platform/webembed/assets/scripts/*
+!internal/platform/webembed/assets/scripts/.gitkeep
 .vite/
 *.tsbuildinfo
 

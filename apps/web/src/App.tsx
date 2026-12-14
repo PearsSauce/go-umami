@@ -5,21 +5,47 @@ import { HeatmapSandboxPoc } from "./feature/analytics/experience/HeatmapSandbox
 import { LiveDashboard } from "./feature/analytics/overview/LiveDashboard";
 import { VirtualMetricsTable } from "./feature/analytics/overview/VirtualMetricsTable";
 
-// 按规范 §10.2 门禁：将含 Svelte 运行时的 rrweb-player 延迟拆包，确保 SPA 首屏 Entry <= 150 KB gz。
+// 按规范 §10.2 门禁：将含 Svelte 运行时的 rrweb-player 与公开分享页延迟拆包，确保 SPA 首屏 Entry <= 150 KB gz。
 const ReplaySandboxPoc = lazy(() =>
   import("./feature/analytics/experience/ReplaySandboxPoc").then((m) => ({
     default: m.ReplaySandboxPoc,
   })),
 );
 
+const SharePublicPage = lazy(() =>
+  import("./feature/analytics/overview/SharePublicPage").then((m) => ({
+    default: m.SharePublicPage,
+  })),
+);
+
+function extractShareSlug(pathname: string): string | null {
+  const match = /^\/share\/([^/]+)/.exec(pathname);
+  return match ? decodeURIComponent(match[1]) : null;
+}
+
 export function App() {
   const [dark, setDark] = useState(true);
+  const shareSlug = extractShareSlug(window.location.pathname);
 
   useEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", dark);
     root.setAttribute("data-theme", dark ? "dark" : "light");
   }, [dark]);
+
+  if (shareSlug) {
+    return (
+      <Suspense
+        fallback={
+          <div className="mx-auto max-w-6xl px-4 py-12 text-center text-sm text-muted">
+            正在加载公开统计页面...
+          </div>
+        }
+      >
+        <SharePublicPage slug={shareSlug} dark={dark} onToggleDark={() => setDark((d) => !d)} />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="mx-auto flex min-h-screen max-w-6xl flex-col gap-6 px-4 py-8 sm:px-6">

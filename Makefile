@@ -4,7 +4,7 @@ GOPATH_BIN := $(shell go env GOPATH)/bin
 GOLANGCI_LINT := $(shell command -v golangci-lint 2>/dev/null || echo $(GOPATH_BIN)/golangci-lint)
 SQLC := $(shell command -v sqlc 2>/dev/null || echo $(HOME)/.local/bin/sqlc)
 
-.PHONY: build vet lint sqlc-check sql-scan ddlcheck routecheck proccheck txcheck test-unit test-poc-pg18 frontend-check gates
+.PHONY: build vet lint sqlc-check sql-scan ddlcheck routecheck proccheck txcheck test-unit test-poc-pg18 frontend-check build-single-binary gates
 
 build:
 	go build ./...
@@ -55,6 +55,17 @@ frontend-check:
 	bun run --cwd packages/recorder check:size
 	bun run --cwd apps/web build
 	bun run --cwd apps/web test
+
+# 构建前端 SPA 与双采集脚本并嵌入 Go 单二进制（运行时零 Bun/Node 依赖，规范 §11.2）。
+build-single-binary: frontend-check
+	mkdir -p bin internal/platform/webembed/assets/dist internal/platform/webembed/assets/scripts
+	find internal/platform/webembed/assets/dist -mindepth 1 ! -name '.gitkeep' -delete
+	cp -R apps/web/dist/. internal/platform/webembed/assets/dist/
+	cp packages/tracker/dist/script.js internal/platform/webembed/assets/scripts/script.js
+	cp packages/recorder/dist/recorder.js internal/platform/webembed/assets/scripts/recorder.js
+	cp packages/recorder/dist/recorder-heatmap.js internal/platform/webembed/assets/scripts/recorder-heatmap.js
+	go build -trimpath -ldflags="-s -w" -o bin/umami-server ./cmd/server
+	ls -lh bin/umami-server
 
 # 按规范 §10.2 顺序执行后端门禁。
 gates: build vet lint sql-scan ddlcheck routecheck proccheck txcheck test-unit

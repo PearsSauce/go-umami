@@ -18,12 +18,13 @@ import (
 
 // Handler 注册 /v1/analytics/overview/me 客户面分析端点（四层同形，统计统一 /stats，规范 §7.1、§7.2）。
 type Handler struct {
-	overview *overviewquery.GetOverview
-	active   *overviewquery.GetActive
-	metrics  *overviewquery.GetMetrics
-	sessions *overviewquery.ListSessions
-	events   *overviewquery.ListEvents
-	authMW   echo.MiddlewareFunc
+	overview       *overviewquery.GetOverview
+	active         *overviewquery.GetActive
+	metrics        *overviewquery.GetMetrics
+	sessions       *overviewquery.ListSessions
+	events         *overviewquery.ListEvents
+	sharedOverview *overviewquery.GetSharedOverview
+	authMW         echo.MiddlewareFunc
 }
 
 func NewHandler(
@@ -32,15 +33,17 @@ func NewHandler(
 	metrics *overviewquery.GetMetrics,
 	sessions *overviewquery.ListSessions,
 	events *overviewquery.ListEvents,
+	sharedOverview *overviewquery.GetSharedOverview,
 	authMW echo.MiddlewareFunc,
 ) *Handler {
 	return &Handler{
-		overview: overview,
-		active:   active,
-		metrics:  metrics,
-		sessions: sessions,
-		events:   events,
-		authMW:   authMW,
+		overview:       overview,
+		active:         active,
+		metrics:        metrics,
+		sessions:       sessions,
+		events:         events,
+		sharedOverview: sharedOverview,
+		authMW:         authMW,
 	}
 }
 
@@ -57,6 +60,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/v1/analytics/overview/me/:website_id/sessions", h.Sessions, h.authMW)
 	// perm: me.analytics.overview.read
 	e.GET("/v1/analytics/overview/me/:website_id/events", h.Events, h.authMW)
+	// public-protocol: share-overview
+	e.GET("/api/share/:slug/overview", h.SharedOverview)
 }
 
 func (h *Handler) Stats(c *echo.Context) error {
@@ -167,6 +172,29 @@ func (h *Handler) Events(c *echo.Context) error {
 		"website_id": siteID,
 		"items":      items,
 	})
+}
+
+func (h *Handler) SharedOverview(c *echo.Context) error {
+	now := time.Now().UTC()
+	start, err := parseTimeParam(c.QueryParam("start_at"), now.Add(-7*24*time.Hour).Truncate(time.Hour))
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	end, err := parseTimeParam(c.QueryParam("end_at"), now.Truncate(time.Hour).Add(time.Hour))
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	out, err := h.sharedOverview.Handle(c.Request().Context(), overviewquery.GetSharedOverviewInput{
+		ShareID:        c.Param("slug"),
+		ViewerTimezone: c.QueryParam("tz"),
+		Start:          start,
+		End:            end,
+		Now:            now,
+	})
+	if err != nil {
+		return response.FailErr(c, mapOverviewError(err))
+	}
+	return response.Success(c, out)
 }
 
 func (h *Handler) executeOverview(c *echo.Context) (overviewdomain.OverviewResult, error) {

@@ -16,13 +16,24 @@ import (
 
 // Handler 注册 /v1/workspace/website/me 客户面端点，四层同形（规范 §2.5、§7.1）。
 type Handler struct {
-	create *websitecmd.CreateWebsite
-	list   *websitequery.ListWebsites
-	authMW echo.MiddlewareFunc
+	create      *websitecmd.CreateWebsite
+	updateShare *websitecmd.UpdateShare
+	list        *websitequery.ListWebsites
+	authMW      echo.MiddlewareFunc
 }
 
-func NewHandler(create *websitecmd.CreateWebsite, list *websitequery.ListWebsites, authMW echo.MiddlewareFunc) *Handler {
-	return &Handler{create: create, list: list, authMW: authMW}
+func NewHandler(
+	create *websitecmd.CreateWebsite,
+	updateShare *websitecmd.UpdateShare,
+	list *websitequery.ListWebsites,
+	authMW echo.MiddlewareFunc,
+) *Handler {
+	return &Handler{
+		create:      create,
+		updateShare: updateShare,
+		list:        list,
+		authMW:      authMW,
+	}
 }
 
 // RegisterRoutes 在座内完成路由与权限码声明，供 cmd/routecheck 静态核对。
@@ -31,6 +42,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/v1/workspace/website/me", h.List, h.authMW)
 	// perm: me.workspace.website.write
 	e.POST("/v1/workspace/website/me", h.Create, h.authMW)
+	// perm: me.workspace.website.write
+	e.PATCH("/v1/workspace/website/me/:id/share", h.UpdateShare, h.authMW)
 }
 
 type createWebsiteReq struct {
@@ -38,6 +51,10 @@ type createWebsiteReq struct {
 	Domain         string     `json:"domain"`
 	TeamID         *uuid.UUID `json:"team_id"`
 	ReportTimezone string     `json:"report_timezone"`
+}
+
+type updateShareReq struct {
+	Enabled bool `json:"enabled"`
 }
 
 func (h *Handler) List(c *echo.Context) error {
@@ -70,6 +87,30 @@ func (h *Handler) Create(c *echo.Context) error {
 		Name:           req.Name,
 		Domain:         req.Domain,
 		ReportTimezone: req.ReportTimezone,
+	})
+	if err != nil {
+		return response.FailErr(c, mapDomainError(err))
+	}
+	return response.Success(c, site)
+}
+
+func (h *Handler) UpdateShare(c *echo.Context) error {
+	principal, ok := auth.PrincipalFromContext(c)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	siteID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	var req updateShareReq
+	if err := c.Bind(&req); err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+	}
+	site, err := h.updateShare.Handle(c.Request().Context(), websitecmd.UpdateShareInput{
+		UserID:    principal.ID,
+		WebsiteID: siteID,
+		Enabled:   req.Enabled,
 	})
 	if err != nil {
 		return response.FailErr(c, mapDomainError(err))

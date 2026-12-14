@@ -125,6 +125,7 @@ func TestPhase1RollupXid8AndOverviewThreeTimezonesPG18(t *testing.T) {
 
 	websitehttp.NewHandler(
 		websitecmd.NewCreateWebsite(txMgr, wRepo),
+		websitecmd.NewUpdateShare(txMgr, wRepo),
 		websitequery.NewListWebsites(txMgr, wRepo),
 		authMW,
 	).RegisterRoutes(e)
@@ -139,12 +140,14 @@ func TestPhase1RollupXid8AndOverviewThreeTimezonesPG18(t *testing.T) {
 	rollupRunner := rollupworker.NewRunner(advanceUC, time.Second, 50)
 
 	accessAdapter := fxapp.NewWebsiteAccessAdapter(wRepo)
+	shareAccessAdapter := fxapp.NewShareSiteAccessAdapter(wRepo)
 	overviewUC := overviewquery.NewGetOverview(txMgr, txMgr, accessAdapter, oRepo)
 	activeUC := overviewquery.NewGetActive(txMgr, accessAdapter, oRepo)
 	metricsUC := overviewquery.NewGetMetrics(txMgr, txMgr, accessAdapter, oRepo)
 	sessionsUC := overviewquery.NewListSessions(txMgr, accessAdapter, oRepo)
 	eventsUC := overviewquery.NewListEvents(txMgr, txMgr, accessAdapter, oRepo)
-	overviewhttp.NewHandler(overviewUC, activeUC, metricsUC, sessionsUC, eventsUC, authMW).RegisterRoutes(e)
+	sharedUC := overviewquery.NewGetSharedOverview(txMgr, txMgr, shareAccessAdapter, oRepo)
+	overviewhttp.NewHandler(overviewUC, activeUC, metricsUC, sessionsUC, eventsUC, sharedUC, authMW).RegisterRoutes(e)
 
 	// 1. 建立两名独立租户用户（owner 与 outsider），验证多租户隔离。
 	passHash, err := hasher.Hash("RollupPass2026!")

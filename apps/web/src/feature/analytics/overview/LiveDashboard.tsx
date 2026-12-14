@@ -18,6 +18,7 @@ import {
   sendLiveBeaconEvent,
   type SessionSummaryItem,
   type TimeSeriesPoint,
+  updateWebsiteShare,
   type WebsiteItem,
 } from "../../../shared/apiClient";
 
@@ -68,6 +69,7 @@ export function LiveDashboard() {
   const [sessions, setSessions] = useState<SessionSummaryItem[]>([]);
   const [events, setEvents] = useState<EventDetailItem[]>([]);
   const [beaconNote, setBeaconNote] = useState<string>("");
+  const [sharePending, setSharePending] = useState(false);
 
   const windowBounds = useMemo(() => buildAligned7dWindow(), []);
 
@@ -158,6 +160,27 @@ export function LiveDashboard() {
     }
   };
 
+  const handleToggleShare = async () => {
+    if (!token || !selectedSiteId) return;
+    const currentSite = websites.find((w) => w.ID === selectedSiteId);
+    const nextEnabled = !(currentSite?.ShareID);
+    setSharePending(true);
+    setAuthError(null);
+    try {
+      const updated = await updateWebsiteShare(token, selectedSiteId, nextEnabled);
+      setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)));
+      setBeaconNote(
+        updated.ShareID
+          ? `已开启公开只读分享：/share/${updated.ShareID}`
+          : "已关闭公开只读分享，原分享链接即时失效。",
+      );
+    } catch (err) {
+      setAuthError(err instanceof Error ? err.message : "更新分享状态失败");
+    } finally {
+      setSharePending(false);
+    }
+  };
+
   if (!token) {
     return (
       <Card className="mx-auto w-full max-w-lg border border-border">
@@ -200,6 +223,7 @@ export function LiveDashboard() {
     );
   }
 
+  const currentSite = websites.find((w) => w.ID === selectedSiteId);
   const maxSeriesPV = Math.max(1, ...series.map((s) => s.pageviews));
   const routeBadgeColor =
     stats?.route_used === "site_tz_bitmap"
@@ -213,17 +237,37 @@ export function LiveDashboard() {
       <Card className="border border-border">
         <Card.Content className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-sm font-semibold text-foreground">
-              {websites.find((w) => w.ID === selectedSiteId)?.Name || "站点"}
-            </span>
+            <span className="text-sm font-semibold text-foreground">{currentSite?.Name || "站点"}</span>
             <Chip color={routeBadgeColor} variant="soft" size="sm">
               <Chip.Label>路由层：{stats?.route_used ?? "-"}</Chip.Label>
             </Chip>
             <Chip color="default" variant="secondary" size="sm">
               <Chip.Label>会话：{sessionNo.slice(0, 14)}…</Chip.Label>
             </Chip>
+            {currentSite?.ShareID ? (
+              <a
+                href={`/share/${currentSite.ShareID}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center rounded-full border border-success/40 bg-success/10 px-2.5 py-0.5 font-mono text-xs text-success transition hover:bg-success/20"
+              >
+                公开页 /share/{currentSite.ShareID} ↗
+              </a>
+            ) : (
+              <Chip color="default" variant="soft" size="sm">
+                <Chip.Label>公开分享已关闭</Chip.Label>
+              </Chip>
+            )}
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant={currentSite?.ShareID ? "secondary" : "primary"}
+              isDisabled={sharePending}
+              onPress={() => void handleToggleShare()}
+            >
+              {sharePending ? "更新分享..." : currentSite?.ShareID ? "关闭公开分享" : "开启公开分享"}
+            </Button>
             <Button size="sm" variant="primary" onPress={() => void handleFireBeacon()}>
               触发真实埋点（/api/send）
             </Button>

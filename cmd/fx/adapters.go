@@ -15,6 +15,7 @@ import (
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
 	userdomain "umami-go/internal/iam/user/domain"
 	eventdomain "umami-go/internal/ingest/event/domain"
+	webembeddomain "umami-go/internal/platform/webembed/domain"
 	websitedomain "umami-go/internal/workspace/website/domain"
 	"umami-go/shared/infrastructure/database"
 	"umami-go/shared/infrastructure/http/auth"
@@ -228,5 +229,56 @@ func (a *websiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID
 	return overviewdomain.WebsiteScope{
 		WebsiteID:      site.ID,
 		ReportTimezone: site.ReportTimezone,
+	}, nil
+}
+
+type shareSiteAccessAdapter struct {
+	sites websitedomain.Repository
+}
+
+// NewShareSiteAccessAdapter 将 workspace.website 绑定至 analytics.overview 公开分享只读窄口。
+func NewShareSiteAccessAdapter(sites websitedomain.Repository) overviewdomain.ShareSiteAccessReader {
+	return &shareSiteAccessAdapter{sites: sites}
+}
+
+func (a *shareSiteAccessAdapter) ResolveByShareID(ctx context.Context, shareID string) (overviewdomain.ShareScope, error) {
+	site, err := a.sites.FindByShareID(ctx, shareID)
+	if err != nil {
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return overviewdomain.ShareScope{}, overviewdomain.ErrWebsiteNotFound
+		}
+		return overviewdomain.ShareScope{}, err
+	}
+	return overviewdomain.ShareScope{
+		WebsiteID:      site.ID,
+		Name:           site.Name,
+		Domain:         site.Domain,
+		ReportTimezone: site.ReportTimezone,
+		ShareID:        site.ShareID,
+	}, nil
+}
+
+type webembedShareReaderAdapter struct {
+	sites websitedomain.Repository
+}
+
+// NewWebembedShareReaderAdapter 将 workspace.website 绑定至 platform.webembed 分享 OG 元数据窄口。
+func NewWebembedShareReaderAdapter(sites websitedomain.Repository) webembeddomain.ShareSiteReader {
+	return &webembedShareReaderAdapter{sites: sites}
+}
+
+func (a *webembedShareReaderAdapter) FindShareMetadata(ctx context.Context, shareID string) (webembeddomain.ShareMetadata, error) {
+	site, err := a.sites.FindByShareID(ctx, shareID)
+	if err != nil {
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return webembeddomain.ShareMetadata{}, webembeddomain.ErrShareNotFound
+		}
+		return webembeddomain.ShareMetadata{}, err
+	}
+	return webembeddomain.ShareMetadata{
+		WebsiteID: site.ID,
+		Name:      site.Name,
+		Domain:    site.Domain,
+		ShareID:   site.ShareID,
 	}, nil
 }

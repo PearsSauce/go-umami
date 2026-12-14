@@ -18,7 +18,23 @@ export interface WebsiteItem {
   ID: string;
   Name: string;
   Domain: string;
+  ShareID: string;
   ReportTimezone: string;
+}
+
+export interface ShareScope {
+  name: string;
+  domain: string;
+  report_timezone: string;
+  share_id: string;
+}
+
+export interface SharedOverviewResponse {
+  website: ShareScope;
+  stats: OverviewStats;
+  series: TimeSeriesPoint[];
+  active_visitors: number;
+  top_pages: MetricItem[];
 }
 
 export interface OverviewStats {
@@ -114,6 +130,31 @@ export function logoutSession(token: string): Promise<{ ok: boolean }> {
 
 export function listWebsites(token: string): Promise<{ items: WebsiteItem[] }> {
   return requestJson<{ items: WebsiteItem[] }>("/v1/workspace/website/me", {}, token);
+}
+
+export function updateWebsiteShare(token: string, websiteId: string, enabled: boolean): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(
+    `/v1/workspace/website/me/${websiteId}/share`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    },
+    token,
+  );
+}
+
+export function fetchSharedOverview(
+  slug: string,
+  params: { startAt: string; endAt: string; tz?: string },
+): Promise<SharedOverviewResponse> {
+  const qs = new URLSearchParams({
+    start_at: params.startAt,
+    end_at: params.endAt,
+  });
+  if (params.tz) {
+    qs.set("tz", params.tz);
+  }
+  return requestJson<SharedOverviewResponse>(`/api/share/${encodeURIComponent(slug)}/overview?${qs}`);
 }
 
 export function fetchOverviewStats(

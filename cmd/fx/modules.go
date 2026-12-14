@@ -19,6 +19,7 @@ import (
 	ingestevent "umami-go/internal/ingest/event"
 	platformhealth "umami-go/internal/platform/health"
 	platformsettings "umami-go/internal/platform/settings"
+	platformwebembed "umami-go/internal/platform/webembed"
 	workspacewebsite "umami-go/internal/workspace/website"
 	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
@@ -40,6 +41,8 @@ var AllModules = fx.Options(
 		NewIngestBatchSourceAdapter,
 		NewWebsiteTimezoneAdapter,
 		NewWebsiteAccessAdapter,
+		NewShareSiteAccessAdapter,
+		NewWebembedShareReaderAdapter,
 	),
 
 	// 1. iam 域：用户与团队表为被引用根，必须排在 authn 与 workspace 之前。
@@ -58,9 +61,10 @@ var AllModules = fx.Options(
 	analyticsrollup.Module,
 	analyticsoverview.Module,
 
-	// 5. platform 域：运行配置与健康探针。
+	// 5. platform 域：运行配置、健康探针与单二进制前端/脚本宿主（SPA 回退必须排在业务 API 之后）。
 	platformsettings.Module,
 	platformhealth.Module,
+	platformwebembed.Module,
 
 	// 6. 启动期按 AllModules 顺序执行内嵌迁移并按需引导首任管理员，随后暴露 HTTP 服务。
 	fx.Invoke(RunStartupMigrations),

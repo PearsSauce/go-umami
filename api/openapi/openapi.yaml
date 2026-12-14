@@ -59,6 +59,37 @@ paths:
       responses:
         "200":
           description: 新建站点本体
+  /v1/workspace/website/me/{id}/share:
+    patch:
+      operationId: updateMyWebsiteShare
+      summary: 开启或关闭站点公开只读分享链接（返回最新 share_id）
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 更新后的站点本体
+  /api/share/{slug}/overview:
+    get:
+      operationId: getSharedWebsiteOverview
+      summary: 公开免登录只读查询站点汇总、按日时序、实时活跃与 Top 页面（零个体明细与租户标识）
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: tz
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 公开分享只读概览结果
   /v1/analytics/overview/me/{website_id}/stats:
     get:
       operationId: getOverviewStats

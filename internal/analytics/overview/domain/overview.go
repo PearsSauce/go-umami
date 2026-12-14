@@ -41,6 +41,29 @@ type WebsiteAccessReader interface {
 	AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (WebsiteScope, error)
 }
 
+// ShareScope 表示经公开 share_id 解析出的只读站点视图（不含 user_id/team_id 等私密归属字段）。
+type ShareScope struct {
+	WebsiteID      uuid.UUID `json:"-"`
+	Name           string    `json:"name"`
+	Domain         string    `json:"domain"`
+	ReportTimezone string    `json:"report_timezone"`
+	ShareID        string    `json:"share_id"`
+}
+
+// ShareSiteAccessReader 为公开分享只读接口向 workspace.website 声明的窄口。
+type ShareSiteAccessReader interface {
+	ResolveByShareID(ctx context.Context, shareID string) (ShareScope, error)
+}
+
+// SharedOverviewResult 仅向公开分享访客暴露汇总、按日时序、实时活跃与 Top URL 排行，不暴露个体明细。
+type SharedOverviewResult struct {
+	Website  ShareScope        `json:"website"`
+	Stats    OverviewStats     `json:"stats"`
+	Series   []TimeSeriesPoint `json:"series"`
+	Active   uint64            `json:"active_visitors"`
+	TopPages []MetricItem      `json:"top_pages"`
+}
+
 // OverviewStats 为大盘概览聚合结果（含 100% 精确 UV 与实际命中路由层）。
 type OverviewStats struct {
 	WebsiteID uuid.UUID  `json:"website_id"`
