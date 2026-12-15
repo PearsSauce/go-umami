@@ -1,5 +1,5 @@
 import { Card, EmptyState, Toast, toast } from "@heroui/react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   broadcastAuthLogout,
@@ -21,6 +21,14 @@ import type { AppRoute, WebsiteSubTab } from "./shared/AppShell";
 import { buildDateWindow, type CustomDateRange, type DateRangePreset } from "./shared/dateRange";
 import { ErrorBoundary } from "./shared/ErrorBoundary";
 import { PageViewSkeleton } from "./shared/PageSkeletons";
+import {
+  getSystemPrefersDark,
+  loadStoredThemeMode,
+  resolveThemeDark,
+  saveStoredThemeMode,
+  subscribeSystemTheme,
+  type ThemeMode,
+} from "./shared/theme";
 
 // 壳层与所有业务页面按路由延迟拆包，确保首屏入口远低于 150 KB gz 门禁。
 const AppShell = lazy(() => import("./shared/AppShell").then((m) => ({ default: m.AppShell })));
@@ -74,7 +82,6 @@ const SettingsPage = lazy(() =>
 );
 
 const SESSION_STORAGE_KEY = "umami_auth_session";
-const THEME_STORAGE_KEY = "umami_theme";
 
 interface StoredSession {
   username: string;
@@ -194,13 +201,9 @@ function PageFallback() {
 }
 
 export function App() {
-  const [dark, setDark] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem(THEME_STORAGE_KEY) === "dark";
-    } catch {
-      return false;
-    }
-  });
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => loadStoredThemeMode());
+  const [systemDark, setSystemDark] = useState<boolean>(() => getSystemPrefersDark());
+  const dark = resolveThemeDark(themeMode, systemDark);
   const [session, setSession] = useState<StoredSession | null>(() => {
     const stored = loadStoredSession();
     if (stored) {
@@ -258,15 +261,17 @@ export function App() {
   );
 
   useEffect(() => {
+    setSystemDark(getSystemPrefersDark());
+    return subscribeSystemTheme(setSystemDark);
+  }, []);
+
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.classList.toggle("dark", dark);
     root.setAttribute("data-theme", dark ? "dark" : "light");
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, dark ? "dark" : "light");
-    } catch {
-      // 忽略存储限制。
-    }
-  }, [dark]);
+    root.setAttribute("data-theme-mode", themeMode);
+    saveStoredThemeMode(themeMode);
+  }, [dark, themeMode]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -492,8 +497,9 @@ export function App() {
           <SharePublicPage
             slug={shareSlug}
             dark={dark}
+            themeMode={themeMode}
             siteSettings={siteSettings}
-            onToggleDark={() => setDark((d) => !d)}
+            onThemeModeChange={setThemeMode}
           />
         </Suspense>
       );
@@ -511,9 +517,9 @@ export function App() {
       return (
         <Suspense fallback={<PageFallback />}>
           <LoginPage
-            dark={dark}
+            themeMode={themeMode}
             siteSettings={siteSettings}
-            onToggleDark={() => setDark((d) => !d)}
+            onThemeModeChange={setThemeMode}
             onSuccess={handleLoginSuccess}
           />
         </Suspense>
@@ -724,10 +730,11 @@ export function App() {
           avatarUrl={session.avatarUrl}
           userRole={session.role}
           dark={dark}
+          themeMode={themeMode}
           siteSettings={siteSettings}
           datePreset={datePreset}
           onDatePresetChange={setDatePreset}
-          onToggleDark={() => setDark((d) => !d)}
+          onThemeModeChange={setThemeMode}
           onLogout={() => void handleLogout()}
           onNavigate={navigate}
         >

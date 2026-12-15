@@ -273,19 +273,32 @@ async function main() {
     }
     assertStep("登录控制台并验证网站列表聚合 KPI、微统计与单行标签排版");
 
-    // 用例 3：切换深色主题并断言 color-scheme: dark 生效。
-    await client.eval(`document.querySelector("button[aria-label='切换深色主题']")?.click()`);
+    // 用例 3：验证默认自动主题（电脑图标），展开三态菜单切换深色主题并断言 color-scheme: dark 生效。
+    const initialThemeMode = await client.eval<string>(
+      `document.documentElement.getAttribute("data-theme-mode") || ""`,
+    );
+    if (initialThemeMode !== "auto") {
+      throw new Error(`默认主题模式应为 auto，当前为 ${initialThemeMode}`);
+    }
+    await client.eval(`document.querySelector("button[data-theme-switcher='true']")?.click()`);
+    await waitFor("主题选择下拉菜单展开", () =>
+      client!.eval<boolean>(
+        `Array.from(document.querySelectorAll("[role='menuitemradio']")).some((el) => (el.textContent || "").includes("深色"))`,
+      ),
+    );
+    await client.eval(`Array.from(document.querySelectorAll("[role='menuitemradio']")).find((el) => (el.textContent || "").includes("深色"))?.click()`);
     const darkState = await waitFor("深色主题生效", () =>
-      client!.eval<{ dark: boolean; colorScheme: string } | false>(`(() => {
+      client!.eval<{ dark: boolean; colorScheme: string; mode: string } | false>(`(() => {
         const dark = document.documentElement.classList.contains("dark");
+        const mode = document.documentElement.getAttribute("data-theme-mode") || "";
         const colorScheme = getComputedStyle(document.documentElement).colorScheme;
-        return dark ? { dark, colorScheme } : false;
+        return dark && mode === "dark" ? { dark, colorScheme, mode } : false;
       })()`),
     );
     if (!darkState.colorScheme.includes("dark")) {
       throw new Error(`深色主题缺少 color-scheme: dark，当前为 ${darkState.colorScheme}`);
     }
-    assertStep("切换深色主题并验证 color-scheme: dark");
+    assertStep("验证默认自动主题并经三态菜单切换深色主题（color-scheme: dark）");
 
     // 提取演示站点 ID 供后续站点分析路由测试使用。
     const demoSiteId = await client.eval<string>(`(async () => {

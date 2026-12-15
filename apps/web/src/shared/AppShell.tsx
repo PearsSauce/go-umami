@@ -18,6 +18,7 @@ import {
   GlobeIcon,
   LinkIcon,
   LogoutIcon,
+  MonitorIcon,
   MonitorPlayIcon,
   MoonIcon,
   PixelIcon,
@@ -28,6 +29,8 @@ import {
   UserShieldIcon,
   UsersIcon,
 } from "./icons";
+import type { ThemeMode } from "./theme";
+import { ThemeSwitcher } from "./ThemeSwitcher";
 
 export type GlobalSection = "websites" | "links" | "pixels" | "boards" | "teams" | "users" | "settings";
 export type WebsiteSubTab =
@@ -54,10 +57,11 @@ export interface AppShellProps {
   avatarUrl?: string;
   userRole: SystemRole;
   dark: boolean;
+  themeMode: ThemeMode;
   siteSettings?: PublicSiteSettings;
   datePreset?: DateRangePreset;
   onDatePresetChange?: (preset: DateRangePreset) => void;
-  onToggleDark: () => void;
+  onThemeModeChange: (mode: ThemeMode) => void;
   onLogout: () => void;
   onNavigate: (next: AppRoute) => void;
   children: ReactNode;
@@ -102,11 +106,11 @@ function AppShellInner({
   displayName,
   avatarUrl,
   userRole,
-  dark,
+  themeMode,
   siteSettings = DEFAULT_PUBLIC_SITE_SETTINGS,
   datePreset,
   onDatePresetChange,
-  onToggleDark,
+  onThemeModeChange,
   onLogout,
   onNavigate,
   commandOpen,
@@ -172,8 +176,18 @@ function AppShellInner({
         return;
       }
 
-      if (rawKey === "action:theme") {
-        onToggleDark();
+      if (rawKey === "action:theme:auto") {
+        onThemeModeChange("auto");
+        return;
+      }
+
+      if (rawKey === "action:theme:light") {
+        onThemeModeChange("light");
+        return;
+      }
+
+      if (rawKey === "action:theme:dark") {
+        onThemeModeChange("dark");
         return;
       }
 
@@ -186,7 +200,7 @@ function AppShellInner({
         onLogout();
       }
     },
-    [fallbackWebsite, go, handleCommandOpenChange, onDatePresetChange, onLogout, onToggleDark, toggleSidebar],
+    [fallbackWebsite, go, handleCommandOpenChange, onDatePresetChange, onLogout, onThemeModeChange, toggleSidebar],
   );
 
   const renderNavigationBody = () => (
@@ -452,20 +466,7 @@ function AppShellInner({
             </Button>
 
             <div className="flex items-center gap-0.5">
-              <Tooltip delay={0}>
-                <Button
-                  isIconOnly
-                  size="sm"
-                  variant="ghost"
-                  onPress={onToggleDark}
-                  aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-                >
-                  {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-                </Button>
-                <Tooltip.Content>
-                  <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
-                </Tooltip.Content>
-              </Tooltip>
+              <ThemeSwitcher mode={themeMode} onChange={onThemeModeChange} variant="ghost" placement="top end" />
 
               <Tooltip delay={0}>
                 <Button isIconOnly size="sm" variant="ghost" onPress={onLogout} aria-label="退出登录">
@@ -498,20 +499,7 @@ function AppShellInner({
                 </p>
               </Tooltip.Content>
             </Tooltip>
-            <Tooltip delay={0}>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="ghost"
-                onPress={onToggleDark}
-                aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-              >
-                {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-              </Button>
-              <Tooltip.Content placement="right">
-                <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
-              </Tooltip.Content>
-            </Tooltip>
+            <ThemeSwitcher mode={themeMode} onChange={onThemeModeChange} variant="ghost" placement="right" />
             <Tooltip delay={0}>
               <Button isIconOnly size="sm" variant="ghost" onPress={onLogout} aria-label="退出登录">
                 <LogoutIcon className="h-4 w-4" />
@@ -552,15 +540,7 @@ function AppShellInner({
             >
               <SearchIcon className="h-4 w-4" />
             </Button>
-            <Button
-              isIconOnly
-              size="sm"
-              variant="ghost"
-              aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-              onPress={onToggleDark}
-            >
-              {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-            </Button>
+            <ThemeSwitcher mode={themeMode} onChange={onThemeModeChange} variant="ghost" placement="bottom end" />
           </div>
         </header>
 
@@ -669,9 +649,20 @@ function AppShellInner({
 
                 <Command.Separator />
                 <Command.Group heading="界面与账号操作">
-                  <Command.Item id="action:theme" textValue="切换主题 浅色 深色 theme dark light">
-                    {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-                    <span>{dark ? "切换至浅色主题" : "切换至深色主题"}</span>
+                  <Command.Item id="action:theme:auto" textValue="切换主题 自动 跟随系统 theme auto system">
+                    <MonitorIcon className="h-4 w-4" />
+                    <span>主题：自动（跟随系统）</span>
+                    {themeMode === "auto" && <span className="ml-auto text-xs text-accent">当前</span>}
+                  </Command.Item>
+                  <Command.Item id="action:theme:light" textValue="切换主题 浅色 theme light">
+                    <SunIcon className="h-4 w-4" />
+                    <span>主题：浅色</span>
+                    {themeMode === "light" && <span className="ml-auto text-xs text-accent">当前</span>}
+                  </Command.Item>
+                  <Command.Item id="action:theme:dark" textValue="切换主题 深色 theme dark">
+                    <MoonIcon className="h-4 w-4" />
+                    <span>主题：深色</span>
+                    {themeMode === "dark" && <span className="ml-auto text-xs text-accent">当前</span>}
                   </Command.Item>
                   <Command.Item id="action:sidebar" textValue="折叠 展开 侧边栏 sidebar">
                     <BoardIcon className="h-4 w-4" />

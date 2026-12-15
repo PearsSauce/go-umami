@@ -11,7 +11,6 @@ import {
   Spinner,
   Tabs,
   TextField,
-  Tooltip,
 } from "@heroui/react";
 import { type FormEvent, useEffect, useState } from "react";
 
@@ -24,13 +23,15 @@ import {
   type PublicSiteSettings,
   registerWithPassword,
 } from "../../../shared/apiClient";
-import { MoonIcon, SunIcon, UserShieldIcon } from "../../../shared/icons";
+import { UserShieldIcon } from "../../../shared/icons";
 import { BrandLogo, ComplianceFooter } from "../../../shared/SiteBrand";
+import type { ThemeMode } from "../../../shared/theme";
+import { ThemeSwitcher } from "../../../shared/ThemeSwitcher";
 
 export interface LoginPageProps {
-  dark: boolean;
+  themeMode: ThemeMode;
   siteSettings?: PublicSiteSettings;
-  onToggleDark: () => void;
+  onThemeModeChange: (mode: ThemeMode) => void;
   onSuccess: (username: string, session: LoginResponse) => void;
 }
 
@@ -58,9 +59,9 @@ const DEFAULT_PROVIDERS: AuthProvidersResponse = {
 };
 
 export function LoginPage({
-  dark,
+  themeMode,
   siteSettings = DEFAULT_PUBLIC_SITE_SETTINGS,
-  onToggleDark,
+  onThemeModeChange,
   onSuccess,
 }: LoginPageProps) {
   const [providers, setProviders] = useState<AuthProvidersResponse>(DEFAULT_PROVIDERS);
@@ -161,36 +162,25 @@ export function LoginPage({
   // 演示快捷填充仅在后端显式运行于 APP_ENV=dev 时启用，生产模式严禁渲染任何演示入口。
   const showDemoQuickFill = Boolean(providers.demo_mode || siteSettings.demo_mode);
 
+  const showCardHeader = canRegister || !localLoginEnabled;
+
   return (
-    <div className="relative flex min-h-screen flex-col justify-between bg-background px-4 py-8 sm:px-6">
+    <div className="relative flex min-h-[100dvh] flex-col justify-between bg-background px-5 py-4 sm:px-6 sm:py-8">
       <div className="mx-auto flex w-full max-w-[1280px] items-center justify-end gap-2">
         {showDemoQuickFill && (
           <Chip size="sm" variant="soft" color="warning">
             <Chip.Label>本地开发模式（dev）</Chip.Label>
           </Chip>
         )}
-        <Tooltip delay={0}>
-          <Button
-            isIconOnly
-            size="sm"
-            variant="secondary"
-            onPress={onToggleDark}
-            aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-          >
-            {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-          </Button>
-          <Tooltip.Content>
-            <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
-          </Tooltip.Content>
-        </Tooltip>
+        <ThemeSwitcher mode={themeMode} onChange={onThemeModeChange} variant="secondary" placement="bottom end" />
       </div>
 
-      <main className="mx-auto my-auto flex w-full max-w-[420px] flex-col gap-6 py-8">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-11 w-11" />
-          <div className="flex flex-col gap-1">
-            <h1 className="text-2xl font-semibold tracking-tight text-foreground">{siteName}</h1>
-            <p className="text-sm text-muted">
+      <main className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center gap-5 py-3 sm:my-auto sm:flex-none sm:gap-6 sm:py-8">
+        <div className="flex items-center gap-3.5 text-left sm:flex-col sm:items-center sm:gap-3 sm:text-center">
+          <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-10 w-10 sm:h-11 sm:w-11" />
+          <div className="flex min-w-0 flex-col gap-0.5 sm:gap-1">
+            <h1 className="truncate text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{siteName}</h1>
+            <p className="text-xs text-muted sm:text-sm">
               {siteSubtitle || "隐私优先的自托管网站分析控制台"}
             </p>
           </div>
@@ -205,8 +195,8 @@ export function LoginPage({
           </Alert>
         )}
 
-        <Card className="p-2 sm:p-3">
-          <Card.Header className="flex flex-col gap-3 pb-3">
+        <Card className="rounded-none border-none bg-transparent p-0 shadow-none sm:rounded-3xl sm:bg-surface sm:p-6 sm:shadow-surface">
+          <Card.Header className={showCardHeader ? "flex flex-col gap-3 pb-3" : "hidden sm:flex sm:flex-col sm:gap-1 sm:pb-3"}>
             {canRegister ? (
               <Tabs
                 selectedKey={effectiveMode}
@@ -237,7 +227,7 @@ export function LoginPage({
                   {!localLoginEnabled
                     ? `通过 ${oidcName} 统一身份认证安全进入分析工作区`
                     : oidcEnabled
-                      ? `推荐使用 ${oidcName} 登录，或输入本地账号进入工作区`
+                      ? `输入本地账号密码登录，或使用下方 ${oidcName}`
                       : "输入管理员或成员账号进入分析工作区"}
                 </Card.Description>
               </div>
@@ -245,50 +235,13 @@ export function LoginPage({
           </Card.Header>
 
           <Card.Content className="flex flex-col gap-4">
-            {oidcEnabled && effectiveMode === "login" && (
-              <div className="flex flex-col gap-2">
-                <Button
-                  variant="primary"
-                  size="lg"
-                  fullWidth
-                  isDisabled={ssoRedirecting || submitting}
-                  onPress={handleOIDCLogin}
-                >
-                  {ssoRedirecting ? <Spinner size="sm" color="current" /> : <UserShieldIcon className="h-4 w-4" />}
-                  <span>{ssoRedirecting ? `正在跳转至 ${oidcName}...` : `使用 ${oidcName} 登录`}</span>
-                </Button>
-                <p className="text-center text-[11px] text-muted">
-                  {oidcAutoProvision
-                    ? `首次使用 ${oidcName} 登录将自动建号并同步昵称、头像与已验证邮箱`
-                    : `仅支持已预先绑定 ${oidcName} 的成员账号登录`}
-                </p>
-              </div>
-            )}
-
-            {oidcEnabled && localLoginEnabled && effectiveMode === "login" && (
-              <div className="flex items-center gap-3 text-xs text-muted">
-                <Separator className="flex-1" />
-                <span className="shrink-0">或使用本地账号</span>
-                <Separator className="flex-1" />
-              </div>
-            )}
-
-            {!localLoginEnabled && error && (
-              <Alert status="danger">
-                <Alert.Indicator />
-                <Alert.Content>
-                  <Alert.Description>{error}</Alert.Description>
-                </Alert.Content>
-              </Alert>
-            )}
-
             {localLoginEnabled && (
               <Form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
                 <TextField fullWidth variant="secondary" value={username} onChange={setUsername} isRequired>
                   <Label>用户名</Label>
                   <Input
                     autoComplete="username"
-                    autoFocus={!oidcEnabled}
+                    autoFocus
                     placeholder={effectiveMode === "register" ? "3–64 位字母、数字或 . _ -" : "输入用户名"}
                   />
                 </TextField>
@@ -334,7 +287,8 @@ export function LoginPage({
 
                 <Button
                   type="submit"
-                  variant={oidcEnabled && effectiveMode === "login" ? "secondary" : "primary"}
+                  variant="primary"
+                  size="lg"
                   fullWidth
                   isDisabled={submitting || ssoRedirecting}
                   className="mt-1"
@@ -347,10 +301,47 @@ export function LoginPage({
                         : "正在登录..."
                       : effectiveMode === "register"
                         ? "创建账号并登录"
-                        : "本地账号登录"}
+                        : "登录"}
                   </span>
                 </Button>
               </Form>
+            )}
+
+            {localLoginEnabled && oidcEnabled && effectiveMode === "login" && (
+              <div className="flex items-center gap-3 py-0.5 text-xs text-muted">
+                <Separator className="flex-1" />
+                <span className="shrink-0">其他登录方式</span>
+                <Separator className="flex-1" />
+              </div>
+            )}
+
+            {!localLoginEnabled && error && (
+              <Alert status="danger">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Description>{error}</Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
+
+            {oidcEnabled && (effectiveMode === "login" || !localLoginEnabled) && (
+              <div className="flex flex-col gap-2">
+                <Button
+                  variant={localLoginEnabled ? "secondary" : "primary"}
+                  size="lg"
+                  fullWidth
+                  isDisabled={ssoRedirecting || submitting}
+                  onPress={handleOIDCLogin}
+                >
+                  {ssoRedirecting ? <Spinner size="sm" color="current" /> : <UserShieldIcon className="h-4 w-4" />}
+                  <span>{ssoRedirecting ? `正在跳转至 ${oidcName}...` : `使用 ${oidcName} 登录`}</span>
+                </Button>
+                <p className="text-center text-[11px] leading-relaxed text-muted">
+                  {oidcAutoProvision
+                    ? `首次使用 ${oidcName} 登录将自动建号并同步昵称、头像与邮箱`
+                    : `仅支持已预先绑定 ${oidcName} 的成员账号登录`}
+                </p>
+              </div>
             )}
 
             {!providersLoaded && !localLoginEnabled && (
@@ -361,7 +352,7 @@ export function LoginPage({
           </Card.Content>
 
           {showDemoQuickFill && localLoginEnabled && effectiveMode === "login" && (
-            <Card.Footer className="flex items-center justify-between border-t border-border/50 pt-3">
+            <Card.Footer className="mt-1 flex items-center justify-between border-t border-border/50 pt-3">
               <span className="text-xs text-muted">开发模式快捷填充</span>
               <div className="flex items-center gap-1">
                 <Button
@@ -398,7 +389,7 @@ export function LoginPage({
         </Card>
       </main>
 
-      <ComplianceFooter siteSettings={siteSettings} className="pb-2 pt-4" />
+      <ComplianceFooter siteSettings={siteSettings} className="pb-1 pt-4 sm:pb-2" />
     </div>
   );
 }

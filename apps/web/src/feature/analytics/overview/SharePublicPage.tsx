@@ -34,9 +34,11 @@ import {
   formatShortNumber,
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
-import { CloseIcon, GlobeIcon, MoonIcon, RefreshIcon, SunIcon } from "../../../shared/icons";
+import { CloseIcon, GlobeIcon, RefreshIcon } from "../../../shared/icons";
 import { MapSkeleton, PageViewSkeleton } from "../../../shared/PageSkeletons";
 import { BrandLogo, ComplianceFooter } from "../../../shared/SiteBrand";
+import type { ThemeMode } from "../../../shared/theme";
+import { ThemeSwitcher } from "../../../shared/ThemeSwitcher";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
 
 const VisitorGeoMap = lazy(() =>
@@ -46,8 +48,9 @@ const VisitorGeoMap = lazy(() =>
 export interface SharePublicPageProps {
   slug: string;
   dark: boolean;
+  themeMode: ThemeMode;
   siteSettings?: PublicSiteSettings;
-  onToggleDark: () => void;
+  onThemeModeChange: (mode: ThemeMode) => void;
 }
 
 type ShareGeoTab = "country" | "region" | "city";
@@ -73,8 +76,9 @@ function formatGeoRowLabel(tab: ShareGeoTab, item: MetricItem): string {
 export function SharePublicPage({
   slug,
   dark,
+  themeMode,
   siteSettings = DEFAULT_PUBLIC_SITE_SETTINGS,
-  onToggleDark,
+  onThemeModeChange,
 }: SharePublicPageProps) {
   const siteName = siteSettings.site_name?.trim() || "Umami";
   const [datePreset, setDatePreset] = useState<DateRangePreset>("7d");
@@ -188,20 +192,7 @@ export function SharePublicPage({
           </Link>
 
           <div className="flex items-center gap-2">
-            <Tooltip delay={0}>
-              <Button
-                isIconOnly
-                size="sm"
-                variant="ghost"
-                onPress={onToggleDark}
-                aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-              >
-                {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-              </Button>
-              <Tooltip.Content>
-                <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
-              </Tooltip.Content>
-            </Tooltip>
+            <ThemeSwitcher mode={themeMode} onChange={onThemeModeChange} variant="ghost" placement="bottom end" />
 
             <Button size="sm" variant="secondary" onPress={() => { window.location.href = "/"; }}>
               登录控制台
