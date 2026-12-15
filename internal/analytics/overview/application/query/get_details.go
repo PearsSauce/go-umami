@@ -187,6 +187,69 @@ func (uc *ListEvents) Handle(ctx context.Context, in ListDetailsInput) (overview
 	return page, nil
 }
 
+// GetEventDataInput 定义自定义事件 JSONB 属性聚合查询入参。
+type GetEventDataInput struct {
+	PrincipalID uuid.UUID
+	WebsiteID   uuid.UUID
+	Start       time.Time
+	End         time.Time
+	Filters     []overviewdomain.FilterClause
+	EventName   string
+	PropertyKey string
+	Limit       int32
+}
+
+// GetEventData 在多租户授权核验后，经只读副本事务执行事件 JSONB 属性键值聚合。
+type GetEventData struct {
+	txMgr      database.TransactionManager
+	replicaMgr database.ReplicaTransactionManager
+	access     overviewdomain.WebsiteAccessReader
+	repo       overviewdomain.Repository
+}
+
+func NewGetEventData(
+	txMgr database.TransactionManager,
+	replicaMgr database.ReplicaTransactionManager,
+	access overviewdomain.WebsiteAccessReader,
+	repo overviewdomain.Repository,
+) *GetEventData {
+	return &GetEventData{txMgr: txMgr, replicaMgr: replicaMgr, access: access, repo: repo}
+}
+
+func (uc *GetEventData) Handle(ctx context.Context, in GetEventDataInput) (overviewdomain.EventDataResult, error) {
+	if !in.End.After(in.Start) {
+		return overviewdomain.EventDataResult{}, overviewdomain.ErrInvalidTimeRange
+	}
+	if _, _, _, err := builder.ClassifyFilters(in.Filters); err != nil {
+		return overviewdomain.EventDataResult{}, err
+	}
+	limit := clampLimit(in.Limit, 100, 500)
+
+	var scope overviewdomain.WebsiteScope
+	if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		var err error
+		scope, err = uc.access.AuthorizeWebsite(txCtx, in.PrincipalID, in.WebsiteID)
+		return err
+	}); err != nil {
+		return overviewdomain.EventDataResult{}, err
+	}
+
+	var result overviewdomain.EventDataResult
+	if err := database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
+		var err error
+		result, err = uc.repo.QueryEventData(txCtx, scope.WebsiteID, in.Start, in.End, overviewdomain.EventDataFilter{
+			Filters:     in.Filters,
+			EventName:   strings.TrimSpace(in.EventName),
+			PropertyKey: strings.TrimSpace(in.PropertyKey),
+			Limit:       limit,
+		})
+		return err
+	}); err != nil {
+		return overviewdomain.EventDataResult{}, fmt.Errorf("query event data: %w", err)
+	}
+	return result, nil
+}
+
 func clampLimit(v, def, maxVal int32) int32 {
 	if v <= 0 {
 		return def

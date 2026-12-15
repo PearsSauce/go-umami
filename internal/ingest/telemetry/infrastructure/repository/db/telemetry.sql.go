@@ -12,6 +12,58 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteErrorEventsBySite = `-- name: DeleteErrorEventsBySite :execrows
+DELETE FROM ingest_error_events
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteErrorEventsBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteErrorEventsBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteErrorIssuesBySite = `-- name: DeleteErrorIssuesBySite :execrows
+DELETE FROM ingest_error_issues
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteErrorIssuesBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteErrorIssuesBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredErrorEvents = `-- name: DeleteExpiredErrorEvents :execrows
+DELETE FROM ingest_error_events
+WHERE occurred_at < $1
+`
+
+func (q *Queries) DeleteExpiredErrorEvents(ctx context.Context, occurredAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredErrorEvents, occurredAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredErrorIssues = `-- name: DeleteExpiredErrorIssues :execrows
+DELETE FROM ingest_error_issues
+WHERE last_seen_at < $1
+`
+
+func (q *Queries) DeleteExpiredErrorIssues(ctx context.Context, lastSeenAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredErrorIssues, lastSeenAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertErrorEvent = `-- name: InsertErrorEvent :exec
 INSERT INTO ingest_error_events (
     id, issue_id, website_id, session_id, url_path, name, message,

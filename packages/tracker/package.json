@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "build": "bun build ./src/index.ts --outfile ./dist/script.js --target=browser --format=iife --minify",
-    "check:size": "bun run ./scripts/check-size.ts"
+    "check:size": "bun run ./scripts/check-size.ts",
+    "test": "bun test"
   }
 }

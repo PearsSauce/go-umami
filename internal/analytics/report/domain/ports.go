@@ -64,4 +64,6 @@ type Repository interface {
 	LoadUTCHourlySplicedBitmaps(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time) (map[string]*roaring.Bitmap, error)
 	LoadHypercoreDailyBitmaps(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time) (map[string]*roaring.Bitmap, error)
 	LoadAttributionEvents(ctx context.Context, websiteID uuid.UUID, lookbackStart, end time.Time) ([]AttributionEvent, error)
+	QueryGoalsSummary(ctx context.Context, websiteID uuid.UUID, start, end time.Time, paths, eventNames []string) (totalVisitors int64, rows []GoalCountRow, err error)
+	LoadJourneyPageviews(ctx context.Context, websiteID uuid.UUID, start, end time.Time) ([]JourneyEvent, error)
 }

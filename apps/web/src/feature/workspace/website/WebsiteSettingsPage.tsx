@@ -22,6 +22,7 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import {
   deleteWebsite,
+  resetWebsiteData,
   sendLiveBeaconEvent,
   type SystemRole,
   updateWebsite,
@@ -29,8 +30,8 @@ import {
   type WebsiteItem,
 } from "../../../shared/apiClient";
 import { copyToClipboard } from "../../../shared/clipboard";
-import { TIMEZONE_OPTIONS } from "../../../shared/dateRange";
-import { CopyIcon, TrashIcon } from "../../../shared/icons";
+import { formatDateTime, TIMEZONE_OPTIONS } from "../../../shared/dateRange";
+import { CopyIcon, RefreshIcon, TrashIcon } from "../../../shared/icons";
 
 export interface WebsiteSettingsPageProps {
   token: string;
@@ -58,6 +59,9 @@ export function WebsiteSettingsPage({
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState("");
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetConfirmText, setResetConfirmText] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const canWrite = userRole !== "view-only";
@@ -67,6 +71,7 @@ export function WebsiteSettingsPage({
     setDomain(website.Domain);
     setReportTimezone(website.ReportTimezone || "UTC");
     setDeleteConfirmText("");
+    setResetConfirmText("");
     setError(null);
   }, [website.ID, website.Name, website.Domain, website.ReportTimezone]);
 
@@ -164,6 +169,25 @@ export function WebsiteSettingsPage({
       setError(err instanceof Error ? err.message : "删除网站失败");
     } finally {
       setDeleteBusy(false);
+    }
+  };
+
+  const handleConfirmReset = async () => {
+    if (!canWrite || resetConfirmText.trim() !== website.Name) return;
+    setResetBusy(true);
+    setError(null);
+    try {
+      const updated = await resetWebsiteData(token, website.ID);
+      setResetOpen(false);
+      setResetConfirmText("");
+      onWebsiteUpdated(updated);
+      toast.success(`已清空「${website.Name}」的全部统计数据`, {
+        description: "Website ID、公开分享链接与跟踪代码已原样保留。",
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "重置站点统计数据失败");
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -369,7 +393,40 @@ export function WebsiteSettingsPage({
             <Card.Title className="text-base text-danger">危险操作</Card.Title>
             <Card.Description>此区域操作不可逆，执行前请仔细核对目标网站信息</Card.Description>
           </Card.Header>
-          <Card.Content>
+          <Card.Content className="flex flex-col gap-3">
+            <Surface
+              variant="secondary"
+              className="flex flex-col gap-3 rounded-xl px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium text-foreground">重置统计数据</span>
+                  {website.ResetAt && (
+                    <Chip size="sm" variant="soft" color="default">
+                      <Chip.Label className="tabular-nums">
+                        上次重置：{formatDateTime(website.ResetAt, website.ReportTimezone || "Asia/Shanghai")}
+                      </Chip.Label>
+                    </Chip>
+                  )}
+                </div>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  清空该站点的全部浏览、事件、位图汇总、录屏、热图、错误与性能数据，但保留 Website ID、分享配置与跟踪代码。
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="danger-soft"
+                className="shrink-0 self-start sm:self-center"
+                onPress={() => {
+                  setResetConfirmText("");
+                  setResetOpen(true);
+                }}
+              >
+                <RefreshIcon className="h-3.5 w-3.5" />
+                <span>重置数据</span>
+              </Button>
+            </Surface>
+
             <Surface
               variant="secondary"
               className="flex flex-col gap-3 rounded-xl px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
@@ -396,6 +453,56 @@ export function WebsiteSettingsPage({
           </Card.Content>
         </Card>
       )}
+
+      <AlertDialog.Backdrop
+        isOpen={resetOpen}
+        onOpenChange={(open) => {
+          if (!open && !resetBusy) {
+            setResetOpen(false);
+          }
+        }}
+        isDismissable={!resetBusy}
+        isKeyboardDismissDisabled={resetBusy}
+      >
+        <AlertDialog.Container size="sm">
+          <AlertDialog.Dialog>
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="danger" />
+              <AlertDialog.Heading>确认重置统计数据</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body className="flex flex-col gap-3">
+              <p className="text-xs leading-relaxed text-muted">
+                即将永久清空网站 <strong className="text-foreground">{website.Name}</strong>（{website.Domain}
+                ）的全部统计事件、汇总报表、录屏与热图数据，同时保留 Website ID 与跟踪代码。请输入完整网站名称以确认操作。
+              </p>
+              <TextField
+                fullWidth
+                variant="secondary"
+                value={resetConfirmText}
+                onChange={setResetConfirmText}
+                isDisabled={resetBusy}
+              >
+                <Label>输入网站名称：{website.Name}</Label>
+                <Input placeholder={website.Name} />
+              </TextField>
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button size="sm" variant="tertiary" isDisabled={resetBusy} onPress={() => setResetOpen(false)}>
+                取消
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                isDisabled={resetBusy || resetConfirmText.trim() !== website.Name}
+                onPress={() => void handleConfirmReset()}
+              >
+                {resetBusy && <Spinner size="sm" color="current" />}
+                <span>{resetBusy ? "重置中..." : "确认重置"}</span>
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
 
       <AlertDialog.Backdrop
         isOpen={deleteOpen}

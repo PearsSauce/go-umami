@@ -18,6 +18,7 @@ var Module = fx.Module("ingest.vitals",
 	fx.Provide(
 		vitalsrepo.NewVitalsRepo,
 		func(r *vitalsrepo.VitalsRepo) vitalsdomain.Repository { return r },
+		func(r *vitalsrepo.VitalsRepo) vitalsdomain.VitalsPurger { return r },
 		vitalscmd.NewFlushVitals,
 		func(flush *vitalscmd.FlushVitals) *vitalsworker.Spool {
 			return vitalsworker.NewSpool(flush, 400*time.Millisecond)

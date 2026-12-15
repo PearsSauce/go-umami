@@ -27,10 +27,15 @@ import {
   fetchRetentionReport,
   type FunnelResponse,
   type FunnelStepInput,
+  type GoalSpecInput,
+  type GoalsResponse,
+  type JourneyResponse,
   type ReportStepType,
   type RetentionResponse,
   runAttributionReport,
   runFunnelReport,
+  runGoalsReport,
+  runJourneyReport,
 } from "../../../shared/apiClient";
 import { downloadCsv } from "../../../shared/csvExport";
 import {
@@ -68,6 +73,15 @@ const LOOKBACK_OPTIONS = [
   { id: "7", label: "回溯 7 天" },
   { id: "30", label: "回溯 30 天" },
   { id: "90", label: "回溯 90 天" },
+] as const;
+
+const JOURNEY_STEP_OPTIONS = [
+  { id: "2", label: "深度 2 步" },
+  { id: "3", label: "深度 3 步" },
+  { id: "4", label: "深度 4 步" },
+  { id: "5", label: "深度 5 步" },
+  { id: "6", label: "深度 6 步" },
+  { id: "7", label: "深度 7 步" },
 ] as const;
 
 const ATTRIBUTION_PALETTE = [
@@ -190,6 +204,39 @@ function AttributionTooltipContent({
   );
 }
 
+function GoalsTooltipContent({
+  active,
+  label,
+  payload,
+}: {
+  active?: boolean;
+  label?: string | number;
+  payload?: readonly ReportTooltipEntry[];
+}) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0]?.payload;
+  const targetValue = typeof row?.target === "string" ? row.target : "";
+  return (
+    <ChartTooltip active={active} indicator="dot">
+      <ChartTooltip.Header>
+        {String(label ?? "")}
+        {targetValue ? ` · ${targetValue}` : ""}
+      </ChartTooltip.Header>
+      {payload.map((entry, idx) => {
+        const isRate = entry.dataKey === "rate";
+        const num = typeof entry.value === "number" ? entry.value : Number(entry.value ?? 0);
+        return (
+          <ChartTooltip.Item key={`${String(entry.dataKey ?? idx)}-${idx}`}>
+            <ChartTooltip.Indicator color={entry.color || entry.fill || entry.stroke} />
+            <ChartTooltip.Label>{entry.name ?? String(entry.dataKey ?? "")}</ChartTooltip.Label>
+            <ChartTooltip.Value>{isRate ? formatPercent(num, 1) : formatExactNumber(num)}</ChartTooltip.Value>
+          </ChartTooltip.Item>
+        );
+      })}
+    </ChartTooltip>
+  );
+}
+
 export function ReportWorkbench({
   token,
   websiteId,
@@ -202,7 +249,7 @@ export function ReportWorkbench({
   endAt,
   timezone = "Asia/Shanghai",
 }: ReportWorkbenchProps) {
-  const [activeTab, setActiveTab] = useState<"funnel" | "retention" | "attribution">("funnel");
+  const [activeTab, setActiveTab] = useState<"funnel" | "retention" | "attribution" | "goals" | "journey">("funnel");
   const [error, setError] = useState<string | null>(null);
 
   const [funnelSteps, setFunnelSteps] = useState<FunnelStepInput[]>([
@@ -226,6 +273,20 @@ export function ReportWorkbench({
   const [lookbackDays, setLookbackDays] = useState<number>(30);
   const [attrData, setAttrData] = useState<AttributionResponse | null>(null);
   const [attrLoading, setAttrLoading] = useState(false);
+
+  const [goalSpecs, setGoalSpecs] = useState<GoalSpecInput[]>([
+    { name: "访问定价页", type: "path", value: "/pricing" },
+    { name: "注册点击转化", type: "event", value: "cta_signup" },
+    { name: "阅读文档", type: "path", value: "/docs" },
+  ]);
+  const [goalsData, setGoalsData] = useState<GoalsResponse | null>(null);
+  const [goalsLoading, setGoalsLoading] = useState(false);
+
+  const [journeySteps, setJourneySteps] = useState<number>(4);
+  const [journeyStartPath, setJourneyStartPath] = useState<string>("");
+  const [journeyEndPath, setJourneyEndPath] = useState<string>("");
+  const [journeyData, setJourneyData] = useState<JourneyResponse | null>(null);
+  const [journeyLoading, setJourneyLoading] = useState(false);
 
   const loadFunnel = useCallback(async () => {
     if (!websiteId) return;
@@ -287,7 +348,48 @@ export function ReportWorkbench({
     }
   }, [token, websiteId, startAt, endAt, attrModel, attrChannel, goalType, goalValue, lookbackDays]);
 
-  // 仅在对应报表子视图激活时执行重查询，避免首次进入报表页同时触发三路聚合负载。
+  const loadGoals = useCallback(async () => {
+    if (!websiteId) return;
+    const validSpecs = goalSpecs.filter((g) => g.value.trim() !== "");
+    if (validSpecs.length === 0) return;
+    setGoalsLoading(true);
+    setError(null);
+    try {
+      const res = await runGoalsReport(token, websiteId, {
+        start_at: startAt,
+        end_at: endAt,
+        goals: validSpecs,
+      });
+      setGoalsData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "转化目标分析失败");
+    } finally {
+      setGoalsLoading(false);
+    }
+  }, [token, websiteId, startAt, endAt, goalSpecs]);
+
+  const loadJourney = useCallback(async () => {
+    if (!websiteId) return;
+    setJourneyLoading(true);
+    setError(null);
+    try {
+      const res = await runJourneyReport(token, websiteId, {
+        start_at: startAt,
+        end_at: endAt,
+        steps: journeySteps,
+        start_path: journeyStartPath.trim() || undefined,
+        end_path: journeyEndPath.trim() || undefined,
+        limit: 30,
+      });
+      setJourneyData(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "路径流向分析失败");
+    } finally {
+      setJourneyLoading(false);
+    }
+  }, [token, websiteId, startAt, endAt, journeySteps, journeyStartPath, journeyEndPath]);
+
+  // 仅在对应报表子视图激活时执行重查询，避免首次进入报表页同时触发多路聚合负载。
   useEffect(() => {
     if (activeTab === "funnel") {
       void loadFunnel();
@@ -305,6 +407,18 @@ export function ReportWorkbench({
       void loadAttribution();
     }
   }, [activeTab, loadAttribution]);
+
+  useEffect(() => {
+    if (activeTab === "goals") {
+      void loadGoals();
+    }
+  }, [activeTab, loadGoals]);
+
+  useEffect(() => {
+    if (activeTab === "journey") {
+      void loadJourney();
+    }
+  }, [activeTab, loadJourney]);
 
   const funnelChartData = useMemo<Record<string, string | number>[]>(() => {
     if (!funnelData?.steps.length) return [];
@@ -385,13 +499,61 @@ export function ReportWorkbench({
         attrData.items.map((it) => [it.channel, it.conversions, formatPercent(it.share, 1)]),
         "已导出渠道归因报表 CSV",
       );
+      return;
+    }
+    if (activeTab === "goals" && goalsData?.goals.length) {
+      downloadCsv(
+        `${websiteName}-goals.csv`,
+        ["目标名称", "类型", "匹配目标", "达成次数", "达成访客", "全站转化率"],
+        goalsData.goals.map((g) => [
+          g.name,
+          g.type,
+          g.value,
+          g.completions,
+          g.visitors,
+          formatPercent(g.conversion_rate, 1),
+        ]),
+        "已导出转化目标报表 CSV",
+      );
+      return;
+    }
+    if (activeTab === "journey" && journeyData?.paths.length) {
+      downloadCsv(
+        `${websiteName}-journey.csv`,
+        ["访问路径", "访问次数", "精确访客", "路径占比"],
+        journeyData.paths.map((p) => [
+          p.steps.join(" -> "),
+          p.visits,
+          p.visitors,
+          formatPercent(p.share_rate, 1),
+        ]),
+        "已导出路径流向报表 CSV",
+      );
     }
   };
 
   const canExportCurrent =
     (activeTab === "funnel" && Boolean(funnelData?.steps.length)) ||
     (activeTab === "retention" && Boolean(retentionData?.rows.length)) ||
-    (activeTab === "attribution" && Boolean(attrData?.items.length));
+    (activeTab === "attribution" && Boolean(attrData?.items.length)) ||
+    (activeTab === "goals" && Boolean(goalsData?.goals.length)) ||
+    (activeTab === "journey" && Boolean(journeyData?.paths.length));
+
+  const goalsChartData = useMemo<Record<string, string | number>[]>(() => {
+    if (!goalsData?.goals.length) return [];
+    return goalsData.goals.map((g) => ({
+      label: g.name,
+      target: g.value,
+      visitors: g.visitors,
+      completions: g.completions,
+      rate: Number(g.conversion_rate.toFixed(1)),
+    }));
+  }, [goalsData]);
+
+  const maxJourneyVisits = useMemo(
+    () => Math.max(1, ...(journeyData?.paths ?? []).map((p) => p.visits)),
+    [journeyData],
+  );
 
   const hasLatestCohortCurve = useMemo(
     () => retentionCurveData.some((pt) => typeof pt.latestRate === "number"),
@@ -413,7 +575,7 @@ export function ReportWorkbench({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">报表</h1>
-          <p className="mt-0.5 text-xs text-muted">{websiteName} · 漏斗转化、留存队列与转化渠道归因</p>
+          <p className="mt-0.5 text-xs text-muted">{websiteName} · 漏斗转化、留存队列、归因、转化目标与用户路径流向</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Chip size="sm" variant="soft" color="default" className="hidden sm:inline-flex">
@@ -457,7 +619,9 @@ export function ReportWorkbench({
 
       <Tabs
         selectedKey={activeTab}
-        onSelectionChange={(k) => setActiveTab(String(k) as "funnel" | "retention" | "attribution")}
+        onSelectionChange={(k) =>
+          setActiveTab(String(k) as "funnel" | "retention" | "attribution" | "goals" | "journey")
+        }
         className="w-full"
       >
         <Tabs.ListContainer>
@@ -472,6 +636,14 @@ export function ReportWorkbench({
             </Tabs.Tab>
             <Tabs.Tab id="attribution">
               归因分析
+              <Tabs.Indicator />
+            </Tabs.Tab>
+            <Tabs.Tab id="goals">
+              转化目标
+              <Tabs.Indicator />
+            </Tabs.Tab>
+            <Tabs.Tab id="journey">
+              路径流向
               <Tabs.Indicator />
             </Tabs.Tab>
           </Tabs.List>
@@ -1063,6 +1235,393 @@ export function ReportWorkbench({
               ) : null}
             </Card.Content>
           </Card>
+        </Tabs.Panel>
+
+        {/* 转化目标（Goals） */}
+        <Tabs.Panel id="goals" className="pt-5">
+          <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+            <Card className="lg:col-span-5">
+              <Card.Header className="flex flex-row items-center justify-between gap-2">
+                <div>
+                  <Card.Title className="text-sm">转化目标清单</Card.Title>
+                  <Card.Description>并行评估 1..20 个页面到达或自定义事件目标的精确转化率</Card.Description>
+                </div>
+                <Chip size="sm" variant="soft" color="default">
+                  <Chip.Label className="tabular-nums">{goalSpecs.length} 项</Chip.Label>
+                </Chip>
+              </Card.Header>
+              <Card.Content className="flex flex-col gap-3">
+                {goalSpecs.map((g, idx) => (
+                  <div key={idx} className="flex flex-col gap-2 rounded-xl border border-separator/50 p-3">
+                    <div className="flex items-center gap-2">
+                      <TextField
+                        aria-label={`目标 ${idx + 1} 名称`}
+                        variant="secondary"
+                        value={g.name ?? ""}
+                        onChange={(v) => {
+                          const next = [...goalSpecs];
+                          next[idx] = { ...next[idx], name: v };
+                          setGoalSpecs(next);
+                        }}
+                        className="min-w-0 flex-1"
+                      >
+                        <Input placeholder="目标展示名称（可选）" className="text-xs" />
+                      </TextField>
+                      {goalSpecs.length > 1 && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onPress={() => setGoalSpecs(goalSpecs.filter((_, i) => i !== idx))}
+                        >
+                          移除
+                        </Button>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Select
+                        aria-label={`目标 ${idx + 1} 类型`}
+                        variant="secondary"
+                        value={g.type}
+                        onChange={(k) => {
+                          if (k == null) return;
+                          const next = [...goalSpecs];
+                          next[idx] = { ...next[idx], type: String(k) as ReportStepType };
+                          setGoalSpecs(next);
+                        }}
+                        className="w-24 shrink-0"
+                      >
+                        <Select.Trigger>
+                          <Select.Value />
+                          <Select.Indicator />
+                        </Select.Trigger>
+                        <Select.Popover>
+                          <ListBox>
+                            <ListBox.Item id="path" textValue="页面">
+                              页面
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                            <ListBox.Item id="event" textValue="事件">
+                              事件
+                              <ListBox.ItemIndicator />
+                            </ListBox.Item>
+                          </ListBox>
+                        </Select.Popover>
+                      </Select>
+                      <TextField
+                        aria-label={`目标 ${idx + 1} 匹配值`}
+                        variant="secondary"
+                        value={g.value}
+                        onChange={(v) => {
+                          const next = [...goalSpecs];
+                          next[idx] = { ...next[idx], value: v };
+                          setGoalSpecs(next);
+                        }}
+                        className="min-w-0 flex-1"
+                      >
+                        <Input placeholder={g.type === "event" ? "事件名，如 signup" : "页面路径，如 /pricing"} className="font-mono text-xs" />
+                      </TextField>
+                    </div>
+                  </div>
+                ))}
+
+                <div className="flex items-center justify-between pt-1">
+                  {goalSpecs.length < 20 ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() =>
+                        setGoalSpecs([...goalSpecs, { name: "", type: "path", value: "/checkout" }])
+                      }
+                    >
+                      + 添加目标
+                    </Button>
+                  ) : (
+                    <span />
+                  )}
+                  <Button size="sm" variant="primary" isDisabled={goalsLoading} onPress={() => void loadGoals()}>
+                    {goalsLoading && <Spinner size="sm" color="current" />}
+                    <span>{goalsLoading ? "计算中..." : "评估目标"}</span>
+                  </Button>
+                </div>
+              </Card.Content>
+            </Card>
+
+            <Card className="lg:col-span-7">
+              <Card.Header className="flex flex-row items-center justify-between gap-2">
+                <Card.Title className="text-sm">转化目标达成情况</Card.Title>
+                <span className="text-xs text-muted tabular-nums">
+                  统计窗口总访客：
+                  <strong className="text-foreground">{formatExactNumber(goalsData?.total_visitors ?? 0)}</strong>
+                </span>
+              </Card.Header>
+              <Card.Content className="flex flex-col gap-5">
+                {goalsLoading && !goalsData ? (
+                  <ChartSkeleton height={220} embedded />
+                ) : goalsData && goalsData.goals.length > 0 ? (
+                  <>
+                    <div className="flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center gap-4 text-xs text-muted">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "var(--umami-chart-uv)" }} />
+                          <span className="text-foreground">达成访客数</span>
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-3 rounded-full bg-emerald-500" />
+                          <span className="text-foreground">全站转化率 (%)</span>
+                        </span>
+                      </div>
+                      <ComposedChart
+                        aria-label="转化目标达成访客与转化率组合图"
+                        data={goalsChartData}
+                        height={220}
+                        margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                      >
+                        <ComposedChart.Grid strokeDasharray="3 3" vertical={false} />
+                        <ComposedChart.XAxis dataKey="label" />
+                        <ComposedChart.YAxis yAxisId="visitors" width={40} allowDecimals={false} />
+                        <ComposedChart.YAxis
+                          yAxisId="rate"
+                          orientation="right"
+                          width={42}
+                          domain={[0, 100]}
+                          tickFormatter={(v) => `${v}%`}
+                        />
+                        <ComposedChart.Tooltip
+                          content={(props) => (
+                            <GoalsTooltipContent
+                              active={props.active}
+                              label={props.label}
+                              payload={props.payload as readonly ReportTooltipEntry[] | undefined}
+                            />
+                          )}
+                        />
+                        <ComposedChart.Bar
+                          yAxisId="visitors"
+                          dataKey="visitors"
+                          name="达成访客"
+                          fill="var(--umami-chart-uv)"
+                          radius={[6, 6, 0, 0]}
+                          maxBarSize={44}
+                        />
+                        <ComposedChart.Line
+                          yAxisId="rate"
+                          type="monotone"
+                          dataKey="rate"
+                          name="转化率"
+                          stroke="#10b981"
+                          strokeWidth={2.5}
+                          dot={{ r: 4 }}
+                          activeDot={{ r: 5 }}
+                        />
+                      </ComposedChart>
+                    </div>
+
+                    <div className="flex flex-col gap-4">
+                      {goalsData.goals.map((g, idx) => (
+                        <div key={`${g.type}:${g.value}:${idx}`} className="flex flex-col gap-1.5">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                            <div className="flex min-w-0 items-center gap-2">
+                              <span className="truncate font-medium text-foreground">{g.name}</span>
+                              <Chip size="sm" variant="soft" color={g.type === "event" ? "accent" : "default"}>
+                                <Chip.Label className="font-mono text-[11px]">{g.value}</Chip.Label>
+                              </Chip>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-3 text-xs tabular-nums">
+                              <span className="font-semibold text-foreground">
+                                {formatExactNumber(g.visitors)} 访客
+                              </span>
+                              <span className="text-muted">{formatExactNumber(g.completions)} 次达成</span>
+                              <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                                {formatPercent(g.conversion_rate, 1)}
+                              </span>
+                            </div>
+                          </div>
+                          <ProgressBar
+                            aria-label={`${g.name} 转化率`}
+                            value={Math.max(2, Math.min(100, g.conversion_rate))}
+                            color="accent"
+                            size="md"
+                          >
+                            <ProgressBar.Track className="h-2">
+                              <ProgressBar.Fill />
+                            </ProgressBar.Track>
+                          </ProgressBar>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <EmptyState className="py-12 text-center text-xs text-muted">
+                    暂无转化目标评估结果
+                  </EmptyState>
+                )}
+              </Card.Content>
+            </Card>
+          </div>
+        </Tabs.Panel>
+
+        {/* 路径流向（Journey） */}
+        <Tabs.Panel id="journey" className="flex flex-col gap-5 pt-5">
+          <Card>
+            <Card.Header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label="路径最大步数"
+                  variant="secondary"
+                  value={String(journeySteps)}
+                  onChange={(k) => k != null && setJourneySteps(Number(k))}
+                  className="w-32"
+                >
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {JOURNEY_STEP_OPTIONS.map((opt) => (
+                        <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
+                          {opt.label}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+
+                <TextField
+                  aria-label="起点路径过滤"
+                  variant="secondary"
+                  value={journeyStartPath}
+                  onChange={setJourneyStartPath}
+                  className="w-48"
+                >
+                  <Input placeholder="起点路径（如 /）" className="font-mono text-xs" />
+                </TextField>
+
+                <TextField
+                  aria-label="终点路径过滤"
+                  variant="secondary"
+                  value={journeyEndPath}
+                  onChange={setJourneyEndPath}
+                  className="w-52"
+                >
+                  <Input placeholder="终点路径（如 /pricing）" className="font-mono text-xs" />
+                </TextField>
+
+                <Button size="sm" variant="primary" isDisabled={journeyLoading} onPress={() => void loadJourney()}>
+                  {journeyLoading && <Spinner size="sm" color="current" />}
+                  <span>{journeyLoading ? "分析中..." : "分析路径"}</span>
+                </Button>
+              </div>
+              <div className="text-xs text-muted tabular-nums">
+                匹配访问次：<strong className="text-foreground">{formatExactNumber(journeyData?.total_visits ?? 0)}</strong>
+              </div>
+            </Card.Header>
+            <Card.Content className="flex flex-col gap-5">
+              {journeyLoading && !journeyData ? (
+                <TableRowsSkeleton rows={5} columns={4} wrapped={false} />
+              ) : !journeyData || journeyData.paths.length === 0 ? (
+                <EmptyState className="py-12 text-center text-xs text-muted">
+                  当前筛选条件下暂无匹配的用户访问路径
+                </EmptyState>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {journeyData.paths.map((item, idx) => {
+                    const barPct = Math.max(4, Math.round((item.visits / maxJourneyVisits) * 100));
+                    return (
+                      <div
+                        key={`${item.steps.join(">")}-${idx}`}
+                        className="flex flex-col gap-2 rounded-xl border border-separator/50 px-3.5 py-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Chip size="sm" variant="soft" color="default">
+                              <Chip.Label className="tabular-nums">#{idx + 1}</Chip.Label>
+                            </Chip>
+                            {item.steps.map((stepPath, stepIdx) => (
+                              <span key={`${stepPath}-${stepIdx}`} className="inline-flex items-center gap-1.5">
+                                {stepIdx > 0 && <span className="text-xs text-muted">→</span>}
+                                <Chip
+                                  size="sm"
+                                  variant="soft"
+                                  color={stepIdx === 0 ? "accent" : stepIdx === item.steps.length - 1 ? "success" : "default"}
+                                >
+                                  <Chip.Label className="font-mono text-[11px]">{stepPath}</Chip.Label>
+                                </Chip>
+                              </span>
+                            ))}
+                          </div>
+                          <div className="flex shrink-0 items-center gap-3 text-xs tabular-nums">
+                            <span className="font-semibold text-foreground">{formatExactNumber(item.visits)} 访问</span>
+                            <span className="text-muted">{formatExactNumber(item.visitors)} 访客</span>
+                            <span className="w-12 text-right text-muted">{formatPercent(item.share_rate, 1)}</span>
+                          </div>
+                        </div>
+                        <ProgressBar
+                          aria-label={`路径 ${idx + 1} 占比`}
+                          value={barPct}
+                          color="accent"
+                          size="sm"
+                        >
+                          <ProgressBar.Track className="h-1.5">
+                            <ProgressBar.Fill />
+                          </ProgressBar.Track>
+                        </ProgressBar>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </Card.Content>
+          </Card>
+
+          {journeyData && journeyData.transitions.length > 0 && (
+            <Card>
+              <Card.Header className="flex flex-row items-center justify-between gap-2">
+                <div>
+                  <Card.Title className="text-sm">逐层页面流转明细</Card.Title>
+                  <Card.Description>已自动折叠连续同页刷新，展示每一步节点之间的真实跳转流向</Card.Description>
+                </div>
+                <span className="text-xs text-muted tabular-nums">{journeyData.transitions.length} 条流转边</span>
+              </Card.Header>
+              <Card.Content>
+                <Table>
+                  <Table.ScrollContainer>
+                    <Table.Content aria-label="逐层页面流转明细">
+                      <Table.Header>
+                        <Table.Column>步骤层</Table.Column>
+                        <Table.Column isRowHeader>起始页面</Table.Column>
+                        <Table.Column>流向页面</Table.Column>
+                        <Table.Column className="text-right">跳转访问</Table.Column>
+                        <Table.Column className="text-right">精确访客</Table.Column>
+                      </Table.Header>
+                      <Table.Body>
+                        {journeyData.transitions.map((tr, idx) => (
+                          <Table.Row key={`${tr.step_index}:${tr.from}:${tr.to}:${idx}`} id={`tr-${idx}`}>
+                            <Table.Cell>
+                              <Chip size="sm" variant="soft" color="default">
+                                <Chip.Label className="tabular-nums">
+                                  第 {tr.step_index + 1} → {tr.step_index + 2} 步
+                                </Chip.Label>
+                              </Chip>
+                            </Table.Cell>
+                            <Table.Cell className="font-mono text-xs text-foreground">{tr.from}</Table.Cell>
+                            <Table.Cell className="font-mono text-xs text-foreground">{tr.to}</Table.Cell>
+                            <Table.Cell className="text-right text-xs font-semibold text-foreground tabular-nums">
+                              {formatExactNumber(tr.visits)}
+                            </Table.Cell>
+                            <Table.Cell className="text-right text-xs text-muted tabular-nums">
+                              {formatExactNumber(tr.visitors)}
+                            </Table.Cell>
+                          </Table.Row>
+                        ))}
+                      </Table.Body>
+                    </Table.Content>
+                  </Table.ScrollContainer>
+                </Table>
+              </Card.Content>
+            </Card>
+          )}
         </Tabs.Panel>
       </Tabs>
     </div>

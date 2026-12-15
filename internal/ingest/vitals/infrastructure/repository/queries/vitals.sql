@@ -6,3 +6,11 @@ INSERT INTO ingest_web_vitals (
     $1, $2, $3, $4, $5, $6,
     $7, $8, $9, $10, $11
 );
+
+-- name: DeleteWebVitalsBySite :execrows
+DELETE FROM ingest_web_vitals
+WHERE website_id = $1;
+
+-- name: DeleteExpiredWebVitals :execrows
+DELETE FROM ingest_web_vitals
+WHERE created_at < $1;

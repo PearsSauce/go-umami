@@ -12,6 +12,32 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteExpiredWebVitals = `-- name: DeleteExpiredWebVitals :execrows
+DELETE FROM ingest_web_vitals
+WHERE created_at < $1
+`
+
+func (q *Queries) DeleteExpiredWebVitals(ctx context.Context, createdAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredWebVitals, createdAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteWebVitalsBySite = `-- name: DeleteWebVitalsBySite :execrows
+DELETE FROM ingest_web_vitals
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteWebVitalsBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteWebVitalsBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertWebVital = `-- name: InsertWebVital :exec
 INSERT INTO ingest_web_vitals (
     id, website_id, session_id, url_path, metric_name, metric_value,

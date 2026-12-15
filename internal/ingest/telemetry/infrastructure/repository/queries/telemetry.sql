@@ -34,3 +34,19 @@ UPDATE ingest_error_issues
 SET status = $3
 WHERE website_id = $1 AND id = $2
 RETURNING id, website_id, fingerprint, name, message, normalized_stack, status, occurrences, first_seen_at, last_seen_at, last_url_path, last_release;
+
+-- name: DeleteErrorEventsBySite :execrows
+DELETE FROM ingest_error_events
+WHERE website_id = $1;
+
+-- name: DeleteErrorIssuesBySite :execrows
+DELETE FROM ingest_error_issues
+WHERE website_id = $1;
+
+-- name: DeleteExpiredErrorEvents :execrows
+DELETE FROM ingest_error_events
+WHERE occurred_at < $1;
+
+-- name: DeleteExpiredErrorIssues :execrows
+DELETE FROM ingest_error_issues
+WHERE last_seen_at < $1;

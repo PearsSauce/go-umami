@@ -2,6 +2,10 @@ package repository
 
 import (
 	"context"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
 
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	"umami-go/internal/ingest/vitals/infrastructure/repository/db"
@@ -43,4 +47,30 @@ func (r *VitalsRepo) InsertVitalBatch(ctx context.Context, records []vitalsdomai
 		}
 	}
 	return nil
+}
+
+// PurgeWebsiteVitals 在事务内清空指定站点的 Core Web Vitals 样本。
+func (r *VitalsRepo) PurgeWebsiteVitals(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := db.New(tx).DeleteWebVitalsBySite(ctx, websiteID)
+	if err != nil {
+		return 0, fmt.Errorf("delete web vitals by site: %w", err)
+	}
+	return rows, nil
+}
+
+// PurgeExpiredVitals 在事务内清理早于 cutoff 的 Core Web Vitals 样本。
+func (r *VitalsRepo) PurgeExpiredVitals(ctx context.Context, cutoff time.Time) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := db.New(tx).DeleteExpiredWebVitals(ctx, cutoff.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("delete expired web vitals: %w", err)
+	}
+	return rows, nil
 }

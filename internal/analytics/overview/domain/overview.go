@@ -172,6 +172,56 @@ type EventPage struct {
 	Items []EventDetailItem `json:"items"`
 }
 
+// EventDataFilter 定义自定义事件 JSONB 属性聚合的受控查询参数。
+type EventDataFilter struct {
+	Filters     []FilterClause
+	EventName   string
+	PropertyKey string
+	Limit       int32
+}
+
+// EventDataPropertySummary 表示单个自定义事件属性键的覆盖统计摘要。
+type EventDataPropertySummary struct {
+	EventName    string `json:"event_name"`
+	PropertyKey  string `json:"property_key"`
+	Total        int64  `json:"total"`
+	UniqueValues int64  `json:"unique_values"`
+	Visitors     uint64 `json:"visitors"`
+}
+
+// EventDataRow 表示 (event_name, property_key, property_value) 的值分布聚合行。
+type EventDataRow struct {
+	EventName     string `json:"event_name"`
+	PropertyKey   string `json:"property_key"`
+	PropertyValue string `json:"property_value"`
+	Total         int64  `json:"total"`
+	Visitors      uint64 `json:"visitors"`
+}
+
+// EventDataResult 承载自定义事件属性键摘要与值分布明细，支持下钻筛选与导出。
+type EventDataResult struct {
+	WebsiteID   uuid.UUID                  `json:"website_id"`
+	TotalEvents int64                      `json:"total_events"`
+	Properties  []EventDataPropertySummary `json:"properties"`
+	Items       []EventDataRow             `json:"items"`
+}
+
+// VisibleWebsiteSummary 为可选 Umami 生态只读兼容层提供的精简站点视图。
+type VisibleWebsiteSummary struct {
+	ID             uuid.UUID  `json:"id"`
+	Name           string     `json:"name"`
+	Domain         string     `json:"domain"`
+	ShareID        string     `json:"shareId,omitempty"`
+	ReportTimezone string     `json:"reportTimezone"`
+	ResetAt        *time.Time `json:"resetAt,omitempty"`
+	CreatedAt      time.Time  `json:"createdAt"`
+}
+
+// VisibleWebsitesReader 为可选 Umami 只读兼容层向 workspace.website 声明的站点列表窄口（通则 §1.8）。
+type VisibleWebsitesReader interface {
+	ListVisibleWebsites(ctx context.Context, userID uuid.UUID, limit, offset int32) ([]VisibleWebsiteSummary, error)
+}
+
 // OverviewResult 同时承载单窗大盘聚合与按日时序，避免同一查询重复解码位图。
 type OverviewResult struct {
 	Stats  OverviewStats     `json:"stats"`
@@ -188,4 +238,5 @@ type Repository interface {
 	QueryMetrics(ctx context.Context, websiteID uuid.UUID, dimension string, start, end time.Time, filters []FilterClause, limit int32) ([]MetricItem, error)
 	QuerySessions(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filter DetailsFilter, limit, offset int32) (SessionPage, error)
 	QueryEvents(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filter DetailsFilter, limit, offset int32) (EventPage, error)
+	QueryEventData(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filter EventDataFilter) (EventDataResult, error)
 }

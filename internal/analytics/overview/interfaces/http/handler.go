@@ -23,6 +23,7 @@ type Handler struct {
 	metrics        *overviewquery.GetMetrics
 	sessions       *overviewquery.ListSessions
 	events         *overviewquery.ListEvents
+	eventData      *overviewquery.GetEventData
 	sharedOverview *overviewquery.GetSharedOverview
 	authMW         echo.MiddlewareFunc
 }
@@ -47,6 +48,12 @@ func NewHandler(
 	}
 }
 
+// WithEventData 挂载自定义事件 JSONB 属性聚合读用例。
+func (h *Handler) WithEventData(eventData *overviewquery.GetEventData) *Handler {
+	h.eventData = eventData
+	return h
+}
+
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// perm: me.analytics.overview.read
 	e.GET("/v1/analytics/overview/me/:website_id/stats", h.Stats, h.authMW)
@@ -60,6 +67,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/v1/analytics/overview/me/:website_id/sessions", h.Sessions, h.authMW)
 	// perm: me.analytics.overview.read
 	e.GET("/v1/analytics/overview/me/:website_id/events", h.Events, h.authMW)
+	// perm: me.analytics.overview.read
+	e.GET("/v1/analytics/overview/me/:website_id/event-data", h.EventData, h.authMW)
 	// public-protocol: share-overview
 	e.GET("/api/share/:slug/overview", h.SharedOverview)
 }
@@ -201,6 +210,30 @@ func (h *Handler) Events(c *echo.Context) error {
 		"total":      page.Total,
 		"items":      page.Items,
 	})
+}
+
+func (h *Handler) EventData(c *echo.Context) error {
+	if h.eventData == nil {
+		return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, nil))
+	}
+	principal, siteID, start, end, err := parseCommonQuery(c)
+	if err != nil {
+		return response.FailErr(c, err)
+	}
+	out, err := h.eventData.Handle(c.Request().Context(), overviewquery.GetEventDataInput{
+		PrincipalID: principal.ID,
+		WebsiteID:   siteID,
+		Start:       start,
+		End:         end,
+		Filters:     parseFilters(c),
+		EventName:   strings.TrimSpace(c.QueryParam("event_name")),
+		PropertyKey: strings.TrimSpace(c.QueryParam("property_key")),
+		Limit:       parseInt32Param(c.QueryParam("limit"), 100),
+	})
+	if err != nil {
+		return response.FailErr(c, mapOverviewError(err))
+	}
+	return response.Success(c, out)
 }
 
 func (h *Handler) SharedOverview(c *echo.Context) error {

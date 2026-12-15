@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ type Handler struct {
 	websites eventdomain.WebsiteLookup
 	buffer   eventdomain.EventBuffer
 	geo      eventdomain.GeoLocator
+	limiter  eventdomain.SiteRateLimiter
 	salt     string
 }
 
@@ -43,6 +45,12 @@ func NewHandler(websites eventdomain.WebsiteLookup, buffer eventdomain.EventBuff
 // WithGeoLocator 挂载事务外无阻塞 IP 归属地解析器（缺省为空实现，用于离线单测与禁用场景）。
 func (h *Handler) WithGeoLocator(geo eventdomain.GeoLocator) *Handler {
 	h.geo = geo
+	return h
+}
+
+// WithRateLimiter 挂载单站点内存令牌桶限流器，防止单一站点突发流量耗尽全局 WAL。
+func (h *Handler) WithRateLimiter(limiter eventdomain.SiteRateLimiter) *Handler {
+	h.limiter = limiter
 	return h
 }
 
@@ -67,6 +75,8 @@ type sendPayload struct {
 	Screen    string          `json:"screen"`
 	Language  string          `json:"language"`
 	Name      string          `json:"name"`
+	Tag       string          `json:"tag"`
+	ID        string          `json:"id"`
 	Data      json.RawMessage `json:"data"`
 	Timestamp int64           `json:"timestamp"`
 }
@@ -77,15 +87,22 @@ func (h *Handler) Send(c *echo.Context) error {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
 	}
 
+	now := time.Now().UTC()
 	clientIP := extractClientIP(c)
 	geo := h.resolveGeo(c, clientIP)
 
-	ev, filtered, err := h.prepareOne(c, env.Payload, clientIP, geo, time.Now().UTC())
+	ev, filtered, err := h.prepareOne(c, env.Type, env.Payload, clientIP, geo, now)
 	if err != nil {
 		return response.FailErr(c, err)
 	}
 	if filtered {
 		return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+	}
+	if h.limiter != nil {
+		if allowed, retrySec := h.limiter.Allow(ev.WebsiteID, 1, now); !allowed {
+			c.Response().Header().Set("Retry-After", strconv.Itoa(retrySec))
+			return response.FailErr(c, apperr.New(apperr.CodeRateLimited, nil))
+		}
 	}
 	if err := h.buffer.Append(ev); err != nil {
 		if errors.Is(err, eventdomain.ErrWALFull) {
@@ -113,10 +130,10 @@ func (h *Handler) Batch(c *echo.Context) error {
 	now := time.Now().UTC()
 	clientIP := extractClientIP(c)
 	geo := h.resolveGeo(c, clientIP)
-	accepted := make([]eventdomain.NormalizedEvent, 0, len(envelopes))
+	candidates := make([]eventdomain.NormalizedEvent, 0, len(envelopes))
 	filteredCount := 0
 	for _, env := range envelopes {
-		ev, filtered, err := h.prepareOne(c, env.Payload, clientIP, geo, now)
+		ev, filtered, err := h.prepareOne(c, env.Type, env.Payload, clientIP, geo, now)
 		if err != nil {
 			filteredCount++
 			continue
@@ -125,8 +142,39 @@ func (h *Handler) Batch(c *echo.Context) error {
 			filteredCount++
 			continue
 		}
-		accepted = append(accepted, ev)
+		candidates = append(candidates, ev)
 	}
+
+	accepted := candidates
+	rateLimitedCount := 0
+	maxRetrySec := 0
+	if h.limiter != nil && len(candidates) > 0 {
+		perSite := make(map[uuid.UUID][]eventdomain.NormalizedEvent)
+		siteOrder := make([]uuid.UUID, 0, 4)
+		for _, ev := range candidates {
+			if _, seen := perSite[ev.WebsiteID]; !seen {
+				siteOrder = append(siteOrder, ev.WebsiteID)
+			}
+			perSite[ev.WebsiteID] = append(perSite[ev.WebsiteID], ev)
+		}
+		accepted = make([]eventdomain.NormalizedEvent, 0, len(candidates))
+		for _, siteID := range siteOrder {
+			group := perSite[siteID]
+			if allowed, retrySec := h.limiter.Allow(siteID, len(group), now); allowed {
+				accepted = append(accepted, group...)
+			} else {
+				rateLimitedCount += len(group)
+				if retrySec > maxRetrySec {
+					maxRetrySec = retrySec
+				}
+			}
+		}
+		if len(accepted) == 0 && rateLimitedCount > 0 {
+			c.Response().Header().Set("Retry-After", strconv.Itoa(maxRetrySec))
+			return response.FailErr(c, apperr.New(apperr.CodeRateLimited, nil))
+		}
+	}
+
 	if len(accepted) > 0 {
 		if err := h.buffer.Append(accepted...); err != nil {
 			if errors.Is(err, eventdomain.ErrWALFull) {
@@ -137,13 +185,15 @@ func (h *Handler) Batch(c *echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, map[string]int{
-		"accepted": len(accepted),
-		"filtered": filteredCount,
+		"accepted":     len(accepted),
+		"filtered":     filteredCount,
+		"rate_limited": rateLimitedCount,
 	})
 }
 
 func (h *Handler) prepareOne(
 	c *echo.Context,
+	envType string,
 	p sendPayload,
 	clientIP string,
 	geo eventdomain.GeoLocation,
@@ -166,25 +216,28 @@ func (h *Handler) prepareOne(
 		ts = time.UnixMilli(p.Timestamp).UTC()
 	}
 	ev, err := eventdomain.NormalizeEvent(eventdomain.RawCollectInput{
-		WebsiteID: siteID,
-		URL:       p.URL,
-		Referrer:  p.Referrer,
-		Title:     p.Title,
-		Hostname:  p.Hostname,
-		Screen:    p.Screen,
-		Language:  p.Language,
-		EventName: p.Name,
-		Props:     p.Data,
-		ClientIP:  clientIP,
-		UserAgent: c.Request().UserAgent(),
-		Country:   geo.Country,
-		Region:    geo.Region,
-		City:      geo.City,
-		Latitude:  geo.Latitude,
-		Longitude: geo.Longitude,
-		Timestamp: ts,
-		Now:       now,
-		Salt:      h.salt,
+		WebsiteID:  siteID,
+		Type:       envType,
+		URL:        p.URL,
+		Referrer:   p.Referrer,
+		Title:      p.Title,
+		Hostname:   p.Hostname,
+		Screen:     p.Screen,
+		Language:   p.Language,
+		EventName:  p.Name,
+		Tag:        p.Tag,
+		IdentityID: p.ID,
+		Props:      p.Data,
+		ClientIP:   clientIP,
+		UserAgent:  c.Request().UserAgent(),
+		Country:    geo.Country,
+		Region:     geo.Region,
+		City:       geo.City,
+		Latitude:   geo.Latitude,
+		Longitude:  geo.Longitude,
+		Timestamp:  ts,
+		Now:        now,
+		Salt:       h.salt,
 	})
 	if err != nil {
 		if errors.Is(err, eventdomain.ErrBotFiltered) {

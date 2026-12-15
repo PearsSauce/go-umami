@@ -79,6 +79,109 @@ func (q *Queries) ClaimSafeWatermarks(ctx context.Context, limit int32) ([]Claim
 	return items, nil
 }
 
+const deleteBatchWatermarksBySite = `-- name: DeleteBatchWatermarksBySite :execrows
+DELETE FROM ingest_batch_watermark
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteBatchWatermarksBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteBatchWatermarksBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredBatchWatermarks = `-- name: DeleteExpiredBatchWatermarks :execrows
+DELETE FROM ingest_batch_watermark
+WHERE processed = TRUE
+  AND max_created_at < $1
+`
+
+func (q *Queries) DeleteExpiredBatchWatermarks(ctx context.Context, maxCreatedAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredBatchWatermarks, maxCreatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredSessionSeq = `-- name: DeleteExpiredSessionSeq :execrows
+DELETE FROM ingest_session_seq
+WHERE created_at < $1
+`
+
+func (q *Queries) DeleteExpiredSessionSeq(ctx context.Context, createdAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSessionSeq, createdAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredWebsiteEventsBatch = `-- name: DeleteExpiredWebsiteEventsBatch :execrows
+DELETE FROM ingest_website_events AS target
+WHERE (target.website_id, target.created_at, target.event_id) IN (
+    SELECT src.website_id, src.created_at, src.event_id
+    FROM ingest_website_events AS src
+    WHERE src.created_at < $1
+    ORDER BY src.created_at ASC
+    LIMIT $2
+)
+`
+
+type DeleteExpiredWebsiteEventsBatchParams struct {
+	CreatedAt time.Time `json:"created_at"`
+	Limit     int32     `json:"limit"`
+}
+
+func (q *Queries) DeleteExpiredWebsiteEventsBatch(ctx context.Context, arg DeleteExpiredWebsiteEventsBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredWebsiteEventsBatch, arg.CreatedAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSessionSeqBySite = `-- name: DeleteSessionSeqBySite :execrows
+DELETE FROM ingest_session_seq
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteSessionSeqBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSessionSeqBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSiteSeqCounterBySite = `-- name: DeleteSiteSeqCounterBySite :execrows
+DELETE FROM ingest_site_seq_counter
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteSiteSeqCounterBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSiteSeqCounterBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteWebsiteEventsBySite = `-- name: DeleteWebsiteEventsBySite :execrows
+DELETE FROM ingest_website_events
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteWebsiteEventsBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteWebsiteEventsBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertBatchWatermark = `-- name: InsertBatchWatermark :one
 INSERT INTO ingest_batch_watermark (
     website_id, event_count, min_created_at, max_created_at

@@ -17,6 +17,7 @@ var Module = fx.Module("analytics.rollup",
 	fx.Provide(
 		rolluprepo.NewRollupRepo,
 		func(r *rolluprepo.RollupRepo) rollupdomain.Repository { return r },
+		func(r *rolluprepo.RollupRepo) rollupdomain.RollupPurger { return r },
 		rollupcmd.NewAdvanceWatermarks,
 		func(uc *rollupcmd.AdvanceWatermarks) *rollupworker.Runner {
 			return rollupworker.NewRunner(uc, 2*time.Second, 50)

@@ -20,3 +20,11 @@ type TeamPermissionReader interface {
 	ListUserTeamIDs(ctx context.Context, userID uuid.UUID) ([]uuid.UUID, error)
 	CheckTeamAccess(ctx context.Context, teamID, userID uuid.UUID) (TeamAccessLevel, error)
 }
+
+// WebsiteDataPurger 是 workspace.website 声明的站点统计重置跨域窄口（通则 §1.8）。
+// PurgeWebsiteDataTx 在调用方事务内清空所属统计与遥测表行并返回已失联的孤儿对象键；
+// DeleteWebsiteBlobs 在事务提交后执行外部 BlobStore 物理删除，严禁在事务内执行外部 I/O（规范 §4.3）。
+type WebsiteDataPurger interface {
+	PurgeWebsiteDataTx(txCtx context.Context, websiteID uuid.UUID) (orphanBlobKeys []string, err error)
+	DeleteWebsiteBlobs(ctx context.Context, objectKeys []string) error
+}

@@ -28,6 +28,17 @@ type GeoLocator interface {
 	Lookup(ctx context.Context, clientIP string) GeoLocation
 }
 
+// RateLimitSource 定义从运行期动态配置源读取单站点每分钟采集限流阈值的窄口（通则 §10.2）。
+// 实现须在每次判定时实时求值，严禁在启动期缓存静态副本。
+type RateLimitSource interface {
+	MaxEventsPerMinute() int
+}
+
+// SiteRateLimiter 定义单站点采集内存令牌桶限流契约，防止单站点突刺写满全局本地环形 WAL。
+type SiteRateLimiter interface {
+	Allow(websiteID uuid.UUID, cost int, now time.Time) (allowed bool, retryAfterSec int)
+}
+
 // SessionSeqKey 用于在批刷事务内对多站点、多盐周期会话做字典序去重排序，消除并发死锁。
 type SessionSeqKey struct {
 	SaltPeriod time.Time
@@ -76,6 +87,12 @@ type WatermarkReader interface {
 	ClaimSafeWatermarks(ctx context.Context, limit int32) ([]SafeWatermark, error)
 	ListEventsByBatchIDs(ctx context.Context, websiteID uuid.UUID, batchIDs []int64) ([]RollupSourceEvent, error)
 	MarkWatermarksProcessed(ctx context.Context, batchIDs []int64) error
+}
+
+// EventPurger 定义按站点重置与按保留期清理泳道 1 事件数据的事务内仓储窄口。
+type EventPurger interface {
+	PurgeWebsiteEvents(ctx context.Context, websiteID uuid.UUID) (int64, error)
+	PurgeExpiredEvents(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error)
 }
 
 // EventBuffer 定义本地环形 WAL（或后续 NATS JetStream）异步缓冲抽象。

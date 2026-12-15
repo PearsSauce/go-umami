@@ -245,6 +245,69 @@ func (r *RollupRepo) UpsertVisitSummaries(ctx context.Context, deltas []rollupdo
 	return nil
 }
 
+// PurgeWebsiteRollups 在事务内清空指定站点的全部位图汇总表与访次摘要。
+func (r *RollupRepo) PurgeWebsiteRollups(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	if n, err := q.DeleteSiteTZDailyBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete site_tz_uv_daily by site: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteUTCHourlyBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete cagg_uv_hourly by site: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteDimHourlyBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete dim_uv_hourly by site: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteVisitSummaryBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete visit_summary by site: %w", err)
+	} else {
+		total += n
+	}
+	return total, nil
+}
+
+// PurgeExpiredRollups 在事务内清理早于 cutoff 的位图汇总与访次摘要。
+// 主时区自然日桶保留 1 天安全缓冲，避免极端时区（UTC+14 / UTC-12）当天边界被提前裁切。
+func (r *RollupRepo) PurgeExpiredRollups(ctx context.Context, cutoff time.Time) (int64, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	utcCutoff := cutoff.UTC()
+	safeLocalDay := time.Date(utcCutoff.Year(), utcCutoff.Month(), utcCutoff.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
+	var total int64
+	if n, err := q.DeleteExpiredSiteTZDaily(ctx, safeLocalDay); err != nil {
+		return total, fmt.Errorf("delete expired site_tz_uv_daily: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteExpiredUTCHourly(ctx, utcCutoff); err != nil {
+		return total, fmt.Errorf("delete expired cagg_uv_hourly: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteExpiredDimHourly(ctx, utcCutoff); err != nil {
+		return total, fmt.Errorf("delete expired dim_uv_hourly: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteExpiredVisitSummary(ctx, utcCutoff); err != nil {
+		return total, fmt.Errorf("delete expired visit_summary: %w", err)
+	} else {
+		total += n
+	}
+	return total, nil
+}
+
 func encodeBitmap(bm *roaring.Bitmap) ([]byte, error) {
 	bm.RunOptimize()
 	return bm.ToBytes()

@@ -9,6 +9,7 @@ import (
 	eventcmd "umami-go/internal/ingest/event/application/command"
 	eventdomain "umami-go/internal/ingest/event/domain"
 	eventgeoip "umami-go/internal/ingest/event/infrastructure/geoip"
+	eventratelimit "umami-go/internal/ingest/event/infrastructure/ratelimit"
 	eventrepo "umami-go/internal/ingest/event/infrastructure/repository"
 	eventwal "umami-go/internal/ingest/event/infrastructure/wal"
 	eventhttp "umami-go/internal/ingest/event/interfaces/http"
@@ -22,6 +23,7 @@ var Module = fx.Module("ingest.event",
 		eventrepo.NewEventRepo,
 		func(r *eventrepo.EventRepo) eventdomain.EventRepository { return r },
 		func(r *eventrepo.EventRepo) eventdomain.WatermarkReader { return r },
+		func(r *eventrepo.EventRepo) eventdomain.EventPurger { return r },
 		func(lc fx.Lifecycle, env config.EnvConfig) (eventdomain.EventBuffer, error) {
 			w, err := eventwal.Open(env.IngestWALPath, eventwal.DefaultMaxBytes)
 			if err != nil {
@@ -39,8 +41,19 @@ var Module = fx.Module("ingest.event",
 		func(env config.EnvConfig) eventdomain.GeoLocator {
 			return eventgeoip.NewIPLocationResolver(env.IPLocationURL, env.IPLocationTimeout)
 		},
-		func(websites eventdomain.WebsiteLookup, buf eventdomain.EventBuffer, geo eventdomain.GeoLocator, env config.EnvConfig) *eventhttp.Handler {
-			return eventhttp.NewHandler(websites, buf, env.IngestSalt).WithGeoLocator(geo)
+		func(src eventdomain.RateLimitSource) eventdomain.SiteRateLimiter {
+			return eventratelimit.NewTokenBucketLimiter(src)
+		},
+		func(
+			websites eventdomain.WebsiteLookup,
+			buf eventdomain.EventBuffer,
+			geo eventdomain.GeoLocator,
+			limiter eventdomain.SiteRateLimiter,
+			env config.EnvConfig,
+		) *eventhttp.Handler {
+			return eventhttp.NewHandler(websites, buf, env.IngestSalt).
+				WithGeoLocator(geo).
+				WithRateLimiter(limiter)
 		},
 	),
 	fx.Invoke((*eventhttp.Handler).RegisterRoutes),

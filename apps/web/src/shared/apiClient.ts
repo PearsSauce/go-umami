@@ -35,6 +35,7 @@ export interface WebsiteItem {
   Domain: string;
   ShareID: string;
   ReportTimezone: string;
+  ResetAt?: string | null;
 }
 
 export type TeamRole = "team-owner" | "team-manager" | "team-member" | "team-view-only";
@@ -114,6 +115,75 @@ export interface AttributionResponse {
   lookback_days: number;
   total_conversions: number;
   items: AttributionItem[];
+}
+
+export interface GoalSpecInput {
+  name?: string;
+  type: ReportStepType;
+  value: string;
+}
+
+export interface GoalMetricItem {
+  name: string;
+  type: ReportStepType;
+  value: string;
+  completions: number;
+  visitors: number;
+  conversion_rate: number;
+}
+
+export interface GoalsResponse {
+  website_id: string;
+  total_visitors: number;
+  goals: GoalMetricItem[];
+}
+
+export interface JourneyPathItem {
+  steps: string[];
+  visits: number;
+  visitors: number;
+  share_rate: number;
+}
+
+export interface JourneyTransitionItem {
+  step_index: number;
+  from: string;
+  to: string;
+  visits: number;
+  visitors: number;
+}
+
+export interface JourneyResponse {
+  website_id: string;
+  steps: number;
+  start_path?: string;
+  end_path?: string;
+  total_visits: number;
+  paths: JourneyPathItem[];
+  transitions: JourneyTransitionItem[];
+}
+
+export interface EventDataPropertySummary {
+  event_name: string;
+  property_key: string;
+  total: number;
+  unique_values: number;
+  visitors: number;
+}
+
+export interface EventDataRow {
+  event_name: string;
+  property_key: string;
+  property_value: string;
+  total: number;
+  visitors: number;
+}
+
+export interface EventDataResponse {
+  website_id: string;
+  total_events: number;
+  properties: EventDataPropertySummary[];
+  items: EventDataRow[];
 }
 
 export interface APIKeyItem {
@@ -798,6 +868,10 @@ export function deleteWebsite(token: string, websiteId: string): Promise<{ ok: b
   return requestJson<{ ok: boolean }>(`/v1/workspace/website/me/${websiteId}`, { method: "DELETE" }, token);
 }
 
+export function resetWebsiteData(token: string, websiteId: string): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(`/v1/workspace/website/me/${websiteId}/reset`, { method: "POST" }, token);
+}
+
 export function updateWebsiteShare(token: string, websiteId: string, enabled: boolean): Promise<WebsiteItem> {
   return requestJson<WebsiteItem>(
     `/v1/workspace/website/me/${websiteId}/share`,
@@ -934,6 +1008,43 @@ export function runAttributionReport(
 ): Promise<AttributionResponse> {
   return requestJson<AttributionResponse>(
     `/v1/analytics/report/me/${websiteId}/attribution`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function runGoalsReport(
+  token: string,
+  websiteId: string,
+  payload: { start_at: string; end_at: string; goals: GoalSpecInput[] },
+): Promise<GoalsResponse> {
+  return requestJson<GoalsResponse>(
+    `/v1/analytics/report/me/${websiteId}/goals`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function runJourneyReport(
+  token: string,
+  websiteId: string,
+  payload: {
+    start_at: string;
+    end_at: string;
+    steps: number;
+    start_path?: string;
+    end_path?: string;
+    limit?: number;
+  },
+): Promise<JourneyResponse> {
+  return requestJson<JourneyResponse>(
+    `/v1/analytics/report/me/${websiteId}/journey`,
     {
       method: "POST",
       body: JSON.stringify(payload),
@@ -1482,6 +1593,37 @@ export function fetchOverviewEvents(
   appendOverviewFilters(qs, params.filters);
   return requestJson<{ total: number; items: EventDetailItem[] }>(
     `/v1/analytics/overview/me/${websiteId}/events?${qs}`,
+    {},
+    token,
+  );
+}
+
+export function fetchOverviewEventData(
+  token: string,
+  websiteId: string,
+  params: {
+    startAt: string;
+    endAt: string;
+    eventName?: string;
+    propertyKey?: string;
+    limit?: number;
+    filters?: OverviewFilterParams;
+  },
+): Promise<EventDataResponse> {
+  const qs = new URLSearchParams({
+    start_at: params.startAt,
+    end_at: params.endAt,
+    limit: String(params.limit ?? 100),
+  });
+  if (params.eventName && params.eventName.trim() !== "") {
+    qs.set("event_name", params.eventName.trim());
+  }
+  if (params.propertyKey && params.propertyKey.trim() !== "") {
+    qs.set("property_key", params.propertyKey.trim());
+  }
+  appendOverviewFilters(qs, params.filters);
+  return requestJson<EventDataResponse>(
+    `/v1/analytics/overview/me/${websiteId}/event-data?${qs}`,
     {},
     token,
   );

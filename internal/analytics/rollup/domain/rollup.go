@@ -124,6 +124,12 @@ type Repository interface {
 	UpsertVisitSummaries(ctx context.Context, deltas []VisitDelta) error
 }
 
+// RollupPurger 定义按站点重置与按保留期清理汇总位图与访次摘要的事务内仓储窄口。
+type RollupPurger interface {
+	PurgeWebsiteRollups(ctx context.Context, websiteID uuid.UUID) (int64, error)
+	PurgeExpiredRollups(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
 // AggregateEvents 在领域层执行无 I/O 的全时区位图与访次增量汇总。
 // 若站点主报表时区为非整点偏移（如 Asia/Kolkata +05:30），不生成主时区日位图，查询透明回落原表（总报告 §3.2）。
 func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, error) {

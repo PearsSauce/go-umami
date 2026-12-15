@@ -22,8 +22,9 @@ type EnvConfig struct {
 	FieldEncryptionKey  string
 	ReplaySandboxOrigin string
 	CORSAllowedOrigins  []string
-	IPLocationURL       string
-	IPLocationTimeout   time.Duration
+	IPLocationURL         string
+	IPLocationTimeout     time.Duration
+	UmamiCompatAPIEnabled bool
 }
 
 // LoadEnv 从环境变量加载部署期配置。
@@ -68,17 +69,25 @@ func LoadEnv() EnvConfig {
 			ipLocationTimeout = time.Duration(ms) * time.Millisecond
 		}
 	}
+	compatAPIEnabled := true
+	if rawCompat, exists := os.LookupEnv("UMAMI_COMPAT_API_ENABLED"); exists {
+		v := strings.ToLower(strings.TrimSpace(rawCompat))
+		if v == "false" || v == "0" || v == "off" || v == "disabled" {
+			compatAPIEnabled = false
+		}
+	}
 	return EnvConfig{
-		ListenAddr:          listen,
-		DatabaseURL:         os.Getenv("DATABASE_URL"),
-		DatabaseReplicaURL:  os.Getenv("DATABASE_REPLICA_URL"),
-		BlobStoreDir:        blobDir,
-		IngestWALPath:       walPath,
-		IngestSalt:          ingestSalt,
-		FieldEncryptionKey:  fieldKey,
-		ReplaySandboxOrigin: os.Getenv("REPLAY_SANDBOX_ORIGIN"),
-		CORSAllowedOrigins:  origins,
-		IPLocationURL:       ipLocationURL,
-		IPLocationTimeout:   ipLocationTimeout,
+		ListenAddr:            listen,
+		DatabaseURL:           os.Getenv("DATABASE_URL"),
+		DatabaseReplicaURL:    os.Getenv("DATABASE_REPLICA_URL"),
+		BlobStoreDir:          blobDir,
+		IngestWALPath:         walPath,
+		IngestSalt:            ingestSalt,
+		FieldEncryptionKey:    fieldKey,
+		ReplaySandboxOrigin:   os.Getenv("REPLAY_SANDBOX_ORIGIN"),
+		CORSAllowedOrigins:    origins,
+		IPLocationURL:         ipLocationURL,
+		IPLocationTimeout:     ipLocationTimeout,
+		UmamiCompatAPIEnabled: compatAPIEnabled,
 	}
 }

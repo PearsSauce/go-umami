@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"time"
 
 	"go.uber.org/fx"
 
@@ -9,6 +10,7 @@ import (
 	settingsdomain "umami-go/internal/platform/settings/domain"
 	settingsrepo "umami-go/internal/platform/settings/infrastructure/repository"
 	settingshttp "umami-go/internal/platform/settings/interfaces/http"
+	settingsworker "umami-go/internal/platform/settings/interfaces/worker"
 	"umami-go/shared/infrastructure/config"
 )
 
@@ -21,16 +23,25 @@ var Module = fx.Module("platform.settings",
 		func(store *settingscmd.SettingsStore) config.Source[settingsdomain.RuntimeSettings] {
 			return store.Source()
 		},
+		func(
+			src config.Source[settingsdomain.RuntimeSettings],
+			purger settingsdomain.RetentionPurger,
+		) *settingsworker.RetentionGCWorker {
+			return settingsworker.NewRetentionGCWorker(src, purger, 2*time.Minute, 6*time.Hour)
+		},
 		settingshttp.NewHandler,
 	),
 	fx.Invoke((*settingshttp.Handler).RegisterRoutes),
-	fx.Invoke(func(lc fx.Lifecycle, store *settingscmd.SettingsStore) {
+	fx.Invoke(func(lc fx.Lifecycle, store *settingscmd.SettingsStore, gcWorker *settingsworker.RetentionGCWorker) {
+		gcCtx, gcCancel := context.WithCancel(context.Background())
 		lc.Append(fx.Hook{
 			OnStart: func(_ context.Context) error {
 				store.Start()
+				go gcWorker.Run(gcCtx)
 				return nil
 			},
 			OnStop: func(ctx context.Context) error {
+				gcCancel()
 				return store.Stop(ctx)
 			},
 		})

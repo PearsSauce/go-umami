@@ -52,6 +52,7 @@ frontend-check:
 	bun run --cwd packages/tracker build
 	bun run --cwd packages/recorder build
 	bun run --cwd packages/tracker check:size
+	bun run --cwd packages/tracker test
 	bun run --cwd packages/recorder check:size
 	bun run --cwd apps/web build
 	bun run --cwd apps/web test

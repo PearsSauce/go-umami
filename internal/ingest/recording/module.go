@@ -19,6 +19,7 @@ var Module = fx.Module("ingest.recording",
 	fx.Provide(
 		recordingrepo.NewRecordingRepo,
 		func(r *recordingrepo.RecordingRepo) recordingdomain.Repository { return r },
+		func(r *recordingrepo.RecordingRepo) recordingdomain.RecordingPurger { return r },
 		recordingcmd.NewFlushRecording,
 		func(flusher *recordingcmd.FlushRecording) *recordingworker.Spool {
 			return recordingworker.NewSpool(flusher, 500*time.Millisecond)

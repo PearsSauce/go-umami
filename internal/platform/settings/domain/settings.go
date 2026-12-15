@@ -187,3 +187,21 @@ type Repository interface {
 	ListAllSettings(ctx context.Context) ([]SettingRow, error)
 	UpsertSettings(ctx context.Context, rows []SettingRow) error
 }
+
+// RetentionGCReport 记录单次数据保留期后台清理的各域删除数量，供结构化日志与黄金测试断言。
+type RetentionGCReport struct {
+	Cutoff          time.Time
+	EventsDeleted   int64
+	RollupsDeleted  int64
+	RecordingsRows  int64
+	TelemetryRows   int64
+	VitalsRows      int64
+	BlobsDeleted    int
+	BlobDeleteError int
+}
+
+// RetentionPurger 是 platform.settings 声明的数据保留期清理跨域窄口（通则 §1.8）。
+// 实现由组合根按座开启独立短事务清理过期行，并在事务提交后于事务外删除失联 .pack 与热图快照大对象。
+type RetentionPurger interface {
+	RunRetentionPurge(ctx context.Context, cutoff time.Time) (RetentionGCReport, error)
+}

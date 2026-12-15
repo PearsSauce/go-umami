@@ -12,6 +12,162 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteExpiredHeatmapClicks = `-- name: DeleteExpiredHeatmapClicks :execrows
+DELETE FROM ingest_heatmap_clicks
+WHERE created_at < $1
+`
+
+func (q *Queries) DeleteExpiredHeatmapClicks(ctx context.Context, createdAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredHeatmapClicks, createdAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredHeatmapSnapshotsReturningKeys = `-- name: DeleteExpiredHeatmapSnapshotsReturningKeys :many
+DELETE FROM ingest_heatmap_snapshots
+WHERE captured_at < $1
+RETURNING object_key
+`
+
+func (q *Queries) DeleteExpiredHeatmapSnapshotsReturningKeys(ctx context.Context, capturedAt time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteExpiredHeatmapSnapshotsReturningKeys, capturedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteExpiredReplayChunksReturningKeys = `-- name: DeleteExpiredReplayChunksReturningKeys :many
+DELETE FROM ingest_replay_chunks
+WHERE ended_at < $1
+RETURNING object_key
+`
+
+func (q *Queries) DeleteExpiredReplayChunksReturningKeys(ctx context.Context, endedAt time.Time) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteExpiredReplayChunksReturningKeys, endedAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteExpiredReplaySessions = `-- name: DeleteExpiredReplaySessions :execrows
+DELETE FROM ingest_replay_sessions
+WHERE ended_at < $1
+`
+
+func (q *Queries) DeleteExpiredReplaySessions(ctx context.Context, endedAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredReplaySessions, endedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteHeatmapClicksBySite = `-- name: DeleteHeatmapClicksBySite :execrows
+DELETE FROM ingest_heatmap_clicks
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteHeatmapClicksBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteHeatmapClicksBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteHeatmapSnapshotsBySiteReturningKeys = `-- name: DeleteHeatmapSnapshotsBySiteReturningKeys :many
+DELETE FROM ingest_heatmap_snapshots
+WHERE website_id = $1
+RETURNING object_key
+`
+
+func (q *Queries) DeleteHeatmapSnapshotsBySiteReturningKeys(ctx context.Context, websiteID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteHeatmapSnapshotsBySiteReturningKeys, websiteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteReplayChunksBySiteReturningKeys = `-- name: DeleteReplayChunksBySiteReturningKeys :many
+DELETE FROM ingest_replay_chunks
+WHERE website_id = $1
+RETURNING object_key
+`
+
+func (q *Queries) DeleteReplayChunksBySiteReturningKeys(ctx context.Context, websiteID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, deleteReplayChunksBySiteReturningKeys, websiteID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteReplaySessionsBySite = `-- name: DeleteReplaySessionsBySite :execrows
+DELETE FROM ingest_replay_sessions
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteReplaySessionsBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteReplaySessionsBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertHeatmapClick = `-- name: InsertHeatmapClick :exec
 INSERT INTO ingest_heatmap_clicks (
     id, website_id, url_path, rx, ry, page_w, page_h, viewport_w, viewport_h, selector, el_rel_x, el_rel_y, created_at
@@ -94,6 +250,32 @@ func (q *Queries) InsertReplayChunk(ctx context.Context, arg InsertReplayChunkPa
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listStillReferencedReplayObjectKeys = `-- name: ListStillReferencedReplayObjectKeys :many
+SELECT DISTINCT object_key
+FROM ingest_replay_chunks
+WHERE object_key = ANY($1::text[])
+`
+
+func (q *Queries) ListStillReferencedReplayObjectKeys(ctx context.Context, dollar_1 []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listStillReferencedReplayObjectKeys, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []string{}
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertHeatmapSnapshot = `-- name: UpsertHeatmapSnapshot :exec

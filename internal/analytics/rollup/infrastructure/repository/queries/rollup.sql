@@ -73,3 +73,35 @@ SET ended_at = GREATEST(analytics_visit_summary.ended_at, EXCLUDED.ended_at),
         ELSE analytics_visit_summary.exit_path
     END
 WHERE EXCLUDED.pageviews > 0 OR EXCLUDED.ended_at > analytics_visit_summary.ended_at;
+
+-- name: DeleteSiteTZDailyBySite :execrows
+DELETE FROM analytics_site_tz_uv_daily
+WHERE website_id = $1;
+
+-- name: DeleteUTCHourlyBySite :execrows
+DELETE FROM analytics_cagg_uv_hourly
+WHERE website_id = $1;
+
+-- name: DeleteDimHourlyBySite :execrows
+DELETE FROM analytics_dim_uv_hourly
+WHERE website_id = $1;
+
+-- name: DeleteVisitSummaryBySite :execrows
+DELETE FROM analytics_visit_summary
+WHERE website_id = $1;
+
+-- name: DeleteExpiredSiteTZDaily :execrows
+DELETE FROM analytics_site_tz_uv_daily
+WHERE local_day < $1;
+
+-- name: DeleteExpiredUTCHourly :execrows
+DELETE FROM analytics_cagg_uv_hourly
+WHERE utc_hour < $1;
+
+-- name: DeleteExpiredDimHourly :execrows
+DELETE FROM analytics_dim_uv_hourly
+WHERE utc_hour < $1;
+
+-- name: DeleteExpiredVisitSummary :execrows
+DELETE FROM analytics_visit_summary
+WHERE started_at < $1;

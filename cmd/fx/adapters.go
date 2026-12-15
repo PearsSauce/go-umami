@@ -839,3 +839,224 @@ func (a *authnRegistrationPolicyAdapter) AllowPublicRegistration() bool {
 	}
 	return a.source().AllowPublicRegistration
 }
+
+type eventRateLimitAdapter struct {
+	source config.Source[settingsdomain.RuntimeSettings]
+}
+
+// NewEventRateLimitAdapter 将 platform.settings 单站点限流阈值绑定至 ingest.event 动态读取窄口。
+func NewEventRateLimitAdapter(store *settingscmd.SettingsStore) eventdomain.RateLimitSource {
+	return &eventRateLimitAdapter{source: store.Source()}
+}
+
+func (a *eventRateLimitAdapter) MaxEventsPerMinute() int {
+	if a.source == nil {
+		return settingsdomain.DefaultRuntimeSettings().MaxEventsPerMinutePerSite
+	}
+	return a.source().MaxEventsPerMinutePerSite
+}
+
+type websiteDataPurgerAdapter struct {
+	events  eventdomain.EventPurger
+	rec     recordingdomain.RecordingPurger
+	tele    teledomain.TelemetryPurger
+	vitals  vitalsdomain.VitalsPurger
+	rollups rollupdomain.RollupPurger
+	blobs   blobstore.Store
+}
+
+// NewWebsiteDataPurgerAdapter 将各数据拥有座的按站点清理窄口与 BlobStore 绑定至 workspace.website 重置契约。
+func NewWebsiteDataPurgerAdapter(
+	events eventdomain.EventPurger,
+	rec recordingdomain.RecordingPurger,
+	tele teledomain.TelemetryPurger,
+	vitals vitalsdomain.VitalsPurger,
+	rollups rollupdomain.RollupPurger,
+	blobs blobstore.Store,
+) websitedomain.WebsiteDataPurger {
+	return &websiteDataPurgerAdapter{
+		events:  events,
+		rec:     rec,
+		tele:    tele,
+		vitals:  vitals,
+		rollups: rollups,
+		blobs:   blobs,
+	}
+}
+
+func (a *websiteDataPurgerAdapter) PurgeWebsiteDataTx(txCtx context.Context, websiteID uuid.UUID) ([]string, error) {
+	if _, err := a.rollups.PurgeWebsiteRollups(txCtx, websiteID); err != nil {
+		return nil, err
+	}
+	if _, err := a.events.PurgeWebsiteEvents(txCtx, websiteID); err != nil {
+		return nil, err
+	}
+	_, orphanKeys, err := a.rec.PurgeWebsiteRecordings(txCtx, websiteID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := a.tele.PurgeWebsiteTelemetry(txCtx, websiteID); err != nil {
+		return nil, err
+	}
+	if _, err := a.vitals.PurgeWebsiteVitals(txCtx, websiteID); err != nil {
+		return nil, err
+	}
+	return orphanKeys, nil
+}
+
+func (a *websiteDataPurgerAdapter) DeleteWebsiteBlobs(ctx context.Context, objectKeys []string) error {
+	if a.blobs == nil || len(objectKeys) == 0 {
+		return nil
+	}
+	var firstErr error
+	for _, key := range objectKeys {
+		if err := a.blobs.Delete(ctx, key); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
+}
+
+type retentionPurgerAdapter struct {
+	txMgr   database.TransactionManager
+	events  eventdomain.EventPurger
+	rec     recordingdomain.RecordingPurger
+	tele    teledomain.TelemetryPurger
+	vitals  vitalsdomain.VitalsPurger
+	rollups rollupdomain.RollupPurger
+	blobs   blobstore.Store
+}
+
+// NewRetentionPurgerAdapter 将各数据拥有座的过期清理契约绑定至 platform.settings 数据保留期 GC 窄口。
+// 每个数据座使用独立短事务清理，失去全部索引引用的 .pack 与热图快照大对象在事务提交后于事务外删除。
+func NewRetentionPurgerAdapter(
+	txMgr database.TransactionManager,
+	events eventdomain.EventPurger,
+	rec recordingdomain.RecordingPurger,
+	tele teledomain.TelemetryPurger,
+	vitals vitalsdomain.VitalsPurger,
+	rollups rollupdomain.RollupPurger,
+	blobs blobstore.Store,
+) settingsdomain.RetentionPurger {
+	return &retentionPurgerAdapter{
+		txMgr:   txMgr,
+		events:  events,
+		rec:     rec,
+		tele:    tele,
+		vitals:  vitals,
+		rollups: rollups,
+		blobs:   blobs,
+	}
+}
+
+func (a *retentionPurgerAdapter) RunRetentionPurge(ctx context.Context, cutoff time.Time) (settingsdomain.RetentionGCReport, error) {
+	rep := settingsdomain.RetentionGCReport{Cutoff: cutoff.UTC()}
+
+	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		n, err := a.events.PurgeExpiredEvents(txCtx, cutoff, 5000)
+		rep.EventsDeleted = n
+		return err
+	}); err != nil {
+		return rep, err
+	}
+
+	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		n, err := a.rollups.PurgeExpiredRollups(txCtx, cutoff)
+		rep.RollupsDeleted = n
+		return err
+	}); err != nil {
+		return rep, err
+	}
+
+	var orphanKeys []string
+	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		n, keys, err := a.rec.PurgeExpiredRecordings(txCtx, cutoff)
+		rep.RecordingsRows = n
+		orphanKeys = keys
+		return err
+	}); err != nil {
+		return rep, err
+	}
+
+	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		n, err := a.tele.PurgeExpiredTelemetry(txCtx, cutoff)
+		rep.TelemetryRows = n
+		return err
+	}); err != nil {
+		return rep, err
+	}
+
+	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		n, err := a.vitals.PurgeExpiredVitals(txCtx, cutoff)
+		rep.VitalsRows = n
+		return err
+	}); err != nil {
+		return rep, err
+	}
+
+	// BlobStore 物理对象删除严格在全部数据库事务提交后执行（规范 §4.3）。
+	if a.blobs != nil {
+		for _, key := range orphanKeys {
+			if err := a.blobs.Delete(ctx, key); err != nil {
+				rep.BlobDeleteError++
+			} else {
+				rep.BlobsDeleted++
+			}
+		}
+	}
+	return rep, nil
+}
+
+type overviewVisibleWebsitesAdapter struct {
+	txMgr database.TransactionManager
+	sites websitedomain.Repository
+	teams teamdomain.Repository
+}
+
+// NewOverviewVisibleWebsitesAdapter 将 workspace.website 与 iam.team 绑定至可选 Umami 只读兼容层的站点列表窄口。
+func NewOverviewVisibleWebsitesAdapter(
+	txMgr database.TransactionManager,
+	sites websitedomain.Repository,
+	teams teamdomain.Repository,
+) overviewdomain.VisibleWebsitesReader {
+	return &overviewVisibleWebsitesAdapter{txMgr: txMgr, sites: sites, teams: teams}
+}
+
+func (a *overviewVisibleWebsitesAdapter) ListVisibleWebsites(
+	ctx context.Context,
+	userID uuid.UUID,
+	limit, offset int32,
+) ([]overviewdomain.VisibleWebsiteSummary, error) {
+	var out []overviewdomain.VisibleWebsiteSummary
+	err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		teams, err := a.teams.ListTeamsByUser(txCtx, userID)
+		if err != nil {
+			return err
+		}
+		teamIDs := make([]uuid.UUID, 0, len(teams))
+		for _, t := range teams {
+			teamIDs = append(teamIDs, t.ID)
+		}
+		rows, err := a.sites.ListVisible(txCtx, userID, teamIDs, limit, offset)
+		if err != nil {
+			return err
+		}
+		out = make([]overviewdomain.VisibleWebsiteSummary, 0, len(rows))
+		for _, s := range rows {
+			out = append(out, overviewdomain.VisibleWebsiteSummary{
+				ID:             s.ID,
+				Name:           s.Name,
+				Domain:         s.Domain,
+				ShareID:        s.ShareID,
+				ReportTimezone: s.ReportTimezone,
+				ResetAt:        s.ResetAt,
+				CreatedAt:      s.CreatedAt,
+			})
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}

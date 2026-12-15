@@ -275,6 +275,120 @@ func (r *ReportRepo) LoadAttributionEvents(
 	return out, nil
 }
 
+// QueryGoalsSummary 在单次只读事务内计算全站精确访客基数与各目标的达成次数及精确去重访客数。
+func (r *ReportRepo) QueryGoalsSummary(
+	ctx context.Context,
+	websiteID uuid.UUID,
+	start, end time.Time,
+	paths, eventNames []string,
+) (int64, []reportdomain.GoalCountRow, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
+	if paths == nil {
+		paths = []string{}
+	}
+	if eventNames == nil {
+		eventNames = []string{}
+	}
+
+	var totalVisitors int64
+	if err := tx.QueryRow(ctx, `
+		SELECT COUNT(DISTINCT session_seq)::bigint
+		FROM ingest_website_events
+		WHERE website_id = $1
+		  AND created_at >= $2
+		  AND created_at < $3
+	`, websiteID, start.UTC(), end.UTC()).Scan(&totalVisitors); err != nil {
+		return 0, nil, fmt.Errorf("count goals total visitors: %w", err)
+	}
+
+	rows, err := tx.Query(ctx, `
+		SELECT
+			event_type,
+			CASE WHEN event_type = 1 THEN url_path ELSE COALESCE(event_name, '') END AS match_value,
+			COUNT(*)::bigint AS completions,
+			COUNT(DISTINCT session_seq)::bigint AS visitors
+		FROM ingest_website_events
+		WHERE website_id = $1
+		  AND created_at >= $2
+		  AND created_at < $3
+		  AND (
+			(event_type = 1 AND url_path = ANY($4::text[]))
+			OR (event_type = 2 AND event_name = ANY($5::text[]))
+		  )
+		GROUP BY event_type, match_value
+	`, websiteID, start.UTC(), end.UTC(), paths, eventNames)
+	if err != nil {
+		return 0, nil, fmt.Errorf("query goals breakdown: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]reportdomain.GoalCountRow, 0)
+	for rows.Next() {
+		var row reportdomain.GoalCountRow
+		if err := rows.Scan(&row.EventType, &row.MatchValue, &row.Completions, &row.Visitors); err != nil {
+			return 0, nil, fmt.Errorf("scan goal count row: %w", err)
+		}
+		out = append(out, row)
+	}
+	if err := rows.Err(); err != nil {
+		return 0, nil, err
+	}
+	return totalVisitors, out, nil
+}
+
+// LoadJourneyPageviews 在数据库侧按 visit_id 窗口折叠连续同页刷新并返回有序浏览序列。
+func (r *ReportRepo) LoadJourneyPageviews(
+	ctx context.Context,
+	websiteID uuid.UUID,
+	start, end time.Time,
+) ([]reportdomain.JourneyEvent, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `
+		WITH ordered AS (
+			SELECT
+				visit_id,
+				session_seq,
+				url_path,
+				created_at,
+				event_id,
+				LAG(url_path) OVER (PARTITION BY visit_id ORDER BY created_at ASC, event_id ASC) AS prev_path
+			FROM ingest_website_events
+			WHERE website_id = $1
+			  AND created_at >= $2
+			  AND created_at < $3
+			  AND event_type = 1
+		)
+		SELECT visit_id, session_seq, url_path
+		FROM ordered
+		WHERE prev_path IS DISTINCT FROM url_path
+		ORDER BY visit_id ASC, created_at ASC, event_id ASC
+		LIMIT 250000
+	`, websiteID, start.UTC(), end.UTC())
+	if err != nil {
+		return nil, fmt.Errorf("query journey pageviews: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]reportdomain.JourneyEvent, 0)
+	for rows.Next() {
+		var ev reportdomain.JourneyEvent
+		if err := rows.Scan(&ev.VisitID, &ev.SessionSeq, &ev.URLPath); err != nil {
+			return nil, fmt.Errorf("scan journey event: %w", err)
+		}
+		out = append(out, ev)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func decodeBitmap(raw []byte) (*roaring.Bitmap, error) {
 	bm := roaring.New()
 	if len(raw) == 0 {

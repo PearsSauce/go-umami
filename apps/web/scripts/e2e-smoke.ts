@@ -341,21 +341,61 @@ async function main() {
       `会话分页与右侧访问轨迹抽屉定位验证（left=${journeyRect.left}, right=${journeyRect.right}/${journeyRect.containerRight}）`,
     );
 
-    // 用例 6：高级报表按需懒加载验证（首屏仅发 /funnel，切换留存后再发 /retention）。
+    // 用例 6：高级报表按需懒加载验证（首屏仅发 /funnel，切换留存/转化目标/路径流向后再发对应接口）。
     const reqMark = seenRequests.length;
     await navigateTo(`/websites/${demoSiteId}/reports`);
     await waitFor("漏斗报表首屏加载完成", () =>
       client!.eval<boolean>(`document.body.innerText.includes("转化漏斗结果")`),
     );
     const initialReportReqs = seenRequests.slice(reqMark);
-    if (initialReportReqs.some((u) => u.includes("/retention") || u.includes("/attribution"))) {
+    if (
+      initialReportReqs.some(
+        (u) =>
+          u.includes("/retention") ||
+          u.includes("/attribution") ||
+          u.includes("/goals") ||
+          u.includes("/journey"),
+      )
+    ) {
       throw new Error(`报表首屏触发了未激活 Tab 请求：${initialReportReqs.join(", ")}`);
     }
     await client.eval(`Array.from(document.querySelectorAll("[role='tab']")).find((t) => (t.textContent || "").includes("留存分析"))?.click()`);
     await waitFor("留存热力表按需加载完成", () =>
       client!.eval<boolean>(`document.body.innerText.includes("队列留存热力表") && document.body.innerText.includes("30 天")`),
     );
-    assertStep("高级报表按当前 Tab 懒加载与 7/14/30 天留存窗口验证");
+    await client.eval(`Array.from(document.querySelectorAll("[role='tab']")).find((t) => (t.textContent || "").includes("转化目标"))?.click()`);
+    await waitFor("转化目标报表按需加载完成", () =>
+      client!.eval<boolean>(`document.body.innerText.includes("转化目标达成情况") && document.body.innerText.includes("统计窗口总访客")`),
+    );
+    await client.eval(`Array.from(document.querySelectorAll("[role='tab']")).find((t) => (t.textContent || "").includes("路径流向"))?.click()`);
+    await waitFor("路径流向报表按需加载完成", () =>
+      client!.eval<boolean>(`document.body.innerText.includes("匹配访问次") && document.body.innerText.includes("逐层页面流转明细")`),
+    );
+    assertStep("高级报表按当前 Tab 懒加载（漏斗/留存/转化目标/路径流向）验证");
+
+    // 用例 6B：事件页 Event Data 属性聚合 Tab 与可选 /api/websites 兼容只读层验证。
+    await navigateTo(`/websites/${demoSiteId}/events`);
+    await waitFor("事件流水页加载完成", () =>
+      client!.eval<boolean>(`document.body.innerText.includes("事件属性聚合")`),
+    );
+    await client.eval(`Array.from(document.querySelectorAll("[role='tab']")).find((t) => (t.textContent || "").includes("事件属性聚合"))?.click()`);
+    await waitFor("事件属性聚合面板加载完成", () =>
+      client!.eval<boolean>(`document.body.innerText.includes("含属性事件")`),
+    );
+    const compatOk = await client.eval<boolean>(`(async () => {
+      const stored = JSON.parse(sessionStorage.getItem("umami_auth_session") || "{}");
+      const h = { Authorization: "Bearer " + stored.token };
+      const r1 = await fetch("/api/websites", { headers: h });
+      const r2 = await fetch("/api/websites/${demoSiteId}/stats", { headers: h });
+      if (!r1.ok || !r2.ok) return false;
+      const sites = await r1.json();
+      const stats = await r2.json();
+      return Array.isArray(sites.data) && typeof stats?.visitors?.value === "number";
+    })()`);
+    if (!compatOk) {
+      throw new Error("可选 Umami 只读兼容端点 /api/websites 或 /api/websites/:id/stats 响应异常");
+    }
+    assertStep("事件页 JSONB 属性聚合（Event Data）与可选 /api/websites 兼容只读层验证");
 
     // 用例 7：体验分析 Shadow DOM rrweb-player 深色主题与未加载 Tab 计数隐藏。
     await navigateTo(`/websites/${demoSiteId}/experience`);
@@ -377,12 +417,25 @@ async function main() {
     }
     assertStep(`体验分析未加载 Tab 计数隐藏与 Shadow DOM 录屏深色适配（bg=${rrBg}）`);
 
-    // 用例 8：站点设置编辑表单与危险操作卡片布局 + 输入名称确认弹窗。
+    // 用例 8：站点设置编辑表单、重置数据强确认弹窗与删除网站强确认弹窗验证。
     await navigateTo(`/websites/${demoSiteId}/settings`);
     await waitFor("站点设置编辑表单与危险操作卡片就绪", () =>
       client!.eval<boolean>(
-        `document.body.innerText.includes("危险操作") && document.body.innerText.includes("删除当前网站")`,
+        `document.body.innerText.includes("危险操作") && document.body.innerText.includes("重置统计数据") && document.body.innerText.includes("删除当前网站")`,
       ),
+    );
+    await client.eval(`Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").trim() === "重置数据")?.click()`);
+    await waitFor("输入名称确认重置弹窗打开且确认按钮默认禁用", () =>
+      client!.eval<boolean>(`(() => {
+        const dlg = document.querySelector("[role='alertdialog']");
+        if (!dlg || !(dlg.textContent || "").includes("确认重置统计数据")) return false;
+        const btn = Array.from(dlg.querySelectorAll("button")).find((b) => (b.textContent || "").trim() === "确认重置");
+        return Boolean(btn && btn.disabled);
+      })()`),
+    );
+    await client.eval(`Array.from(document.querySelectorAll("[role='alertdialog'] button")).find((b) => (b.textContent || "").trim() === "取消")?.click()`);
+    await waitFor("重置确认弹窗已关闭", () =>
+      client!.eval<boolean>(`!document.querySelector("[role='alertdialog']")`),
     );
     await client.eval(`Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").trim() === "删除网站")?.click()`);
     await waitFor("输入名称确认删除弹窗打开且确认按钮默认禁用", () =>
@@ -393,7 +446,7 @@ async function main() {
         return Boolean(btn && btn.disabled);
       })()`),
     );
-    assertStep("站点设置编辑表单、危险操作卡片与防误删强确认弹窗验证");
+    assertStep("站点设置编辑表单、重置统计数据强确认弹窗与防误删强确认弹窗验证");
 
     // 用例 9：短链卡片双栏布局与二维码弹窗。
     await navigateTo("/links");
@@ -447,7 +500,7 @@ async function main() {
       );
     }
 
-    console.log("\nE2E 端到端冒烟巡检全部通过（10 项流程，零 JS 异常、零 5xx 报错）。");
+    console.log("\nE2E 端到端冒烟巡检全部通过（12 项流程，零 JS 异常、零 5xx 报错）。");
   } catch (err) {
     if (client) {
       try {

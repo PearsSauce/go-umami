@@ -18,6 +18,7 @@ var Module = fx.Module("ingest.telemetry",
 	fx.Provide(
 		telerepo.NewTelemetryRepo,
 		func(r *telerepo.TelemetryRepo) teledomain.Repository { return r },
+		func(r *telerepo.TelemetryRepo) teledomain.TelemetryPurger { return r },
 		func() *teledomain.TokenBucketLimiter {
 			return teledomain.NewTokenBucketLimiter(20, 60)
 		},

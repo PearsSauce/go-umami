@@ -705,6 +705,162 @@ func (r *OverviewRepo) QueryEvents(
 	return overviewdomain.EventPage{Total: total, Items: out}, nil
 }
 
+// QueryEventData 展开 ingest_website_events.props JSONB 对象键与值，按事件名和属性键输出精确 UV 与出现次数聚合（规范 §8.3）。
+func (r *OverviewRepo) QueryEventData(
+	ctx context.Context,
+	websiteID uuid.UUID,
+	start, end time.Time,
+	filter overviewdomain.EventDataFilter,
+) (overviewdomain.EventDataResult, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return overviewdomain.EventDataResult{}, err
+	}
+	whereExtra, extraArgs, err := builder.BuildWhereSQL(filter.Filters, 4)
+	if err != nil {
+		return overviewdomain.EventDataResult{}, err
+	}
+
+	baseArgs := append([]any{websiteID, start.UTC(), end.UTC()}, extraArgs...)
+	nextIdx := 4 + len(extraArgs)
+
+	var basePreds strings.Builder
+	basePreds.WriteString(whereExtra)
+	if evName := strings.TrimSpace(filter.EventName); evName != "" {
+		fmt.Fprintf(&basePreds, " AND COALESCE(NULLIF(event_name, ''), '$pageview') = $%d", nextIdx)
+		baseArgs = append(baseArgs, evName)
+		nextIdx++
+	}
+
+	// 1. 统计命中属性分析条件的总事件数。
+	// #nosec G202 -- basePreds 仅由白名单列与参数占位符拼装。
+	countSQL := fmt.Sprintf(`
+		SELECT COUNT(*)::bigint
+		FROM ingest_website_events
+		WHERE website_id = $1
+		  AND created_at >= $2
+		  AND created_at < $3
+		  AND props IS NOT NULL
+		  AND jsonb_typeof(props) = 'object'%s
+	`, basePreds.String())
+
+	var totalEvents int64
+	if err := tx.QueryRow(ctx, countSQL, baseArgs...).Scan(&totalEvents); err != nil {
+		return overviewdomain.EventDataResult{}, fmt.Errorf("count event data events: %w", err)
+	}
+
+	// 2. 属性键覆盖摘要（按事件名 + 属性键分组）。
+	// #nosec G202 -- basePreds 仅由白名单列与参数占位符拼装。
+	propSQL := fmt.Sprintf(`
+		SELECT
+			COALESCE(NULLIF(e.event_name, ''), '$pageview') AS resolved_event_name,
+			kv.prop_key,
+			COUNT(*)::bigint AS total_count,
+			COUNT(DISTINCT kv.prop_val)::bigint AS unique_vals,
+			COUNT(DISTINCT e.session_seq)::bigint AS visitors
+		FROM ingest_website_events e
+		CROSS JOIN LATERAL jsonb_each_text(e.props) AS kv(prop_key, prop_val)
+		WHERE e.website_id = $1
+		  AND e.created_at >= $2
+		  AND e.created_at < $3
+		  AND e.props IS NOT NULL
+		  AND jsonb_typeof(e.props) = 'object'%s
+		GROUP BY resolved_event_name, kv.prop_key
+		ORDER BY total_count DESC, resolved_event_name ASC, kv.prop_key ASC
+		LIMIT 100
+	`, basePreds.String())
+
+	propRows, err := tx.Query(ctx, propSQL, baseArgs...)
+	if err != nil {
+		return overviewdomain.EventDataResult{}, fmt.Errorf("query event data property summary: %w", err)
+	}
+	defer propRows.Close()
+
+	properties := make([]overviewdomain.EventDataPropertySummary, 0)
+	for propRows.Next() {
+		var item overviewdomain.EventDataPropertySummary
+		var visitors int64
+		if err := propRows.Scan(&item.EventName, &item.PropertyKey, &item.Total, &item.UniqueValues, &visitors); err != nil {
+			return overviewdomain.EventDataResult{}, err
+		}
+		if visitors > 0 {
+			item.Visitors = uint64(visitors)
+		}
+		properties = append(properties, item)
+	}
+	if err := propRows.Err(); err != nil {
+		return overviewdomain.EventDataResult{}, err
+	}
+
+	// 3. 具体属性值分布明细（支持按 property_key 进一步下钻）。
+	itemArgs := append([]any(nil), baseArgs...)
+	itemIdx := nextIdx
+	var itemPreds strings.Builder
+	itemPreds.WriteString(basePreds.String())
+	if propKey := strings.TrimSpace(filter.PropertyKey); propKey != "" {
+		fmt.Fprintf(&itemPreds, " AND kv.prop_key = $%d", itemIdx)
+		itemArgs = append(itemArgs, propKey)
+		itemIdx++
+	}
+	limit := filter.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	itemArgs = append(itemArgs, limit)
+
+	// #nosec G202 -- itemPreds 仅由白名单列与参数占位符拼装。
+	itemSQL := fmt.Sprintf(`
+		SELECT
+			COALESCE(NULLIF(e.event_name, ''), '$pageview') AS resolved_event_name,
+			kv.prop_key,
+			kv.prop_val,
+			COUNT(*)::bigint AS total_count,
+			COUNT(DISTINCT e.session_seq)::bigint AS visitors
+		FROM ingest_website_events e
+		CROSS JOIN LATERAL jsonb_each_text(e.props) AS kv(prop_key, prop_val)
+		WHERE e.website_id = $1
+		  AND e.created_at >= $2
+		  AND e.created_at < $3
+		  AND e.props IS NOT NULL
+		  AND jsonb_typeof(e.props) = 'object'%s
+		GROUP BY resolved_event_name, kv.prop_key, kv.prop_val
+		ORDER BY total_count DESC, resolved_event_name ASC, kv.prop_key ASC, kv.prop_val ASC
+		LIMIT $%d
+	`, itemPreds.String(), itemIdx)
+
+	itemRows, err := tx.Query(ctx, itemSQL, itemArgs...)
+	if err != nil {
+		return overviewdomain.EventDataResult{}, fmt.Errorf("query event data rows: %w", err)
+	}
+	defer itemRows.Close()
+
+	items := make([]overviewdomain.EventDataRow, 0)
+	for itemRows.Next() {
+		var row overviewdomain.EventDataRow
+		var visitors int64
+		if err := itemRows.Scan(&row.EventName, &row.PropertyKey, &row.PropertyValue, &row.Total, &visitors); err != nil {
+			return overviewdomain.EventDataResult{}, err
+		}
+		if visitors > 0 {
+			row.Visitors = uint64(visitors)
+		}
+		items = append(items, row)
+	}
+	if err := itemRows.Err(); err != nil {
+		return overviewdomain.EventDataResult{}, err
+	}
+
+	return overviewdomain.EventDataResult{
+		WebsiteID:   websiteID,
+		TotalEvents: totalEvents,
+		Properties:  properties,
+		Items:       items,
+	}, nil
+}
+
 func escapeLikePattern(s string) string {
 	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
 	return r.Replace(s)

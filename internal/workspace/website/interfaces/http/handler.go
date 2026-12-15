@@ -19,6 +19,7 @@ type Handler struct {
 	create      *websitecmd.CreateWebsite
 	update      *websitecmd.UpdateWebsite
 	remove      *websitecmd.DeleteWebsite
+	reset       *websitecmd.ResetWebsite
 	updateShare *websitecmd.UpdateShare
 	assignTeam  *websitecmd.AssignTeam
 	list        *websitequery.ListWebsites
@@ -45,6 +46,12 @@ func NewHandler(
 	}
 }
 
+// WithReset 挂载站点统计数据重置写用例。
+func (h *Handler) WithReset(reset *websitecmd.ResetWebsite) *Handler {
+	h.reset = reset
+	return h
+}
+
 // RegisterRoutes 在座内完成路由与权限码声明，供 cmd/routecheck 静态核对。
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// perm: me.workspace.website.read
@@ -55,6 +62,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.PATCH("/v1/workspace/website/me/:id", h.Update, h.authMW)
 	// perm: me.workspace.website.write
 	e.DELETE("/v1/workspace/website/me/:id", h.Delete, h.authMW)
+	// perm: me.workspace.website.write
+	e.POST("/v1/workspace/website/me/:id/reset", h.Reset, h.authMW)
 	// perm: me.workspace.website.write
 	e.PATCH("/v1/workspace/website/me/:id/share", h.UpdateShare, h.authMW)
 	// perm: me.workspace.website.write
@@ -173,6 +182,31 @@ func (h *Handler) Delete(c *echo.Context) error {
 		return response.FailErr(c, mapDomainError(err))
 	}
 	return response.Success(c, map[string]any{"ok": true})
+}
+
+func (h *Handler) Reset(c *echo.Context) error {
+	principal, ok := auth.PrincipalFromContext(c)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if principal.Role == "view-only" || !principal.HasScope("websites:write") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
+	if h.reset == nil {
+		return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, nil))
+	}
+	siteID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	site, err := h.reset.Handle(c.Request().Context(), websitecmd.ResetWebsiteInput{
+		UserID:    principal.ID,
+		WebsiteID: siteID,
+	})
+	if err != nil {
+		return response.FailErr(c, mapDomainError(err))
+	}
+	return response.Success(c, site)
 }
 
 func (h *Handler) UpdateShare(c *echo.Context) error {

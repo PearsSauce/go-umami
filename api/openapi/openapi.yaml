@@ -246,6 +246,20 @@ paths:
       responses:
         "200":
           description: 删除结果
+  /v1/workspace/website/me/{id}/reset:
+    post:
+      operationId: resetMyWebsiteData
+      summary: 清空站点全部统计、汇总、录屏、热图、错误与性能数据并记录 reset_at，同时保留 Website ID 与跟踪配置
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 重置后的站点本体（含最新 reset_at）
   /v1/workspace/website/me/{id}/share:
     patch:
       operationId: updateMyWebsiteShare
@@ -408,6 +422,28 @@ paths:
       responses:
         "200":
           description: 事件明细列表
+  /v1/analytics/overview/me/{website_id}/event-data:
+    get:
+      operationId: getOverviewEventData
+      summary: 展开自定义事件 JSONB 属性载荷（props）并按事件名、属性键与属性值输出精确 UV 与频次分布
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: event_name
+          in: query
+          schema:
+            type: string
+        - name: property_key
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 事件属性键摘要与值分布结果
   /v1/analytics/report/me/{website_id}/funnel:
     post:
       operationId: runFunnelReport
@@ -458,20 +494,101 @@ paths:
       responses:
         "200":
           description: 渠道归因结果
+  /v1/analytics/report/me/{website_id}/goals:
+    post:
+      operationId: runGoalsReport
+      summary: 执行多目标转化（页面路径 / 自定义事件）精确达成次数与转化率分析
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 转化目标达成结果
+  /v1/analytics/report/me/{website_id}/journey:
+    post:
+      operationId: runJourneyReport
+      summary: 执行用户访问路径流向（Journey）高频序列与逐层节点流转分析（支持 2..7 步与起止路径锚定）
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 用户路径流向结果
+  /api/me:
+    get:
+      operationId: compatGetMe
+      summary: 可选 Umami 生态只读兼容端点：查询当前 JWT / API Key 主体信息（受 UMAMI_COMPAT_API_ENABLED 开关控制）
+      responses:
+        "200":
+          description: 兼容主体信息
+  /api/websites:
+    get:
+      operationId: compatListWebsites
+      summary: 可选 Umami 生态只读兼容端点：分页列出当前主体可见站点（需 websites:read）
+      responses:
+        "200":
+          description: 兼容站点分页列表
+  /api/websites/{website_id}/active:
+    get:
+      operationId: compatGetActiveVisitors
+      summary: 可选 Umami 生态只读兼容端点：查询近 30 分钟精确活跃访客数
+      responses:
+        "200":
+          description: 活跃访客数
+  /api/websites/{website_id}/stats:
+    get:
+      operationId: compatGetWebsiteStats
+      summary: 可选 Umami 生态只读兼容端点：查询站点汇总统计（支持 startAt/endAt 毫秒时间戳）
+      responses:
+        "200":
+          description: 兼容汇总指标
+  /api/websites/{website_id}/pageviews:
+    get:
+      operationId: compatGetWebsitePageviews
+      summary: 可选 Umami 生态只读兼容端点：查询站点按日浏览量与精确访客时序
+      responses:
+        "200":
+          description: 兼容时序数组
+  /api/websites/{website_id}/metrics:
+    get:
+      operationId: compatGetWebsiteMetrics
+      summary: 可选 Umami 生态只读兼容端点：查询维度排行（支持 url/referrer/event 等别名）
+      responses:
+        "200":
+          description: 兼容维度排行数组
+  /api/websites/{website_id}/event-data/events:
+    get:
+      operationId: compatGetEventDataEvents
+      summary: 可选 Umami 生态只读兼容端点：查询事件自定义属性键值聚合分布
+      responses:
+        "200":
+          description: 兼容事件属性聚合列表
   /api/send:
     post:
       operationId: ingestSend
-      summary: 公开采集单条事件（64 KiB 上限，写本地环形 WAL 立即返回）
+      summary: 公开采集单条事件或 identify 识别事件（64 KiB 上限、单站点动态令牌桶限流、写本地环形 WAL 立即返回）
       responses:
         "200":
           description: 受理结果
+        "429":
+          description: 触发单站点每分钟采集限流（RATE_LIMITED，附 Retry-After 头）
   /api/batch:
     post:
       operationId: ingestBatch
-      summary: 公开批量采集事件（512 KiB 上限，最多 100 条）
+      summary: 公开批量采集事件（512 KiB 上限、最多 100 条、按站点独立令牌桶限流）
       responses:
         "200":
           description: 批量受理结果
+        "429":
+          description: 批次全部命中单站点采集限流（RATE_LIMITED，附 Retry-After 头）
   /api/record:
     post:
       operationId: ingestRecordLane2

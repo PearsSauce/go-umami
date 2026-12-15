@@ -18,7 +18,19 @@ var Module = fx.Module("analytics.report",
 		reportquery.NewRunFunnel,
 		reportquery.NewRunRetention,
 		reportquery.NewRunAttribution,
-		reporthttp.NewHandler,
+		reportquery.NewRunGoals,
+		reportquery.NewRunJourney,
+		func(
+			funnel *reportquery.RunFunnel,
+			retention *reportquery.RunRetention,
+			attribution *reportquery.RunAttribution,
+			goals *reportquery.RunGoals,
+			journey *reportquery.RunJourney,
+			authMW echo.MiddlewareFunc,
+		) *reporthttp.Handler {
+			return reporthttp.NewHandler(funnel, retention, attribution, authMW).
+				WithGoalsAndJourney(goals, journey)
+		},
 	),
 	fx.Invoke(func(e *echo.Echo, h *reporthttp.Handler) {
 		h.RegisterRoutes(e)

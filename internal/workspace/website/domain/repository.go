@@ -13,6 +13,7 @@ type Repository interface {
 	FindByID(ctx context.Context, id uuid.UUID) (Website, error)
 	FindByShareID(ctx context.Context, shareID string) (Website, error)
 	Update(ctx context.Context, websiteID uuid.UUID, name, domain, reportTZ string, updatedAt time.Time) (Website, error)
+	ResetTimestamp(ctx context.Context, websiteID uuid.UUID, resetAt time.Time) (Website, error)
 	SoftDelete(ctx context.Context, websiteID uuid.UUID, deletedAt time.Time) error
 	SetShareID(ctx context.Context, websiteID, userID uuid.UUID, shareID string, updatedAt time.Time) (Website, error)
 	SetShareIDByID(ctx context.Context, websiteID uuid.UUID, shareID string, updatedAt time.Time) (Website, error)

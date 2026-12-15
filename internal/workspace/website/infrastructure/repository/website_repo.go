@@ -72,7 +72,7 @@ func (r *WebsiteRepo) FindByID(ctx context.Context, id uuid.UUID) (websitedomain
 		}
 		return websitedomain.Website{}, fmt.Errorf("select website by id: %w", err)
 	}
-	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
 func (r *WebsiteRepo) FindByShareID(ctx context.Context, shareID string) (websitedomain.Website, error) {
@@ -87,7 +87,7 @@ func (r *WebsiteRepo) FindByShareID(ctx context.Context, shareID string) (websit
 		}
 		return websitedomain.Website{}, fmt.Errorf("select website by share_id: %w", err)
 	}
-	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
 func (r *WebsiteRepo) Update(ctx context.Context, websiteID uuid.UUID, name, domain, reportTZ string, updatedAt time.Time) (websitedomain.Website, error) {
@@ -108,7 +108,25 @@ func (r *WebsiteRepo) Update(ctx context.Context, websiteID uuid.UUID, name, dom
 		}
 		return websitedomain.Website{}, fmt.Errorf("update website: %w", err)
 	}
-	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
+}
+
+func (r *WebsiteRepo) ResetTimestamp(ctx context.Context, websiteID uuid.UUID, resetAt time.Time) (websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.Website{}, err
+	}
+	row, err := q.ResetWebsiteTimestamp(ctx, db.ResetWebsiteTimestampParams{
+		ID:      websiteID,
+		ResetAt: pgtype.Timestamptz{Time: resetAt, Valid: true},
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.Website{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.Website{}, fmt.Errorf("reset website timestamp: %w", err)
+	}
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
 func (r *WebsiteRepo) SoftDelete(ctx context.Context, websiteID uuid.UUID, deletedAt time.Time) error {
@@ -150,7 +168,7 @@ func (r *WebsiteRepo) SetShareID(ctx context.Context, websiteID, userID uuid.UUI
 		}
 		return websitedomain.Website{}, fmt.Errorf("update website share_id: %w", err)
 	}
-	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
 func (r *WebsiteRepo) SetShareIDByID(ctx context.Context, websiteID uuid.UUID, shareID string, updatedAt time.Time) (websitedomain.Website, error) {
@@ -173,7 +191,7 @@ func (r *WebsiteRepo) SetShareIDByID(ctx context.Context, websiteID uuid.UUID, s
 		}
 		return websitedomain.Website{}, fmt.Errorf("update website share_id by id: %w", err)
 	}
-	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
 func (r *WebsiteRepo) AssignTeam(ctx context.Context, websiteID uuid.UUID, teamID *uuid.UUID, updatedAt time.Time) (websitedomain.Website, error) {
@@ -196,7 +214,7 @@ func (r *WebsiteRepo) AssignTeam(ctx context.Context, websiteID uuid.UUID, teamI
 		}
 		return websitedomain.Website{}, fmt.Errorf("assign website team: %w", err)
 	}
-	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
 func (r *WebsiteRepo) ListByUser(ctx context.Context, userID uuid.UUID, limit, offset int32) ([]websitedomain.Website, error) {
@@ -214,7 +232,7 @@ func (r *WebsiteRepo) ListByUser(ctx context.Context, userID uuid.UUID, limit, o
 	}
 	out := make([]websitedomain.Website, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt))
+		out = append(out, mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt))
 	}
 	return out, nil
 }
@@ -238,7 +256,7 @@ func (r *WebsiteRepo) ListVisible(ctx context.Context, userID uuid.UUID, teamIDs
 	}
 	out := make([]websitedomain.Website, 0, len(rows))
 	for _, row := range rows {
-		out = append(out, mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt))
+		out = append(out, mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt))
 	}
 	return out, nil
 }
@@ -249,12 +267,18 @@ func mapWebsite(
 	name, domainName string,
 	shareID pgtype.Text,
 	reportTZ string,
+	resetAt pgtype.Timestamptz,
 	createdAt, updatedAt time.Time,
 ) websitedomain.Website {
 	var tid *uuid.UUID
 	if teamID.Valid {
 		v := uuid.UUID(teamID.Bytes)
 		tid = &v
+	}
+	var resetPtr *time.Time
+	if resetAt.Valid {
+		t := resetAt.Time.UTC()
+		resetPtr = &t
 	}
 	return websitedomain.Website{
 		ID:             id,
@@ -264,6 +288,7 @@ func mapWebsite(
 		Domain:         domainName,
 		ShareID:        shareID.String,
 		ReportTimezone: reportTZ,
+		ResetAt:        resetPtr,
 		CreatedAt:      createdAt,
 		UpdatedAt:      updatedAt,
 	}

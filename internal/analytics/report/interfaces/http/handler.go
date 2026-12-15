@@ -21,6 +21,8 @@ type Handler struct {
 	funnel      *reportquery.RunFunnel
 	retention   *reportquery.RunRetention
 	attribution *reportquery.RunAttribution
+	goals       *reportquery.RunGoals
+	journey     *reportquery.RunJourney
 	authMW      echo.MiddlewareFunc
 }
 
@@ -38,6 +40,13 @@ func NewHandler(
 	}
 }
 
+// WithGoalsAndJourney 挂载转化目标（Goals）与路径流向（Journey）报表用例。
+func (h *Handler) WithGoalsAndJourney(goals *reportquery.RunGoals, journey *reportquery.RunJourney) *Handler {
+	h.goals = goals
+	h.journey = journey
+	return h
+}
+
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// perm: me.analytics.report.read
 	e.POST("/v1/analytics/report/me/:website_id/funnel", h.Funnel, h.authMW)
@@ -45,6 +54,10 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/v1/analytics/report/me/:website_id/retention", h.Retention, h.authMW)
 	// perm: me.analytics.report.read
 	e.POST("/v1/analytics/report/me/:website_id/attribution", h.Attribution, h.authMW)
+	// perm: me.analytics.report.read
+	e.POST("/v1/analytics/report/me/:website_id/goals", h.Goals, h.authMW)
+	// perm: me.analytics.report.read
+	e.POST("/v1/analytics/report/me/:website_id/journey", h.Journey, h.authMW)
 }
 
 type funnelReq struct {
@@ -62,6 +75,21 @@ type attributionReq struct {
 	GoalType     reportdomain.StepType           `json:"goal_type"`
 	GoalValue    string                          `json:"goal_value"`
 	LookbackDays int                             `json:"lookback_days"`
+}
+
+type goalsReq struct {
+	StartAt string                  `json:"start_at"`
+	EndAt   string                  `json:"end_at"`
+	Goals   []reportdomain.GoalSpec `json:"goals"`
+}
+
+type journeyReq struct {
+	StartAt   string `json:"start_at"`
+	EndAt     string `json:"end_at"`
+	Steps     int    `json:"steps"`
+	StartPath string `json:"start_path"`
+	EndPath   string `json:"end_path"`
+	Limit     int    `json:"limit"`
 }
 
 func (h *Handler) Funnel(c *echo.Context) error {
@@ -143,6 +171,67 @@ func (h *Handler) Attribution(c *echo.Context) error {
 		GoalType:     req.GoalType,
 		GoalValue:    req.GoalValue,
 		LookbackDays: req.LookbackDays,
+	})
+	if err != nil {
+		return response.FailErr(c, mapReportError(err))
+	}
+	return response.Success(c, out)
+}
+
+func (h *Handler) Goals(c *echo.Context) error {
+	if h.goals == nil {
+		return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, nil))
+	}
+	principal, siteID, err := parseAuthAndSite(c)
+	if err != nil {
+		return response.FailErr(c, err)
+	}
+	var req goalsReq
+	if err := c.Bind(&req); err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+	}
+	start, end, err := resolveTimeRange(req.StartAt, req.EndAt)
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	out, err := h.goals.Handle(c.Request().Context(), reportquery.RunGoalsInput{
+		PrincipalID: principal.ID,
+		WebsiteID:   siteID,
+		Start:       start,
+		End:         end,
+		Goals:       req.Goals,
+	})
+	if err != nil {
+		return response.FailErr(c, mapReportError(err))
+	}
+	return response.Success(c, out)
+}
+
+func (h *Handler) Journey(c *echo.Context) error {
+	if h.journey == nil {
+		return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, nil))
+	}
+	principal, siteID, err := parseAuthAndSite(c)
+	if err != nil {
+		return response.FailErr(c, err)
+	}
+	var req journeyReq
+	if err := c.Bind(&req); err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+	}
+	start, end, err := resolveTimeRange(req.StartAt, req.EndAt)
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	out, err := h.journey.Handle(c.Request().Context(), reportquery.RunJourneyInput{
+		PrincipalID: principal.ID,
+		WebsiteID:   siteID,
+		Start:       start,
+		End:         end,
+		Steps:       req.Steps,
+		StartPath:   req.StartPath,
+		EndPath:     req.EndPath,
+		Limit:       req.Limit,
 	})
 	if err != nil {
 		return response.FailErr(c, mapReportError(err))

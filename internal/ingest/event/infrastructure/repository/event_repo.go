@@ -279,6 +279,73 @@ func (r *EventRepo) MarkWatermarksProcessed(ctx context.Context, batchIDs []int6
 	return nil
 }
 
+// PurgeWebsiteEvents 在事务内清空指定站点的泳道 1 事件、水位与会话序号映射。
+func (r *EventRepo) PurgeWebsiteEvents(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	if n, err := q.DeleteWebsiteEventsBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete website events by site: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteBatchWatermarksBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete batch watermarks by site: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteSessionSeqBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete session seq by site: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteSiteSeqCounterBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete site seq counter by site: %w", err)
+	} else {
+		total += n
+	}
+	return total, nil
+}
+
+// PurgeExpiredEvents 按批清理早于 cutoff 的过期事件、已汇总水位与旧会话序号映射。
+func (r *EventRepo) PurgeExpiredEvents(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if batchLimit <= 0 {
+		batchLimit = 5000
+	}
+	utcCutoff := cutoff.UTC()
+	var total int64
+	for {
+		n, err := q.DeleteExpiredWebsiteEventsBatch(ctx, db.DeleteExpiredWebsiteEventsBatchParams{
+			CreatedAt: utcCutoff,
+			Limit:     batchLimit,
+		})
+		if err != nil {
+			return total, fmt.Errorf("delete expired website events batch: %w", err)
+		}
+		total += n
+		if n < int64(batchLimit) {
+			break
+		}
+	}
+	if n, err := q.DeleteExpiredBatchWatermarks(ctx, utcCutoff); err != nil {
+		return total, fmt.Errorf("delete expired batch watermarks: %w", err)
+	} else {
+		total += n
+	}
+	if n, err := q.DeleteExpiredSessionSeq(ctx, utcCutoff); err != nil {
+		return total, fmt.Errorf("delete expired session seq: %w", err)
+	} else {
+		total += n
+	}
+	return total, nil
+}
+
 func deduplicateAndSortKeys(keys []eventdomain.SessionSeqKey) []eventdomain.SessionSeqKey {
 	seen := make(map[eventdomain.SessionSeqKey]struct{}, len(keys))
 	out := make([]eventdomain.SessionSeqKey, 0, len(keys))

@@ -47,3 +47,44 @@ SET
     object_key  = EXCLUDED.object_key,
     byte_length = EXCLUDED.byte_length,
     captured_at = EXCLUDED.captured_at;
+
+-- name: DeleteReplayChunksBySiteReturningKeys :many
+DELETE FROM ingest_replay_chunks
+WHERE website_id = $1
+RETURNING object_key;
+
+-- name: DeleteReplaySessionsBySite :execrows
+DELETE FROM ingest_replay_sessions
+WHERE website_id = $1;
+
+-- name: DeleteHeatmapClicksBySite :execrows
+DELETE FROM ingest_heatmap_clicks
+WHERE website_id = $1;
+
+-- name: DeleteHeatmapSnapshotsBySiteReturningKeys :many
+DELETE FROM ingest_heatmap_snapshots
+WHERE website_id = $1
+RETURNING object_key;
+
+-- name: ListStillReferencedReplayObjectKeys :many
+SELECT DISTINCT object_key
+FROM ingest_replay_chunks
+WHERE object_key = ANY($1::text[]);
+
+-- name: DeleteExpiredReplayChunksReturningKeys :many
+DELETE FROM ingest_replay_chunks
+WHERE ended_at < $1
+RETURNING object_key;
+
+-- name: DeleteExpiredReplaySessions :execrows
+DELETE FROM ingest_replay_sessions
+WHERE ended_at < $1;
+
+-- name: DeleteExpiredHeatmapClicks :execrows
+DELETE FROM ingest_heatmap_clicks
+WHERE created_at < $1;
+
+-- name: DeleteExpiredHeatmapSnapshotsReturningKeys :many
+DELETE FROM ingest_heatmap_snapshots
+WHERE captured_at < $1
+RETURNING object_key;

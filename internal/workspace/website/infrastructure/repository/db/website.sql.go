@@ -19,7 +19,7 @@ SET team_id = $2,
     updated_at = $3
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
 `
 
 type AssignWebsiteTeamParams struct {
@@ -29,15 +29,16 @@ type AssignWebsiteTeamParams struct {
 }
 
 type AssignWebsiteTeamRow struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	TeamID         pgtype.UUID `json:"team_id"`
-	Name           string      `json:"name"`
-	Domain         string      `json:"domain"`
-	ShareID        pgtype.Text `json:"share_id"`
-	ReportTimezone string      `json:"report_timezone"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) AssignWebsiteTeam(ctx context.Context, arg AssignWebsiteTeamParams) (AssignWebsiteTeamRow, error) {
@@ -51,6 +52,7 @@ func (q *Queries) AssignWebsiteTeam(ctx context.Context, arg AssignWebsiteTeamPa
 		&i.Domain,
 		&i.ShareID,
 		&i.ReportTimezone,
+		&i.ResetAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -94,21 +96,22 @@ func (q *Queries) CreateWebsite(ctx context.Context, arg CreateWebsiteParams) er
 
 const getWebsiteByID = `-- name: GetWebsiteByID :one
 SELECT
-    id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+    id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
 FROM workspace_websites
 WHERE id = $1 AND deleted_at IS NULL
 `
 
 type GetWebsiteByIDRow struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	TeamID         pgtype.UUID `json:"team_id"`
-	Name           string      `json:"name"`
-	Domain         string      `json:"domain"`
-	ShareID        pgtype.Text `json:"share_id"`
-	ReportTimezone string      `json:"report_timezone"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) GetWebsiteByID(ctx context.Context, id uuid.UUID) (GetWebsiteByIDRow, error) {
@@ -122,6 +125,7 @@ func (q *Queries) GetWebsiteByID(ctx context.Context, id uuid.UUID) (GetWebsiteB
 		&i.Domain,
 		&i.ShareID,
 		&i.ReportTimezone,
+		&i.ResetAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -130,21 +134,22 @@ func (q *Queries) GetWebsiteByID(ctx context.Context, id uuid.UUID) (GetWebsiteB
 
 const getWebsiteByShareID = `-- name: GetWebsiteByShareID :one
 SELECT
-    id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+    id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
 FROM workspace_websites
 WHERE share_id = $1 AND deleted_at IS NULL
 `
 
 type GetWebsiteByShareIDRow struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	TeamID         pgtype.UUID `json:"team_id"`
-	Name           string      `json:"name"`
-	Domain         string      `json:"domain"`
-	ShareID        pgtype.Text `json:"share_id"`
-	ReportTimezone string      `json:"report_timezone"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) GetWebsiteByShareID(ctx context.Context, shareID pgtype.Text) (GetWebsiteByShareIDRow, error) {
@@ -158,6 +163,7 @@ func (q *Queries) GetWebsiteByShareID(ctx context.Context, shareID pgtype.Text) 
 		&i.Domain,
 		&i.ShareID,
 		&i.ReportTimezone,
+		&i.ResetAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -166,7 +172,7 @@ func (q *Queries) GetWebsiteByShareID(ctx context.Context, shareID pgtype.Text) 
 
 const listVisibleWebsites = `-- name: ListVisibleWebsites :many
 SELECT
-    id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+    id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
 FROM workspace_websites
 WHERE deleted_at IS NULL
   AND (user_id = $1 OR team_id = ANY($2::uuid[]))
@@ -182,15 +188,16 @@ type ListVisibleWebsitesParams struct {
 }
 
 type ListVisibleWebsitesRow struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	TeamID         pgtype.UUID `json:"team_id"`
-	Name           string      `json:"name"`
-	Domain         string      `json:"domain"`
-	ShareID        pgtype.Text `json:"share_id"`
-	ReportTimezone string      `json:"report_timezone"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) ListVisibleWebsites(ctx context.Context, arg ListVisibleWebsitesParams) ([]ListVisibleWebsitesRow, error) {
@@ -215,6 +222,7 @@ func (q *Queries) ListVisibleWebsites(ctx context.Context, arg ListVisibleWebsit
 			&i.Domain,
 			&i.ShareID,
 			&i.ReportTimezone,
+			&i.ResetAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -230,7 +238,7 @@ func (q *Queries) ListVisibleWebsites(ctx context.Context, arg ListVisibleWebsit
 
 const listWebsitesByUser = `-- name: ListWebsitesByUser :many
 SELECT
-    id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+    id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
 FROM workspace_websites
 WHERE user_id = $1 AND deleted_at IS NULL
 ORDER BY created_at DESC
@@ -244,15 +252,16 @@ type ListWebsitesByUserParams struct {
 }
 
 type ListWebsitesByUserRow struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	TeamID         pgtype.UUID `json:"team_id"`
-	Name           string      `json:"name"`
-	Domain         string      `json:"domain"`
-	ShareID        pgtype.Text `json:"share_id"`
-	ReportTimezone string      `json:"report_timezone"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) ListWebsitesByUser(ctx context.Context, arg ListWebsitesByUserParams) ([]ListWebsitesByUserRow, error) {
@@ -272,6 +281,7 @@ func (q *Queries) ListWebsitesByUser(ctx context.Context, arg ListWebsitesByUser
 			&i.Domain,
 			&i.ShareID,
 			&i.ReportTimezone,
+			&i.ResetAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
@@ -283,6 +293,51 @@ func (q *Queries) ListWebsitesByUser(ctx context.Context, arg ListWebsitesByUser
 		return nil, err
 	}
 	return items, nil
+}
+
+const resetWebsiteTimestamp = `-- name: ResetWebsiteTimestamp :one
+UPDATE workspace_websites
+SET reset_at = $2,
+    updated_at = $2
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
+`
+
+type ResetWebsiteTimestampParams struct {
+	ID      uuid.UUID          `json:"id"`
+	ResetAt pgtype.Timestamptz `json:"reset_at"`
+}
+
+type ResetWebsiteTimestampRow struct {
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) ResetWebsiteTimestamp(ctx context.Context, arg ResetWebsiteTimestampParams) (ResetWebsiteTimestampRow, error) {
+	row := q.db.QueryRow(ctx, resetWebsiteTimestamp, arg.ID, arg.ResetAt)
+	var i ResetWebsiteTimestampRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TeamID,
+		&i.Name,
+		&i.Domain,
+		&i.ShareID,
+		&i.ReportTimezone,
+		&i.ResetAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const softDeleteWebsite = `-- name: SoftDeleteWebsite :execrows
@@ -315,7 +370,7 @@ SET name = $2,
     updated_at = $5
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
 `
 
 type UpdateWebsiteParams struct {
@@ -327,15 +382,16 @@ type UpdateWebsiteParams struct {
 }
 
 type UpdateWebsiteRow struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	TeamID         pgtype.UUID `json:"team_id"`
-	Name           string      `json:"name"`
-	Domain         string      `json:"domain"`
-	ShareID        pgtype.Text `json:"share_id"`
-	ReportTimezone string      `json:"report_timezone"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) UpdateWebsite(ctx context.Context, arg UpdateWebsiteParams) (UpdateWebsiteRow, error) {
@@ -355,6 +411,7 @@ func (q *Queries) UpdateWebsite(ctx context.Context, arg UpdateWebsiteParams) (U
 		&i.Domain,
 		&i.ShareID,
 		&i.ReportTimezone,
+		&i.ResetAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -368,7 +425,7 @@ SET share_id = $2,
 WHERE id = $1
   AND user_id = $4
   AND deleted_at IS NULL
-RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
 `
 
 type UpdateWebsiteShareIDParams struct {
@@ -379,15 +436,16 @@ type UpdateWebsiteShareIDParams struct {
 }
 
 type UpdateWebsiteShareIDRow struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	TeamID         pgtype.UUID `json:"team_id"`
-	Name           string      `json:"name"`
-	Domain         string      `json:"domain"`
-	ShareID        pgtype.Text `json:"share_id"`
-	ReportTimezone string      `json:"report_timezone"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) UpdateWebsiteShareID(ctx context.Context, arg UpdateWebsiteShareIDParams) (UpdateWebsiteShareIDRow, error) {
@@ -406,6 +464,7 @@ func (q *Queries) UpdateWebsiteShareID(ctx context.Context, arg UpdateWebsiteSha
 		&i.Domain,
 		&i.ShareID,
 		&i.ReportTimezone,
+		&i.ResetAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)
@@ -418,7 +477,7 @@ SET share_id = $2,
     updated_at = $3
 WHERE id = $1
   AND deleted_at IS NULL
-RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
 `
 
 type UpdateWebsiteShareIDByIDParams struct {
@@ -428,15 +487,16 @@ type UpdateWebsiteShareIDByIDParams struct {
 }
 
 type UpdateWebsiteShareIDByIDRow struct {
-	ID             uuid.UUID   `json:"id"`
-	UserID         uuid.UUID   `json:"user_id"`
-	TeamID         pgtype.UUID `json:"team_id"`
-	Name           string      `json:"name"`
-	Domain         string      `json:"domain"`
-	ShareID        pgtype.Text `json:"share_id"`
-	ReportTimezone string      `json:"report_timezone"`
-	CreatedAt      time.Time   `json:"created_at"`
-	UpdatedAt      time.Time   `json:"updated_at"`
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
 }
 
 func (q *Queries) UpdateWebsiteShareIDByID(ctx context.Context, arg UpdateWebsiteShareIDByIDParams) (UpdateWebsiteShareIDByIDRow, error) {
@@ -450,6 +510,7 @@ func (q *Queries) UpdateWebsiteShareIDByID(ctx context.Context, arg UpdateWebsit
 		&i.Domain,
 		&i.ShareID,
 		&i.ReportTimezone,
+		&i.ResetAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
 	)

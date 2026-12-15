@@ -27,3 +27,10 @@ type Repository interface {
 	InsertHeatmapClicks(ctx context.Context, clicks []HeatmapClick) error
 	UpsertHeatmapSnapshot(ctx context.Context, snap PersistedSnapshotMeta) error
 }
+
+// RecordingPurger 定义按站点重置与按保留期清理录屏/热图索引的事务内仓储窄口。
+// 返回已脱离全部索引引用的孤儿对象键列表，由调用方在事务提交后经 BlobStore 异步清理。
+type RecordingPurger interface {
+	PurgeWebsiteRecordings(ctx context.Context, websiteID uuid.UUID) (deletedRows int64, orphanBlobKeys []string, err error)
+	PurgeExpiredRecordings(ctx context.Context, cutoff time.Time) (deletedRows int64, orphanBlobKeys []string, err error)
+}

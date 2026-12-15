@@ -3,6 +3,8 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -88,6 +90,43 @@ func (r *TelemetryRepo) UpdateErrorIssueStatus(ctx context.Context, websiteID, i
 		return teledomain.ErrorIssue{}, err
 	}
 	return toDomainIssue(row), nil
+}
+
+// PurgeWebsiteTelemetry 在事务内清空指定站点的错误样本与问题聚类记录。
+func (r *TelemetryRepo) PurgeWebsiteTelemetry(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	q := db.New(tx)
+	evRows, err := q.DeleteErrorEventsBySite(ctx, websiteID)
+	if err != nil {
+		return 0, fmt.Errorf("delete error events by site: %w", err)
+	}
+	issueRows, err := q.DeleteErrorIssuesBySite(ctx, websiteID)
+	if err != nil {
+		return 0, fmt.Errorf("delete error issues by site: %w", err)
+	}
+	return evRows + issueRows, nil
+}
+
+// PurgeExpiredTelemetry 在事务内清理早于 cutoff 的错误事件及未再活跃的错误问题。
+func (r *TelemetryRepo) PurgeExpiredTelemetry(ctx context.Context, cutoff time.Time) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	q := db.New(tx)
+	utcCutoff := cutoff.UTC()
+	evRows, err := q.DeleteExpiredErrorEvents(ctx, utcCutoff)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired error events: %w", err)
+	}
+	issueRows, err := q.DeleteExpiredErrorIssues(ctx, utcCutoff)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired error issues: %w", err)
+	}
+	return evRows + issueRows, nil
 }
 
 func toDomainIssue(row db.IngestErrorIssue) teledomain.ErrorIssue {

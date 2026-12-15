@@ -39,25 +39,28 @@ var umamiNamespaceUUID = uuid.MustParse("7a6d4954-2e91-4d39-9d51-29a6f6b40111")
 // RawCollectInput 描述 /api/send 或 /api/batch 的单条原始上报入参。
 // Props 按规范 §7.6 必须保持 json.RawMessage，严禁先解成 string。
 type RawCollectInput struct {
-	WebsiteID uuid.UUID
-	URL       string
-	Referrer  string
-	Title     string
-	Hostname  string
-	Screen    string
-	Language  string
-	EventName string
-	Props     json.RawMessage
-	ClientIP  string
-	UserAgent string
-	Country   string
-	Region    string
-	City      string
-	Latitude  *float64
-	Longitude *float64
-	Timestamp time.Time
-	Now       time.Time
-	Salt      string
+	WebsiteID  uuid.UUID
+	Type       string
+	URL        string
+	Referrer   string
+	Title      string
+	Hostname   string
+	Screen     string
+	Language   string
+	EventName  string
+	Tag        string
+	IdentityID string
+	Props      json.RawMessage
+	ClientIP   string
+	UserAgent  string
+	Country    string
+	Region     string
+	City       string
+	Latitude   *float64
+	Longitude  *float64
+	Timestamp  time.Time
+	Now        time.Time
+	Salt       string
 }
 
 // NormalizedEvent 是经边缘时间窗护栏、Bot 过滤、UA/URL 解析与无 Cookie 散列后的规范事件。
@@ -116,7 +119,7 @@ func NormalizeEvent(in RawCollectInput) (NormalizedEvent, error) {
 		return NormalizedEvent{}, ErrTimestampOutOfWindow
 	}
 
-	cleanProps, err := validateProps(in.Props)
+	cleanProps, err := validateAndEnrichProps(in.Props, in.Tag, in.IdentityID)
 	if err != nil {
 		return NormalizedEvent{}, err
 	}
@@ -131,6 +134,10 @@ func NormalizeEvent(in RawCollectInput) (NormalizedEvent, error) {
 
 	eventType := EventTypePageview
 	eventName := truncate(strings.TrimSpace(in.EventName), maxEventNameL)
+	// umami.identify 上报映射到受控自定义事件 $identify，保证与事件表 CHECK(event_type IN (1, 2)) 兼容且可在事件属性聚合中检索。
+	if strings.EqualFold(strings.TrimSpace(in.Type), "identify") && eventName == "" {
+		eventName = "$identify"
+	}
 	if eventName != "" {
 		eventType = EventTypeCustom
 	}
@@ -218,6 +225,40 @@ func IsBotUserAgent(ua string) bool {
 		}
 	}
 	return false
+}
+
+func validateAndEnrichProps(raw json.RawMessage, tag, identityID string) (json.RawMessage, error) {
+	clean, err := validateProps(raw)
+	if err != nil {
+		return nil, err
+	}
+	cleanTag := truncate(strings.TrimSpace(tag), 50)
+	cleanID := truncate(strings.TrimSpace(identityID), 128)
+	if cleanTag == "" && cleanID == "" {
+		return clean, nil
+	}
+
+	obj := make(map[string]any, 4)
+	if len(clean) > 0 {
+		if err := json.Unmarshal(clean, &obj); err != nil {
+			return nil, ErrInvalidProps
+		}
+	}
+	if cleanTag != "" {
+		if _, exists := obj["tag"]; !exists {
+			obj["tag"] = cleanTag
+		}
+	}
+	if cleanID != "" {
+		if _, exists := obj["distinct_id"]; !exists {
+			obj["distinct_id"] = cleanID
+		}
+	}
+	encoded, err := json.Marshal(obj)
+	if err != nil || len(encoded) > maxPropsBytes {
+		return nil, ErrInvalidProps
+	}
+	return json.RawMessage(encoded), nil
 }
 
 func validateProps(raw json.RawMessage) (json.RawMessage, error) {

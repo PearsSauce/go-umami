@@ -54,3 +54,38 @@ ORDER BY created_at ASC;
 UPDATE ingest_batch_watermark
 SET processed = TRUE
 WHERE batch_id = ANY($1::bigint[]);
+
+-- name: DeleteWebsiteEventsBySite :execrows
+DELETE FROM ingest_website_events
+WHERE website_id = $1;
+
+-- name: DeleteBatchWatermarksBySite :execrows
+DELETE FROM ingest_batch_watermark
+WHERE website_id = $1;
+
+-- name: DeleteSessionSeqBySite :execrows
+DELETE FROM ingest_session_seq
+WHERE website_id = $1;
+
+-- name: DeleteSiteSeqCounterBySite :execrows
+DELETE FROM ingest_site_seq_counter
+WHERE website_id = $1;
+
+-- name: DeleteExpiredWebsiteEventsBatch :execrows
+DELETE FROM ingest_website_events AS target
+WHERE (target.website_id, target.created_at, target.event_id) IN (
+    SELECT src.website_id, src.created_at, src.event_id
+    FROM ingest_website_events AS src
+    WHERE src.created_at < $1
+    ORDER BY src.created_at ASC
+    LIMIT $2
+);
+
+-- name: DeleteExpiredBatchWatermarks :execrows
+DELETE FROM ingest_batch_watermark
+WHERE processed = TRUE
+  AND max_created_at < $1;
+
+-- name: DeleteExpiredSessionSeq :execrows
+DELETE FROM ingest_session_seq
+WHERE created_at < $1;

@@ -1,6 +1,7 @@
 package website
 
 import (
+	"github.com/labstack/echo/v5"
 	"go.uber.org/fx"
 
 	websitecmd "umami-go/internal/workspace/website/application/command"
@@ -18,10 +19,22 @@ var Module = fx.Module("workspace.website",
 		websitecmd.NewCreateWebsite,
 		websitecmd.NewUpdateWebsite,
 		websitecmd.NewDeleteWebsite,
+		websitecmd.NewResetWebsite,
 		websitecmd.NewUpdateShare,
 		websitecmd.NewAssignTeam,
 		websitequery.NewListWebsites,
-		websitehttp.NewHandler,
+		func(
+			create *websitecmd.CreateWebsite,
+			update *websitecmd.UpdateWebsite,
+			remove *websitecmd.DeleteWebsite,
+			reset *websitecmd.ResetWebsite,
+			updateShare *websitecmd.UpdateShare,
+			assignTeam *websitecmd.AssignTeam,
+			list *websitequery.ListWebsites,
+			authMW echo.MiddlewareFunc,
+		) *websitehttp.Handler {
+			return websitehttp.NewHandler(create, update, remove, updateShare, assignTeam, list, authMW).WithReset(reset)
+		},
 	),
 	fx.Invoke((*websitehttp.Handler).RegisterRoutes),
 )

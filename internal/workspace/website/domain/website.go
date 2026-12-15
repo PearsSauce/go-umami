@@ -26,6 +26,7 @@ type Website struct {
 	Domain         string
 	ShareID        string
 	ReportTimezone string
+	ResetAt        *time.Time
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
 }

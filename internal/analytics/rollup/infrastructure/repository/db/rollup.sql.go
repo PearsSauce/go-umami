@@ -12,6 +12,110 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteDimHourlyBySite = `-- name: DeleteDimHourlyBySite :execrows
+DELETE FROM analytics_dim_uv_hourly
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteDimHourlyBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDimHourlyBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredDimHourly = `-- name: DeleteExpiredDimHourly :execrows
+DELETE FROM analytics_dim_uv_hourly
+WHERE utc_hour < $1
+`
+
+func (q *Queries) DeleteExpiredDimHourly(ctx context.Context, utcHour time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredDimHourly, utcHour)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredSiteTZDaily = `-- name: DeleteExpiredSiteTZDaily :execrows
+DELETE FROM analytics_site_tz_uv_daily
+WHERE local_day < $1
+`
+
+func (q *Queries) DeleteExpiredSiteTZDaily(ctx context.Context, localDay time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSiteTZDaily, localDay)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredUTCHourly = `-- name: DeleteExpiredUTCHourly :execrows
+DELETE FROM analytics_cagg_uv_hourly
+WHERE utc_hour < $1
+`
+
+func (q *Queries) DeleteExpiredUTCHourly(ctx context.Context, utcHour time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredUTCHourly, utcHour)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredVisitSummary = `-- name: DeleteExpiredVisitSummary :execrows
+DELETE FROM analytics_visit_summary
+WHERE started_at < $1
+`
+
+func (q *Queries) DeleteExpiredVisitSummary(ctx context.Context, startedAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredVisitSummary, startedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSiteTZDailyBySite = `-- name: DeleteSiteTZDailyBySite :execrows
+DELETE FROM analytics_site_tz_uv_daily
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteSiteTZDailyBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSiteTZDailyBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteUTCHourlyBySite = `-- name: DeleteUTCHourlyBySite :execrows
+DELETE FROM analytics_cagg_uv_hourly
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteUTCHourlyBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUTCHourlyBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteVisitSummaryBySite = `-- name: DeleteVisitSummaryBySite :execrows
+DELETE FROM analytics_visit_summary
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteVisitSummaryBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteVisitSummaryBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getDimHourlyForUpdate = `-- name: GetDimHourlyForUpdate :one
 SELECT
     uv_bm, pageviews
