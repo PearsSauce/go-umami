@@ -1,17 +1,35 @@
-import { Alert, Button, Card, Form, Input, Label, Separator, Spinner, TextField, Tooltip } from "@heroui/react";
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  Description,
+  Form,
+  Input,
+  Label,
+  Separator,
+  Spinner,
+  Tabs,
+  TextField,
+  Tooltip,
+} from "@heroui/react";
 import { type FormEvent, useEffect, useState } from "react";
 
 import {
   type AuthProvidersResponse,
+  DEFAULT_PUBLIC_SITE_SETTINGS,
   fetchAuthProviders,
   loginWithPassword,
   type LoginResponse,
+  type PublicSiteSettings,
   registerWithPassword,
 } from "../../../shared/apiClient";
-import { MoonIcon, SunIcon, UmamiLogoIcon, UserShieldIcon } from "../../../shared/icons";
+import { MoonIcon, SunIcon, UserShieldIcon } from "../../../shared/icons";
+import { BrandLogo, ComplianceFooter } from "../../../shared/SiteBrand";
 
 export interface LoginPageProps {
   dark: boolean;
+  siteSettings?: PublicSiteSettings;
   onToggleDark: () => void;
   onSuccess: (username: string, session: LoginResponse) => void;
 }
@@ -28,16 +46,23 @@ const SSO_ERROR_MESSAGES: Record<string, string> = {
 };
 
 const DEFAULT_PROVIDERS: AuthProvidersResponse = {
+  demo_mode: false,
   local_login_enabled: true,
   public_registration_enabled: false,
   oidc: {
     enabled: false,
     provider: "tqqsso",
     display_name: "青桔通行证",
+    auto_provision: true,
   },
 };
 
-export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
+export function LoginPage({
+  dark,
+  siteSettings = DEFAULT_PUBLIC_SITE_SETTINGS,
+  onToggleDark,
+  onSuccess,
+}: LoginPageProps) {
   const [providers, setProviders] = useState<AuthProvidersResponse>(DEFAULT_PROVIDERS);
   const [providersLoaded, setProvidersLoaded] = useState(false);
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -65,6 +90,9 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
         const cfg = await fetchAuthProviders();
         if (!cancelled) {
           setProviders(cfg);
+          if (!cfg.public_registration_enabled) {
+            setMode("login");
+          }
         }
       } catch {
         // 读取认证提供方失败时保留默认本地登录模式，避免阻断控制台入口。
@@ -91,13 +119,14 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!username.trim() || !password) {
+    const cleanUser = username.trim();
+    if (!cleanUser || !password) {
       setError("请输入用户名与密码");
       return;
     }
     if (mode === "register") {
       if (password.length < 8) {
-        setError("密码长度至少需要 8 位");
+        setError("密码长度至少需要 8 位字符");
         return;
       }
       if (password !== confirmPassword) {
@@ -110,9 +139,9 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
     try {
       const res =
         mode === "register"
-          ? await registerWithPassword(username.trim(), password)
-          : await loginWithPassword(username.trim(), password);
-      onSuccess(res.username || username.trim(), res);
+          ? await registerWithPassword(cleanUser, password)
+          : await loginWithPassword(cleanUser, password);
+      onSuccess(res.username || cleanUser, res);
     } catch (err) {
       setError(err instanceof Error ? err.message : mode === "register" ? "注册失败" : "用户名或密码不正确");
     } finally {
@@ -120,13 +149,26 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
     }
   };
 
+  const siteName = siteSettings.site_name?.trim() || "Umami";
+  const siteSubtitle = siteSettings.site_subtitle?.trim() || "";
+  const loginNotice = siteSettings.login_notice?.trim() || "";
   const oidcEnabled = providers.oidc.enabled;
   const oidcName = providers.oidc.display_name || "青桔通行证";
+  const oidcAutoProvision = providers.oidc.auto_provision ?? true;
   const localLoginEnabled = providers.local_login_enabled || !oidcEnabled;
+  const canRegister = localLoginEnabled && providers.public_registration_enabled;
+  const effectiveMode: "login" | "register" = canRegister ? mode : "login";
+  // 演示快捷填充仅在后端显式运行于 APP_ENV=dev 时启用，生产模式严禁渲染任何演示入口。
+  const showDemoQuickFill = Boolean(providers.demo_mode || siteSettings.demo_mode);
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12">
-      <div className="absolute right-5 top-5">
+    <div className="relative flex min-h-screen flex-col justify-between bg-background px-4 py-8 sm:px-6">
+      <div className="mx-auto flex w-full max-w-[1280px] items-center justify-end gap-2">
+        {showDemoQuickFill && (
+          <Chip size="sm" variant="soft" color="warning">
+            <Chip.Label>本地开发模式（dev）</Chip.Label>
+          </Chip>
+        )}
         <Tooltip delay={0}>
           <Button
             isIconOnly
@@ -143,37 +185,87 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
         </Tooltip>
       </div>
 
-      <div className="w-full max-w-[384px]">
-        <div className="mb-8 flex flex-col items-center gap-3">
-          <UmamiLogoIcon className="h-10 w-10 text-foreground" />
-          <h1 className="text-2xl font-bold tracking-tight text-foreground">umami</h1>
+      <main className="mx-auto my-auto flex w-full max-w-[420px] flex-col gap-6 py-8">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-11 w-11" />
+          <div className="flex flex-col gap-1">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground">{siteName}</h1>
+            <p className="text-sm text-muted">
+              {siteSubtitle || "隐私优先的自托管网站分析控制台"}
+            </p>
+          </div>
         </div>
 
-        <Card className="p-2">
-          <Card.Header className="pb-2">
-            <Card.Title className="text-base">{mode === "login" ? "登录控制台" : "注册新账号"}</Card.Title>
-            <Card.Description>
-              {!localLoginEnabled
-                ? `通过 ${oidcName} 统一身份认证安全进入分析工作区`
-                : mode === "login"
-                  ? "选择统一身份认证或输入本地账号进入分析工作区"
-                  : "当管理员开启自助注册后，可直接创建成员账号"}
-            </Card.Description>
-          </Card.Header>
-          <Card.Content className="flex flex-col gap-4">
-            {oidcEnabled && mode === "login" && (
-              <Button
-                variant={localLoginEnabled ? "secondary" : "primary"}
-                fullWidth
-                isDisabled={ssoRedirecting || submitting}
-                onPress={handleOIDCLogin}
+        {loginNotice && (
+          <Alert status="accent">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description>{loginNotice}</Alert.Description>
+            </Alert.Content>
+          </Alert>
+        )}
+
+        <Card className="p-2 sm:p-3">
+          <Card.Header className="flex flex-col gap-3 pb-3">
+            {canRegister ? (
+              <Tabs
+                selectedKey={effectiveMode}
+                onSelectionChange={(k) => {
+                  const next = String(k) === "register" ? "register" : "login";
+                  setMode(next);
+                  setError(null);
+                }}
+                className="w-full"
               >
-                {ssoRedirecting ? <Spinner size="sm" color="current" /> : <UserShieldIcon className="h-4 w-4" />}
-                <span>{ssoRedirecting ? `正在跳转至 ${oidcName}...` : `使用 ${oidcName} 登录`}</span>
-              </Button>
+                <Tabs.ListContainer>
+                  <Tabs.List aria-label="登录或注册模式" className="w-full">
+                    <Tabs.Tab id="login" className="flex-1">
+                      账号登录
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                    <Tabs.Tab id="register" className="flex-1">
+                      注册账号
+                      <Tabs.Indicator />
+                    </Tabs.Tab>
+                  </Tabs.List>
+                </Tabs.ListContainer>
+              </Tabs>
+            ) : (
+              <div>
+                <Card.Title className="text-base">登录控制台</Card.Title>
+                <Card.Description className="mt-0.5">
+                  {!localLoginEnabled
+                    ? `通过 ${oidcName} 统一身份认证安全进入分析工作区`
+                    : oidcEnabled
+                      ? `推荐使用 ${oidcName} 登录，或输入本地账号进入工作区`
+                      : "输入管理员或成员账号进入分析工作区"}
+                </Card.Description>
+              </div>
+            )}
+          </Card.Header>
+
+          <Card.Content className="flex flex-col gap-4">
+            {oidcEnabled && effectiveMode === "login" && (
+              <div className="flex flex-col gap-2">
+                <Button
+                  variant="primary"
+                  size="lg"
+                  fullWidth
+                  isDisabled={ssoRedirecting || submitting}
+                  onPress={handleOIDCLogin}
+                >
+                  {ssoRedirecting ? <Spinner size="sm" color="current" /> : <UserShieldIcon className="h-4 w-4" />}
+                  <span>{ssoRedirecting ? `正在跳转至 ${oidcName}...` : `使用 ${oidcName} 登录`}</span>
+                </Button>
+                <p className="text-center text-[11px] text-muted">
+                  {oidcAutoProvision
+                    ? `首次使用 ${oidcName} 登录将自动建号并同步昵称、头像与已验证邮箱`
+                    : `仅支持已预先绑定 ${oidcName} 的成员账号登录`}
+                </p>
+              </div>
             )}
 
-            {oidcEnabled && localLoginEnabled && mode === "login" && (
+            {oidcEnabled && localLoginEnabled && effectiveMode === "login" && (
               <div className="flex items-center gap-3 text-xs text-muted">
                 <Separator className="flex-1" />
                 <span className="shrink-0">或使用本地账号</span>
@@ -194,7 +286,11 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
               <Form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
                 <TextField fullWidth variant="secondary" value={username} onChange={setUsername} isRequired>
                   <Label>用户名</Label>
-                  <Input autoComplete="username" autoFocus={!oidcEnabled} placeholder="输入用户名" />
+                  <Input
+                    autoComplete="username"
+                    autoFocus={!oidcEnabled}
+                    placeholder={effectiveMode === "register" ? "3–64 位字母、数字或 . _ -" : "输入用户名"}
+                  />
                 </TextField>
 
                 <TextField
@@ -207,12 +303,13 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
                 >
                   <Label>密码</Label>
                   <Input
-                    autoComplete={mode === "register" ? "new-password" : "current-password"}
-                    placeholder={mode === "register" ? "至少 8 位密码" : "输入密码"}
+                    autoComplete={effectiveMode === "register" ? "new-password" : "current-password"}
+                    placeholder={effectiveMode === "register" ? "设置至少 8 位安全密码" : "输入密码"}
                   />
+                  {effectiveMode === "register" && <Description>密码长度需为 8 至 128 位字符</Description>}
                 </TextField>
 
-                {mode === "register" && (
+                {effectiveMode === "register" && (
                   <TextField
                     fullWidth
                     variant="secondary"
@@ -222,7 +319,7 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
                     isRequired
                   >
                     <Label>确认密码</Label>
-                    <Input autoComplete="new-password" placeholder="再次输入密码" />
+                    <Input autoComplete="new-password" placeholder="再次输入以确认密码" />
                   </TextField>
                 )}
 
@@ -235,16 +332,22 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
                   </Alert>
                 )}
 
-                <Button type="submit" variant="primary" fullWidth isDisabled={submitting || ssoRedirecting} className="mt-1">
+                <Button
+                  type="submit"
+                  variant={oidcEnabled && effectiveMode === "login" ? "secondary" : "primary"}
+                  fullWidth
+                  isDisabled={submitting || ssoRedirecting}
+                  className="mt-1"
+                >
                   {submitting && <Spinner size="sm" color="current" />}
                   <span>
                     {submitting
-                      ? mode === "register"
-                        ? "正在注册..."
+                      ? effectiveMode === "register"
+                        ? "正在创建账号..."
                         : "正在登录..."
-                      : mode === "register"
+                      : effectiveMode === "register"
                         ? "创建账号并登录"
-                        : "登录"}
+                        : "本地账号登录"}
                   </span>
                 </Button>
               </Form>
@@ -256,53 +359,46 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
               </div>
             )}
           </Card.Content>
-          {localLoginEnabled && (
-            <Card.Footer className="flex items-center justify-between pt-1">
-              <Button
-                size="sm"
-                variant="ghost"
-                onPress={() => {
-                  setMode(mode === "login" ? "register" : "login");
-                  setError(null);
-                }}
-                className="px-2 text-xs text-accent"
-              >
-                {mode === "login" ? "注册新账号" : "返回账号登录"}
-              </Button>
 
-              {mode === "login" && (
-                <div className="flex items-center gap-1 text-xs text-muted">
-                  <span>演示：</span>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => {
-                      setUsername("admin");
+          {showDemoQuickFill && localLoginEnabled && effectiveMode === "login" && (
+            <Card.Footer className="flex items-center justify-between border-t border-border/50 pt-3">
+              <span className="text-xs text-muted">开发模式快捷填充</span>
+              <div className="flex items-center gap-1">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
+                    setUsername("admin");
+                    if (import.meta.env.DEV) {
                       setPassword("UmamiDev2026!");
-                      setError(null);
-                    }}
-                    className="h-7 min-w-0 px-2 text-xs font-medium text-foreground"
-                  >
-                    admin
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onPress={() => {
-                      setUsername("analyst");
+                    }
+                    setError(null);
+                  }}
+                  className="h-7 min-w-0 px-2 text-xs font-medium text-foreground"
+                >
+                  admin
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
+                    setUsername("analyst");
+                    if (import.meta.env.DEV) {
                       setPassword("UmamiAnalyst2026!");
-                      setError(null);
-                    }}
-                    className="h-7 min-w-0 px-2 text-xs font-medium text-foreground"
-                  >
-                    analyst
-                  </Button>
-                </div>
-              )}
+                    }
+                    setError(null);
+                  }}
+                  className="h-7 min-w-0 px-2 text-xs font-medium text-foreground"
+                >
+                  analyst
+                </Button>
+              </div>
             </Card.Footer>
           )}
         </Card>
-      </div>
+      </main>
+
+      <ComplianceFooter siteSettings={siteSettings} className="pb-2 pt-4" />
     </div>
   );
 }

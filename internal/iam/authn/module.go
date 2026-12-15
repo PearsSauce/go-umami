@@ -61,6 +61,7 @@ var Module = fx.Module("iam.authn",
 			provisioner authndomain.OIDCUserProvisioner,
 			signer authndomain.TokenSigner,
 			regPolicy authndomain.RegistrationPolicyReader,
+			oidcPolicy authndomain.OIDCPolicyReader,
 			client *oidc.Client,
 			cipher *oidc.FieldCipher,
 			env config.EnvConfig,
@@ -75,12 +76,13 @@ var Module = fx.Module("iam.authn",
 				client,
 				cipher,
 				authncmd.OIDCAuthConfig{
+					DemoMode:          env.IsDev(),
 					LocalLoginEnabled: env.EffectiveLocalLoginEnabled(),
 					AutoProvision:     env.TqqSSOAutoProvision,
 					AdminEmails:       env.TqqSSOAdminEmails,
 					AdminSubjects:     env.TqqSSOAdminSubjects,
 				},
-			)
+			).WithOIDCPolicy(oidcPolicy)
 		},
 		func(
 			login *authncmd.Login,

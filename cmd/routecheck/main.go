@@ -17,6 +17,7 @@ import (
 var publicProtocolPaths = map[string]bool{
 	"/v1/health/drain":                              true,
 	"/v1/iam/authn/me/providers":                    true,
+	"/v1/platform/settings/public":                  true,
 	"/api/send":                                     true,
 	"/api/batch":                true,
 	"/api/error":                                    true,

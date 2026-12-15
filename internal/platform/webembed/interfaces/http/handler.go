@@ -28,9 +28,16 @@ type embeddedBlob struct {
 // Handler 负责单二进制静态 SPA 托管、采集脚本零外网依赖直出与 /share/:slug 动态 OG 注入（规范 §2.2、§11.2）。
 type Handler struct {
 	resolveShare *webembedquery.ResolveShareMeta
+	brandReader  webembeddomain.SiteBrandReader
 	distFS       fs.FS
 	indexHTML    string
 	scripts      map[string]embeddedBlob
+}
+
+// WithSiteBrandReader 挂载动态品牌配置读取窄口，使 SPA 与公开分享页实时呈现站点名称与 Favicon。
+func (h *Handler) WithSiteBrandReader(reader webembeddomain.SiteBrandReader) *Handler {
+	h.brandReader = reader
+	return h
 }
 
 // NewHandler 使用编译期内嵌的 dist 与 scripts 文件系统构造静态宿主处理器。
@@ -137,7 +144,11 @@ func (h *Handler) ServeSharePage(c *echo.Context) error {
 	if host := strings.TrimSpace(c.Request().Host); host != "" {
 		baseURL = scheme + "://" + host
 	}
-	rendered := webembeddomain.InjectShareOGMeta(h.indexHTML, meta, baseURL)
+	var brand webembeddomain.SiteBrandMeta
+	if h.brandReader != nil {
+		brand = h.brandReader.CurrentSiteBrand()
+	}
+	rendered := webembeddomain.InjectShareOGMetaWithBrand(h.indexHTML, meta, baseURL, brand)
 
 	hdr := c.Response().Header()
 	hdr.Set("Cache-Control", "no-cache")
@@ -168,10 +179,15 @@ func (h *Handler) ServeSPAFallback(c *echo.Context) error {
 		}
 	}
 
+	rendered := h.indexHTML
+	if h.brandReader != nil {
+		rendered = webembeddomain.InjectSiteBrandMeta(rendered, h.brandReader.CurrentSiteBrand())
+	}
+
 	hdr := c.Response().Header()
 	hdr.Set("Cache-Control", "no-cache")
 	hdr.Set("X-Content-Type-Options", "nosniff")
-	return c.HTML(http.StatusOK, h.indexHTML)
+	return c.HTML(http.StatusOK, rendered)
 }
 
 func (h *Handler) serveDistFile(c *echo.Context, filePath, cacheControl string) error {

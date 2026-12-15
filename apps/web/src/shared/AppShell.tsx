@@ -3,9 +3,10 @@ import { Sidebar, useSidebar } from "@heroui-pro/react/sidebar";
 import { Avatar, Button, Kbd, ListBox, Select, Tooltip } from "@heroui/react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
-import type { SystemRole, WebsiteItem } from "./apiClient";
+import { DEFAULT_PUBLIC_SITE_SETTINGS, type PublicSiteSettings, type SystemRole, type WebsiteItem } from "./apiClient";
 import { DATE_RANGE_OPTIONS, type DateRangePreset } from "./dateRange";
 import { LAYOUT_CONTAINER_CLASS, resolveLayoutWidthTier } from "./layoutWidth";
+import { BrandLogo, ComplianceFooter } from "./SiteBrand";
 import {
   ActivityIcon,
   BoardIcon,
@@ -24,7 +25,6 @@ import {
   SearchIcon,
   SettingsIcon,
   SunIcon,
-  UmamiLogoIcon,
   UserShieldIcon,
   UsersIcon,
 } from "./icons";
@@ -54,6 +54,7 @@ export interface AppShellProps {
   avatarUrl?: string;
   userRole: SystemRole;
   dark: boolean;
+  siteSettings?: PublicSiteSettings;
   datePreset?: DateRangePreset;
   onDatePresetChange?: (preset: DateRangePreset) => void;
   onToggleDark: () => void;
@@ -102,6 +103,7 @@ function AppShellInner({
   avatarUrl,
   userRole,
   dark,
+  siteSettings = DEFAULT_PUBLIC_SITE_SETTINGS,
   datePreset,
   onDatePresetChange,
   onToggleDark,
@@ -115,6 +117,7 @@ function AppShellInner({
   const [cmdQuery, setCmdQuery] = useState("");
 
   const expanded = isMobile || isOpen;
+  const siteName = siteSettings.site_name?.trim() || "Umami";
   const layoutTier = resolveLayoutWidthTier(route);
   const inWebsite = route.section === "websites" && Boolean(route.websiteId);
   const activeWebsite = websites.find((w) => w.ID === route.websiteId) ?? null;
@@ -194,11 +197,11 @@ function AppShellInner({
             variant="ghost"
             onPress={() => go({ section: "websites" })}
             aria-label="返回网站列表"
-            className={`h-9 text-foreground ${expanded ? "gap-2 px-1.5" : "w-9 min-w-0 justify-center p-0"}`}
+            className={`h-9 min-w-0 text-foreground ${expanded ? "max-w-[180px] gap-2 px-1.5" : "w-9 justify-center p-0"}`}
           >
-            <UmamiLogoIcon className="h-5 w-5 shrink-0" />
-            <span data-sidebar="label" className="text-[17px] font-bold tracking-tight">
-              umami
+            <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
+            <span data-sidebar="label" className="truncate text-[16px] font-semibold tracking-tight">
+              {siteName}
             </span>
           </Button>
           {expanded && !isMobile && (
@@ -535,9 +538,9 @@ function AppShellInner({
       <Sidebar.Main className="bg-background text-foreground">
         <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border/70 bg-background/90 px-4 backdrop-blur-sm md:hidden">
           <Sidebar.Trigger aria-label="打开导航菜单" />
-          <div className="flex items-center gap-2 font-bold tracking-tight">
-            <UmamiLogoIcon className="h-5 w-5" />
-            <span>umami</span>
+          <div className="flex min-w-0 items-center gap-2 font-semibold tracking-tight">
+            <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
+            <span className="truncate">{siteName}</span>
           </div>
           <div className="flex items-center gap-1">
             <Button
@@ -563,9 +566,10 @@ function AppShellInner({
 
         <div
           data-layout-tier={layoutTier}
-          className={`mx-auto w-full ${LAYOUT_CONTAINER_CLASS[layoutTier]} flex-1 px-5 py-8 sm:px-8`}
+          className={`mx-auto flex w-full ${LAYOUT_CONTAINER_CLASS[layoutTier]} flex-1 flex-col px-5 py-8 sm:px-8`}
         >
-          {children}
+          <div className="flex-1">{children}</div>
+          <ComplianceFooter siteSettings={siteSettings} className="mt-12 border-t border-border/50 pt-5" />
         </div>
       </Sidebar.Main>
 

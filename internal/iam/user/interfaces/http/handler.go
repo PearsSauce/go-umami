@@ -73,9 +73,6 @@ func (h *Handler) ChangeMyPassword(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
 	}
-	if req.CurrentPassword == "" {
-		return response.FailWithData(c, apperr.New(apperr.CodeMissingField, nil), map[string]string{"field": "current_password"})
-	}
 	if req.NewPassword == "" {
 		return response.FailWithData(c, apperr.New(apperr.CodeMissingField, nil), map[string]string{"field": "new_password"})
 	}

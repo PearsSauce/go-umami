@@ -1,10 +1,20 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+)
+
+const (
+	EnvProd = "prod"
+	EnvDev  = "dev"
+
+	defaultDevIngestSalt         = "umami-dev-salt"
+	defaultDevFieldEncryptionKey = "umami-dev-field-encryption-key-change-in-prod"
 )
 
 // Source 定义运营可动态刷新配置的读取口（通则 §10.2）。
@@ -13,6 +23,7 @@ type Source[T any] func() T
 
 // EnvConfig 仅存放需要重启生效的部署期只读配置（规范 §11.1）。
 type EnvConfig struct {
+	AppEnv                  string
 	ListenAddr              string
 	DatabaseURL             string
 	DatabaseReplicaURL      string
@@ -25,6 +36,7 @@ type EnvConfig struct {
 	IPLocationURL           string
 	IPLocationTimeout       time.Duration
 	UmamiCompatAPIEnabled   bool
+	BootstrapAdminEmail     string
 	TqqSSOEnabled           bool
 	TqqSSODisplayName       string
 	TqqSSOIssuer            string
@@ -36,6 +48,44 @@ type EnvConfig struct {
 	TqqSSOAutoProvision     bool
 	TqqSSOAdminEmails       []string
 	TqqSSOAdminSubjects     []string
+}
+
+// IsDev 判定当前是否显式运行在本地开发模式（仅 APP_ENV=dev/development/local 返回 true）。
+func (c EnvConfig) IsDev() bool {
+	return normalizeAppEnv(c.AppEnv) == EnvDev
+}
+
+// IsProd 判定当前是否运行在生产安全模式（默认行为，禁用任何演示账号与开发兜底）。
+func (c EnvConfig) IsProd() bool {
+	return !c.IsDev()
+}
+
+// ValidateProductionSafety 在生产模式下强校验核心密钥已替换为非默认高熵值，防止带病启动。
+func (c EnvConfig) ValidateProductionSafety() error {
+	if c.IsDev() {
+		return nil
+	}
+	salt := strings.TrimSpace(c.IngestSalt)
+	if salt == "" || salt == defaultDevIngestSalt || strings.HasPrefix(salt, "replace-with-") || strings.HasPrefix(salt, "replace_with_") {
+		return errors.New("config: INGEST_SALT must be explicitly configured with a high-entropy secret in prod mode (or set APP_ENV=dev for local development)")
+	}
+	key := strings.TrimSpace(c.FieldEncryptionKey)
+	if key == "" || key == defaultDevFieldEncryptionKey || strings.HasPrefix(key, "replace-with-") || strings.HasPrefix(key, "replace_with_") {
+		return errors.New("config: FIELD_ENCRYPTION_KEY must be explicitly configured with a high-entropy secret in prod mode (or set APP_ENV=dev for local development)")
+	}
+	if len(key) < 16 {
+		return fmt.Errorf("config: FIELD_ENCRYPTION_KEY length (%d) must be at least 16 characters in prod mode", len(key))
+	}
+	return nil
+}
+
+func normalizeAppEnv(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "dev", "development", "local":
+		return EnvDev
+	default:
+		return EnvProd
+	}
 }
 
 // EffectiveLocalLoginEnabled 返回当前生效的本地账号口令登录开关。
@@ -116,8 +166,9 @@ func parseOIDCScopes(raw string) []string {
 	return scopes
 }
 
-// LoadEnv 从环境变量加载部署期配置。
+// LoadEnv 从环境变量加载部署期配置；APP_ENV 默认为 prod，防止生产漏配暴露开发态能力。
 func LoadEnv() EnvConfig {
+	appEnv := normalizeAppEnv(os.Getenv("APP_ENV"))
 	listen := os.Getenv("LISTEN_ADDR")
 	if listen == "" {
 		listen = ":8080"
@@ -126,13 +177,13 @@ func LoadEnv() EnvConfig {
 	if walPath == "" {
 		walPath = "./data/lane1.wal"
 	}
-	ingestSalt := os.Getenv("INGEST_SALT")
-	if ingestSalt == "" {
-		ingestSalt = "umami-dev-salt"
+	ingestSalt := strings.TrimSpace(os.Getenv("INGEST_SALT"))
+	if ingestSalt == "" && appEnv == EnvDev {
+		ingestSalt = defaultDevIngestSalt
 	}
-	fieldKey := os.Getenv("FIELD_ENCRYPTION_KEY")
-	if fieldKey == "" {
-		fieldKey = "umami-dev-field-encryption-key-change-in-prod"
+	fieldKey := strings.TrimSpace(os.Getenv("FIELD_ENCRYPTION_KEY"))
+	if fieldKey == "" && appEnv == EnvDev {
+		fieldKey = defaultDevFieldEncryptionKey
 	}
 	var origins []string
 	if raw := strings.TrimSpace(os.Getenv("CORS_ALLOWED_ORIGINS")); raw != "" {
@@ -175,6 +226,7 @@ func LoadEnv() EnvConfig {
 	ssoLocalLogin, _ := parseEnvBool("TQQ_SSO_LOCAL_LOGIN_ENABLED", true)
 	ssoAutoProvision, _ := parseEnvBool("TQQ_SSO_AUTO_PROVISION", true)
 	return EnvConfig{
+		AppEnv:                  appEnv,
 		ListenAddr:              listen,
 		DatabaseURL:             os.Getenv("DATABASE_URL"),
 		DatabaseReplicaURL:      os.Getenv("DATABASE_REPLICA_URL"),
@@ -187,6 +239,7 @@ func LoadEnv() EnvConfig {
 		IPLocationURL:           ipLocationURL,
 		IPLocationTimeout:       ipLocationTimeout,
 		UmamiCompatAPIEnabled:   compatAPIEnabled,
+		BootstrapAdminEmail:     strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_EMAIL"))),
 		TqqSSOEnabled:           ssoEnabled,
 		TqqSSODisplayName:       ssoDisplayName,
 		TqqSSOIssuer:            ssoIssuer,

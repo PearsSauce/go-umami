@@ -1,7 +1,7 @@
 import { Tabs } from "@heroui/react";
 import { useState } from "react";
 
-import type { StepUpTicketResponse, SystemRole } from "../../../shared/apiClient";
+import type { PublicSiteSettings, StepUpTicketResponse, SystemRole } from "../../../shared/apiClient";
 import { FORM_READING_MAX_WIDTH_CLASS } from "../../../shared/layoutWidth";
 import { ApiKeyManager } from "../../iam/apikey/ApiKeyManager";
 import { SecurityCenter } from "../../iam/security/SecurityCenter";
@@ -13,16 +13,23 @@ export interface SettingsPageProps {
   username: string;
   userRole: SystemRole;
   onProfileChanged?: () => void | Promise<void>;
+  onSiteSettingsSaved?: (next: PublicSiteSettings) => void;
 }
 
-export function SettingsPage({ token, username, userRole, onProfileChanged }: SettingsPageProps) {
+export function SettingsPage({
+  token,
+  username,
+  userRole,
+  onProfileChanged,
+  onSiteSettingsSaved,
+}: SettingsPageProps) {
   const [latestStepUp, setLatestStepUp] = useState<StepUpTicketResponse | null>(null);
 
   return (
     <div className={`flex w-full ${FORM_READING_MAX_WIDTH_CLASS} flex-col gap-6`}>
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">设置</h1>
-        <p className="mt-0.5 text-xs text-muted">管理个人档案、密码与双因素安全、开放 API 密钥及实例配置</p>
+        <p className="mt-0.5 text-xs text-muted">管理个人档案、密码与双因素安全、开放 API 密钥、网站品牌及实例配置</p>
       </div>
 
       <Tabs defaultSelectedKey="security" className="w-full">
@@ -38,7 +45,7 @@ export function SettingsPage({ token, username, userRole, onProfileChanged }: Se
             </Tabs.Tab>
             {userRole === "admin" && (
               <Tabs.Tab id="system">
-                系统设置
+                网站与系统设置
                 <Tabs.Indicator />
               </Tabs.Tab>
             )}
@@ -63,7 +70,11 @@ export function SettingsPage({ token, username, userRole, onProfileChanged }: Se
 
         {userRole === "admin" && (
           <Tabs.Panel id="system" className="pt-5">
-            <PlatformSettingsPanel token={token} latestStepUp={latestStepUp} />
+            <PlatformSettingsPanel
+              token={token}
+              latestStepUp={latestStepUp}
+              onSiteSettingsSaved={onSiteSettingsSaved}
+            />
           </Tabs.Panel>
         )}
       </Tabs>

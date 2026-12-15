@@ -9,25 +9,34 @@ import (
 	settingscmd "umami-go/internal/platform/settings/application/command"
 	settingsdomain "umami-go/internal/platform/settings/domain"
 	"umami-go/shared/common/apperr"
+	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/http/auth"
 	"umami-go/shared/infrastructure/http/response"
 )
 
-// Handler 注册 /v1/platform/settings/admin 管理面运行时配置端点（四层同形，规范 §2.5 & §11）。
+// Handler 注册 /v1/platform/settings/admin 管理面运行时配置端点与脱敏的公开站点元数据端点（四层同形，规范 §2.5 & §11）。
 type Handler struct {
 	store  *settingscmd.SettingsStore
 	authMW echo.MiddlewareFunc
+	env    config.EnvConfig
 }
 
-func NewHandler(store *settingscmd.SettingsStore, authMW echo.MiddlewareFunc) *Handler {
-	return &Handler{store: store, authMW: authMW}
+func NewHandler(store *settingscmd.SettingsStore, authMW echo.MiddlewareFunc, env config.EnvConfig) *Handler {
+	return &Handler{store: store, authMW: authMW, env: env}
 }
 
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
+	// public-protocol: public-site-settings
+	e.GET("/v1/platform/settings/public", h.GetPublicSiteSettings)
 	// perm: platform.settings.read
 	e.GET("/v1/platform/settings/admin", h.GetSettings, h.authMW)
 	// perm: platform.settings.write
 	e.PATCH("/v1/platform/settings/admin", h.UpdateSettings, h.authMW)
+}
+
+func (h *Handler) GetPublicSiteSettings(c *echo.Context) error {
+	cur := h.store.Source()()
+	return response.Success(c, cur.PublicView(h.env.IsDev()))
 }
 
 func (h *Handler) GetSettings(c *echo.Context) error {
@@ -42,6 +51,7 @@ func (h *Handler) GetSettings(c *echo.Context) error {
 	}
 	return response.Success(c, map[string]any{
 		"settings":                 fresh,
+		"app_env":                  h.env.AppEnv,
 		"refresh_interval_seconds": int(settingsdomain.RefreshInterval.Seconds()),
 	})
 }
@@ -52,6 +62,18 @@ type updateSettingsReq struct {
 	MaxEventsPerMinutePerSite   int      `json:"max_events_per_minute_per_site"`
 	AllowedWebhookDomains       []string `json:"allowed_webhook_domains"`
 	RequireStepUpForAdminWrites bool     `json:"require_step_up_for_admin_writes"`
+	SiteName                    *string  `json:"site_name"`
+	SiteSubtitle                *string  `json:"site_subtitle"`
+	SiteLogoURL                 *string  `json:"site_logo_url"`
+	SiteFaviconURL              *string  `json:"site_favicon_url"`
+	SiteURL                     *string  `json:"site_url"`
+	FooterCopyright             *string  `json:"footer_copyright"`
+	ICPBeian                    *string  `json:"icp_beian"`
+	PublicSecurityBeian         *string  `json:"public_security_beian"`
+	LoginNotice                 *string  `json:"login_notice"`
+	DefaultTimezone             *string  `json:"default_timezone"`
+	OIDCAutoProvision           *bool    `json:"oidc_auto_provision"`
+	OIDCDefaultRole             *string  `json:"oidc_default_role"`
 }
 
 func (h *Handler) UpdateSettings(c *echo.Context) error {
@@ -63,24 +85,77 @@ func (h *Handler) UpdateSettings(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
 	}
+	// 对可选扩展品牌/OIDC 字段执行增量合并，保证仅传基础运维字段的旧客户端不会误清空站点名称与自动建号开关。
+	cur := h.store.Source()()
+	next := settingsdomain.RuntimeSettings{
+		AllowPublicRegistration:     req.AllowPublicRegistration,
+		DefaultDataRetentionDays:    req.DefaultDataRetentionDays,
+		MaxEventsPerMinutePerSite:   req.MaxEventsPerMinutePerSite,
+		AllowedWebhookDomains:       req.AllowedWebhookDomains,
+		RequireStepUpForAdminWrites: req.RequireStepUpForAdminWrites,
+		SiteName:                    cur.SiteName,
+		SiteSubtitle:                cur.SiteSubtitle,
+		SiteLogoURL:                 cur.SiteLogoURL,
+		SiteFaviconURL:              cur.SiteFaviconURL,
+		SiteURL:                     cur.SiteURL,
+		FooterCopyright:             cur.FooterCopyright,
+		ICPBeian:                    cur.ICPBeian,
+		PublicSecurityBeian:         cur.PublicSecurityBeian,
+		LoginNotice:                 cur.LoginNotice,
+		DefaultTimezone:             cur.DefaultTimezone,
+		OIDCAutoProvision:           cur.OIDCAutoProvision,
+		OIDCDefaultRole:             cur.OIDCDefaultRole,
+	}
+	if req.SiteName != nil {
+		next.SiteName = *req.SiteName
+	}
+	if req.SiteSubtitle != nil {
+		next.SiteSubtitle = *req.SiteSubtitle
+	}
+	if req.SiteLogoURL != nil {
+		next.SiteLogoURL = *req.SiteLogoURL
+	}
+	if req.SiteFaviconURL != nil {
+		next.SiteFaviconURL = *req.SiteFaviconURL
+	}
+	if req.SiteURL != nil {
+		next.SiteURL = *req.SiteURL
+	}
+	if req.FooterCopyright != nil {
+		next.FooterCopyright = *req.FooterCopyright
+	}
+	if req.ICPBeian != nil {
+		next.ICPBeian = *req.ICPBeian
+	}
+	if req.PublicSecurityBeian != nil {
+		next.PublicSecurityBeian = *req.PublicSecurityBeian
+	}
+	if req.LoginNotice != nil {
+		next.LoginNotice = *req.LoginNotice
+	}
+	if req.DefaultTimezone != nil {
+		next.DefaultTimezone = *req.DefaultTimezone
+	}
+	if req.OIDCAutoProvision != nil {
+		next.OIDCAutoProvision = *req.OIDCAutoProvision
+	}
+	if req.OIDCDefaultRole != nil {
+		next.OIDCDefaultRole = *req.OIDCDefaultRole
+	}
+
 	updated, err := h.store.HandleUpdateSettings(c.Request().Context(), settingscmd.UpdateSettingsInput{
 		ActorID:       principal.ID,
 		ActorRole:     principal.Role,
 		ConfirmHeader: strings.TrimSpace(c.Request().Header.Get("X-Umami-Confirm")),
 		StepUpTicket:  strings.TrimSpace(c.Request().Header.Get("X-Umami-Step-Up")),
-		Settings: settingsdomain.RuntimeSettings{
-			AllowPublicRegistration:     req.AllowPublicRegistration,
-			DefaultDataRetentionDays:    req.DefaultDataRetentionDays,
-			MaxEventsPerMinutePerSite:   req.MaxEventsPerMinutePerSite,
-			AllowedWebhookDomains:       req.AllowedWebhookDomains,
-			RequireStepUpForAdminWrites: req.RequireStepUpForAdminWrites,
-		},
+		Settings:      next,
 	})
 	if err != nil {
 		return response.FailErr(c, mapError(err))
 	}
 	return response.Success(c, map[string]any{
 		"settings":                 updated,
+		"app_env":                  h.env.AppEnv,
 		"refresh_interval_seconds": int(settingsdomain.RefreshInterval.Seconds()),
 	})
 }

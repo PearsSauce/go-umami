@@ -239,15 +239,17 @@ func (uc *ManageUsers) ChangeOwnPassword(ctx context.Context, in ChangeOwnPasswo
 		return err
 	}
 
-	if strings.TrimSpace(storedHash) == "" {
-		return userdomain.ErrPasswordNotSet
+	// 已有本地口令时必须先校验当前密码；纯 SSO 建号用户首次设置本地口令允许免旧密码直接写入。
+	if strings.TrimSpace(storedHash) != "" {
+		if in.CurrentPassword == "" {
+			return userdomain.ErrCurrentPasswordWrong
+		}
+		ok, err := uc.hasher.Verify(in.CurrentPassword, storedHash)
+		if err != nil || !ok {
+			return userdomain.ErrCurrentPasswordWrong
+		}
 	}
-
-	// Argon2id 校验与新口令散列在事务外执行，避免长耗时计算占住数据库连接。
-	ok, err := uc.hasher.Verify(in.CurrentPassword, storedHash)
-	if err != nil || !ok {
-		return userdomain.ErrCurrentPasswordWrong
-	}
+	// Argon2id 散列在事务外执行，避免长耗时计算占住数据库连接。
 	newHash, err := uc.hasher.Hash(in.NewPassword)
 	if err != nil {
 		return fmt.Errorf("hash new password: %w", err)

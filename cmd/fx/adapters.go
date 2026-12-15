@@ -520,6 +520,28 @@ func (a *webembedShareReaderAdapter) FindShareMetadata(ctx context.Context, shar
 	}, nil
 }
 
+type webembedSiteBrandReaderAdapter struct {
+	source config.Source[settingsdomain.RuntimeSettings]
+}
+
+// NewWebembedSiteBrandReaderAdapter 将 platform.settings 动态站点品牌配置绑定至 platform.webembed 窄口。
+func NewWebembedSiteBrandReaderAdapter(store *settingscmd.SettingsStore) webembeddomain.SiteBrandReader {
+	return &webembedSiteBrandReaderAdapter{source: store.Source()}
+}
+
+func (a *webembedSiteBrandReaderAdapter) CurrentSiteBrand() webembeddomain.SiteBrandMeta {
+	if a.source == nil {
+		return webembeddomain.SiteBrandMeta{SiteName: "Umami"}
+	}
+	s := a.source()
+	return webembeddomain.SiteBrandMeta{
+		SiteName:       s.SiteName,
+		SiteSubtitle:   s.SiteSubtitle,
+		SiteFaviconURL: s.SiteFaviconURL,
+		SiteURL:        s.SiteURL,
+	}
+}
+
 type reportWebsiteAccessAdapter struct {
 	sites websitedomain.Repository
 	teams teamdomain.Repository
@@ -922,7 +944,7 @@ func NewOIDCUserProvisionerAdapter(users userdomain.Repository) authndomain.OIDC
 func (a *oidcUserProvisionerAdapter) ResolveOrProvisionOIDCUser(
 	ctx context.Context,
 	profile authndomain.OIDCExternalProfile,
-	allowAutoProvision, promoteToAdmin bool,
+	policy authndomain.OIDCProvisionPolicy,
 	now time.Time,
 ) (authndomain.OIDCProvisionResult, error) {
 	ident, err := a.users.FindIdentityBySubject(ctx, profile.Provider, profile.Issuer, profile.Subject)
@@ -955,7 +977,7 @@ func (a *oidcUserProvisionerAdapter) ResolveOrProvisionOIDCUser(
 		if fErr != nil {
 			return authndomain.OIDCProvisionResult{}, fErr
 		}
-		if promoteToAdmin && u.Role != userdomain.RoleAdmin {
+		if policy.PromoteToAdmin && u.Role != userdomain.RoleAdmin {
 			if rErr := a.users.UpdateUserRole(ctx, u.ID, userdomain.RoleAdmin, now); rErr != nil {
 				return authndomain.OIDCProvisionResult{}, rErr
 			}
@@ -971,7 +993,78 @@ func (a *oidcUserProvisionerAdapter) ResolveOrProvisionOIDCUser(
 	if !errors.Is(err, userdomain.ErrIdentityNotFound) {
 		return authndomain.OIDCProvisionResult{}, err
 	}
-	if !allowAutoProvision {
+
+	// 已验证邮箱自动认领：仅当上游明确返回 email_verified=true、本地恰好存在唯一同邮箱账号且尚未绑定同提供方外部主体时，
+	// 自动完成绑定并同步昵称/头像，避免已存在的 admin 或历史账号重复建号，同时杜绝未验证邮箱劫持风险。
+	if profile.EmailVerified && strings.TrimSpace(profile.Email) != "" {
+		matches, emailErr := a.users.FindByEmail(ctx, strings.TrimSpace(profile.Email))
+		if emailErr != nil {
+			return authndomain.OIDCProvisionResult{}, emailErr
+		}
+		if len(matches) == 1 {
+			candidate := matches[0]
+			existingIdents, idListErr := a.users.ListIdentitiesByUserID(ctx, candidate.ID)
+			if idListErr != nil {
+				return authndomain.OIDCProvisionResult{}, idListErr
+			}
+			alreadyLinkedSameProvider := false
+			for _, ex := range existingIdents {
+				if ex.Provider == profile.Provider {
+					alreadyLinkedSameProvider = true
+					break
+				}
+			}
+			if !alreadyLinkedSameProvider {
+				identID, idErr := userdomain.NewUserID()
+				if idErr != nil {
+					return authndomain.OIDCProvisionResult{}, idErr
+				}
+				if cErr := a.users.CreateIdentity(ctx, userdomain.UserIdentity{
+					ID:            identID,
+					UserID:        candidate.ID,
+					Provider:      profile.Provider,
+					Issuer:        profile.Issuer,
+					Subject:       profile.Subject,
+					Email:         profile.Email,
+					EmailVerified: profile.EmailVerified,
+					DisplayName:   profile.DisplayName,
+					AvatarURL:     profile.AvatarURL,
+					CreatedAt:     now,
+					UpdatedAt:     now,
+				}); cErr != nil {
+					if errors.Is(cErr, userdomain.ErrIdentityAlreadyLinked) {
+						return authndomain.OIDCProvisionResult{}, authndomain.ErrOIDCIdentityConflict
+					}
+					return authndomain.OIDCProvisionResult{}, cErr
+				}
+				if pErr := a.users.UpdateUserProfile(
+					ctx,
+					candidate.ID,
+					profile.DisplayName,
+					profile.Email,
+					profile.EmailVerified,
+					profile.AvatarURL,
+					now,
+				); pErr != nil {
+					return authndomain.OIDCProvisionResult{}, pErr
+				}
+				if policy.PromoteToAdmin && candidate.Role != userdomain.RoleAdmin {
+					if rErr := a.users.UpdateUserRole(ctx, candidate.ID, userdomain.RoleAdmin, now); rErr != nil {
+						return authndomain.OIDCProvisionResult{}, rErr
+					}
+					candidate.Role = userdomain.RoleAdmin
+				}
+				return authndomain.OIDCProvisionResult{
+					UserID:   candidate.ID,
+					Username: candidate.Username,
+					Role:     candidate.Role,
+					Disabled: candidate.Disabled,
+				}, nil
+			}
+		}
+	}
+
+	if !policy.AllowAutoProvision {
 		return authndomain.OIDCProvisionResult{}, authndomain.ErrOIDCAutoProvisionOff
 	}
 
@@ -1005,7 +1098,10 @@ func (a *oidcUserProvisionerAdapter) ResolveOrProvisionOIDCUser(
 		return authndomain.OIDCProvisionResult{}, err
 	}
 	role := userdomain.RoleUser
-	if promoteToAdmin {
+	if policy.DefaultRole == userdomain.RoleViewOnly {
+		role = userdomain.RoleViewOnly
+	}
+	if policy.PromoteToAdmin {
 		role = userdomain.RoleAdmin
 	}
 
@@ -1145,6 +1241,29 @@ func (a *authnRegistrationPolicyAdapter) AllowPublicRegistration() bool {
 		return false
 	}
 	return a.source().AllowPublicRegistration
+}
+
+type authnOIDCPolicyAdapter struct {
+	source config.Source[settingsdomain.RuntimeSettings]
+}
+
+// NewAuthnOIDCPolicyAdapter 将 platform.settings 动态 OIDC 自动建号与默认角色策略绑定至 iam.authn 窄口。
+func NewAuthnOIDCPolicyAdapter(store *settingscmd.SettingsStore) authndomain.OIDCPolicyReader {
+	return &authnOIDCPolicyAdapter{source: store.Source()}
+}
+
+func (a *authnOIDCPolicyAdapter) OIDCAutoProvision() bool {
+	if a.source == nil {
+		return true
+	}
+	return a.source().OIDCAutoProvision
+}
+
+func (a *authnOIDCPolicyAdapter) OIDCDefaultRole() string {
+	if a.source == nil {
+		return "user"
+	}
+	return a.source().OIDCDefaultRole
 }
 
 type eventRateLimitAdapter struct {

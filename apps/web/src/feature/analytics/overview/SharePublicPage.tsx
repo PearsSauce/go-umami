@@ -16,7 +16,13 @@ import {
 } from "@heroui/react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 
-import { fetchSharedOverview, type MetricItem, type SharedOverviewResponse } from "../../../shared/apiClient";
+import {
+  DEFAULT_PUBLIC_SITE_SETTINGS,
+  fetchSharedOverview,
+  type MetricItem,
+  type PublicSiteSettings,
+  type SharedOverviewResponse,
+} from "../../../shared/apiClient";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import {
   buildDateWindow,
@@ -28,8 +34,9 @@ import {
   formatShortNumber,
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
-import { CloseIcon, GlobeIcon, MoonIcon, RefreshIcon, SunIcon, UmamiLogoIcon } from "../../../shared/icons";
+import { CloseIcon, GlobeIcon, MoonIcon, RefreshIcon, SunIcon } from "../../../shared/icons";
 import { MapSkeleton, PageViewSkeleton } from "../../../shared/PageSkeletons";
+import { BrandLogo, ComplianceFooter } from "../../../shared/SiteBrand";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
 
 const VisitorGeoMap = lazy(() =>
@@ -39,6 +46,7 @@ const VisitorGeoMap = lazy(() =>
 export interface SharePublicPageProps {
   slug: string;
   dark: boolean;
+  siteSettings?: PublicSiteSettings;
   onToggleDark: () => void;
 }
 
@@ -62,7 +70,13 @@ function formatGeoRowLabel(tab: ShareGeoTab, item: MetricItem): string {
   return item.value;
 }
 
-export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPageProps) {
+export function SharePublicPage({
+  slug,
+  dark,
+  siteSettings = DEFAULT_PUBLIC_SITE_SETTINGS,
+  onToggleDark,
+}: SharePublicPageProps) {
+  const siteName = siteSettings.site_name?.trim() || "Umami";
   const [datePreset, setDatePreset] = useState<DateRangePreset>("7d");
   const [timezone, setTimezone] = useState<string>("");
   const [geoTab, setGeoTab] = useState<ShareGeoTab>("country");
@@ -109,8 +123,8 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
   }, [timezone, loadShare]);
 
   useEffect(() => {
-    document.title = data ? `${data.website.name} · 公开统计 - Umami` : "公开统计 - Umami";
-  }, [data]);
+    document.title = data ? `${data.website.name} · 公开统计 - ${siteName}` : `公开统计 - ${siteName}`;
+  }, [data, siteName]);
 
   const toggleGeoFilter = useCallback((key: ShareGeoTab, value: string) => {
     const clean = value.trim();
@@ -169,8 +183,8 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
       <header className="border-b border-border/70 bg-surface">
         <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between px-5 sm:px-8">
           <Link href="/" className="flex items-center gap-2.5 text-foreground no-underline">
-            <UmamiLogoIcon className="h-5 w-5" />
-            <span className="text-[16px] font-bold tracking-tight">umami</span>
+            <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
+            <span className="text-[16px] font-semibold tracking-tight">{siteName}</span>
           </Link>
 
           <div className="flex items-center gap-2">
@@ -502,6 +516,7 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
           </>
         ) : null}
       </main>
+      <ComplianceFooter siteSettings={siteSettings} className="mx-auto max-w-[1280px] border-t border-border/50 px-5 py-6 sm:px-8" />
     </div>
   );
 }

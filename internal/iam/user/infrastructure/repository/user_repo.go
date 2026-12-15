@@ -88,6 +88,22 @@ func (r *UserRepo) FindByUsername(ctx context.Context, username string) (userdom
 	return mapRow(row), nil
 }
 
+func (r *UserRepo) FindByEmail(ctx context.Context, email string) ([]userdomain.User, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListUsersByEmail(ctx, email)
+	if err != nil {
+		return nil, fmt.Errorf("select users by email: %w", err)
+	}
+	out := make([]userdomain.User, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapRow(row))
+	}
+	return out, nil
+}
+
 func (r *UserRepo) FindByID(ctx context.Context, id uuid.UUID) (userdomain.User, error) {
 	q, err := inTx(ctx)
 	if err != nil {

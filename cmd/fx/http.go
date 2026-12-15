@@ -22,17 +22,57 @@ var corsAllowHeaders = []string{
 	"x-umami-cache",
 }
 
-// NewEcho 创建符合控制台 2 MiB 全局请求体上限、RequestID 与统一 CORS 配置的 Echo v5 实例。
+// publicIngestCORSPaths 定义无凭据公开采集面路由集合：允许任意被统计站点跨域上报并暴露 x-umami-cache，
+// 与带 AllowCredentials 的控制台 /v1/* CORS 白名单严格隔离，防止被统计站点获得控制台凭据访问面。
+var publicIngestCORSPaths = map[string]bool{
+	"/api/send":   true,
+	"/api/batch":  true,
+	"/api/vitals": true,
+	"/api/error":  true,
+}
+
+func isPublicIngestCORSPath(reqPath string) bool {
+	return publicIngestCORSPaths[reqPath]
+}
+
+// publicIngestCORSMiddleware 为公开匿名采集面提供无凭据跨域放行与预检缓存（24h），
+// 确保任意子域或第三方站点引入 script.js 后无需重启修改 CORS_ALLOWED_ORIGINS 即可上报。
+func publicIngestCORSMiddleware() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			if !isPublicIngestCORSPath(c.Request().URL.Path) {
+				return next(c)
+			}
+			hdr := c.Response().Header()
+			hdr.Set(echo.HeaderAccessControlAllowOrigin, "*")
+			hdr.Set(echo.HeaderAccessControlAllowMethods, "POST, OPTIONS")
+			hdr.Set(echo.HeaderAccessControlAllowHeaders, "Content-Type, Accept, x-umami-cache")
+			hdr.Set(echo.HeaderAccessControlExposeHeaders, "x-umami-cache")
+			hdr.Set(echo.HeaderAccessControlMaxAge, "86400")
+			if c.Request().Method == http.MethodOptions {
+				return c.NoContent(http.StatusNoContent)
+			}
+			return next(c)
+		}
+	}
+}
+
+// NewEcho 创建符合控制台 2 MiB 全局请求体上限、RequestID 与双访问面隔离 CORS 配置的 Echo v5 实例。
 func NewEcho(env config.EnvConfig) *echo.Echo {
 	e := echo.New()
 	e.Use(middleware.RequestID())
 	e.Use(middleware.Recover())
 	e.Use(middleware.BodyLimit(2 << 20))
+	e.Use(publicIngestCORSMiddleware())
 	if len(env.CORSAllowedOrigins) > 0 {
 		e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
+			Skipper: func(c *echo.Context) bool {
+				return isPublicIngestCORSPath(c.Request().URL.Path)
+			},
 			AllowOrigins:     env.CORSAllowedOrigins,
 			AllowMethods:     []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
 			AllowHeaders:     corsAllowHeaders,
+			ExposeHeaders:    []string{echo.HeaderXRequestID},
 			AllowCredentials: true,
 		}))
 	}

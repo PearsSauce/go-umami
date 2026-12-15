@@ -71,6 +71,7 @@ services:
       redis:
         condition: service_healthy
     environment:
+      APP_ENV: "${APP_ENV:-prod}"
       LISTEN_ADDR: ":8080"
       DATABASE_URL: "postgres://${POSTGRES_USER:-umami}:${POSTGRES_PASSWORD:-umami_change_me}@timescaledb:5432/${POSTGRES_DB:-umami}?sslmode=disable"
       DATABASE_REPLICA_URL: "${DATABASE_REPLICA_URL:-}"
@@ -82,7 +83,8 @@ services:
       CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-}"
       UMAMI_COMPAT_API_ENABLED: "${UMAMI_COMPAT_API_ENABLED:-true}"
       BOOTSTRAP_ADMIN_USERNAME: "${BOOTSTRAP_ADMIN_USERNAME:-admin}"
-      BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-UmamiAdmin2026!}"
+      BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-UmamiAdmin2026}"
+      BOOTSTRAP_ADMIN_EMAIL: "${BOOTSTRAP_ADMIN_EMAIL:-}"
       BOOTSTRAP_DEMO_SEED: "${BOOTSTRAP_DEMO_SEED:-false}"
       TQQ_SSO_ENABLED: "${TQQ_SSO_ENABLED:-false}"
       TQQ_SSO_DISPLAY_NAME: "${TQQ_SSO_DISPLAY_NAME:-青桔通行证}"

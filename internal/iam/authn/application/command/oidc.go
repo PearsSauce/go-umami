@@ -25,6 +25,7 @@ const (
 
 // OIDCAuthConfig 描述 OIDC 登录与自动建号的应用层业务策略。
 type OIDCAuthConfig struct {
+	DemoMode          bool
 	LocalLoginEnabled bool
 	AutoProvision     bool
 	AdminEmails       []string
@@ -33,15 +34,17 @@ type OIDCAuthConfig struct {
 
 // OIDCProviderInfo 为登录页与设置页读取的公开提供方配置摘要（不含密钥）。
 type OIDCProviderInfo struct {
-	Enabled     bool   `json:"enabled"`
-	Provider    string `json:"provider"`
-	DisplayName string `json:"display_name"`
-	Issuer      string `json:"issuer,omitempty"`
-	StartURL    string `json:"start_url,omitempty"`
+	Enabled       bool   `json:"enabled"`
+	Provider      string `json:"provider"`
+	DisplayName   string `json:"display_name"`
+	Issuer        string `json:"issuer,omitempty"`
+	StartURL      string `json:"start_url,omitempty"`
+	AutoProvision bool   `json:"auto_provision"`
 }
 
-// AuthProvidersView 返回当前实例开放的认证方式。
+// AuthProvidersView 返回当前实例开放的认证方式与运行模式标识。
 type AuthProvidersView struct {
+	DemoMode                  bool             `json:"demo_mode"`
 	LocalLoginEnabled         bool             `json:"local_login_enabled"`
 	PublicRegistrationEnabled bool             `json:"public_registration_enabled"`
 	OIDC                      OIDCProviderInfo `json:"oidc"`
@@ -82,8 +85,10 @@ type OIDCAuth struct {
 	provisioner   authndomain.OIDCUserProvisioner
 	signer        authndomain.TokenSigner
 	regPolicy     authndomain.RegistrationPolicyReader
+	oidcPolicy    authndomain.OIDCPolicyReader
 	client        *oidc.Client
 	cipher        *oidc.FieldCipher
+	demoMode      bool
 	localLoginOn  bool
 	autoProvision bool
 	adminEmails   map[string]struct{}
@@ -126,11 +131,37 @@ func NewOIDCAuth(
 		regPolicy:     regPolicy,
 		client:        client,
 		cipher:        cipher,
+		demoMode:      cfg.DemoMode,
 		localLoginOn:  localLogin,
 		autoProvision: cfg.AutoProvision,
 		adminEmails:   emailSet,
 		adminSubjects: subSet,
 	}
+}
+
+// WithOIDCPolicy 挂载运行期动态 OIDC 自动建号与默认角色策略源。
+func (uc *OIDCAuth) WithOIDCPolicy(policy authndomain.OIDCPolicyReader) *OIDCAuth {
+	uc.oidcPolicy = policy
+	return uc
+}
+
+func (uc *OIDCAuth) effectiveAutoProvision() bool {
+	if !uc.autoProvision {
+		return false
+	}
+	if uc.oidcPolicy != nil {
+		return uc.oidcPolicy.OIDCAutoProvision()
+	}
+	return true
+}
+
+func (uc *OIDCAuth) effectiveDefaultRole() string {
+	if uc.oidcPolicy != nil {
+		if r := strings.TrimSpace(uc.oidcPolicy.OIDCDefaultRole()); r == "user" || r == "view-only" {
+			return r
+		}
+	}
+	return "user"
 }
 
 func (uc *OIDCAuth) LocalLoginEnabled() bool {
@@ -154,9 +185,10 @@ func (uc *OIDCAuth) ConfiguredRedirectURI() string {
 func (uc *OIDCAuth) Providers() AuthProvidersView {
 	regEnabled := uc.localLoginOn && uc.regPolicy != nil && uc.regPolicy.AllowPublicRegistration()
 	info := OIDCProviderInfo{
-		Enabled:     false,
-		Provider:    authndomain.OIDCProviderTqqSSO,
-		DisplayName: "青桔通行证",
+		Enabled:       false,
+		Provider:      authndomain.OIDCProviderTqqSSO,
+		DisplayName:   "青桔通行证",
+		AutoProvision: uc.effectiveAutoProvision(),
 	}
 	if uc.Enabled() {
 		info.Enabled = true
@@ -165,6 +197,7 @@ func (uc *OIDCAuth) Providers() AuthProvidersView {
 		info.StartURL = "/v1/iam/authn/me/oidc/start"
 	}
 	return AuthProvidersView{
+		DemoMode:                  uc.demoMode,
 		LocalLoginEnabled:         uc.localLoginOn,
 		PublicRegistrationEnabled: regEnabled,
 		OIDC:                      info,
@@ -434,12 +467,18 @@ func (uc *OIDCAuth) HandleCallback(ctx context.Context, in OIDCCallbackInput) (O
 	}
 	promoteToAdmin := uc.shouldPromoteAdmin(claims)
 
+	provisionPolicy := authndomain.OIDCProvisionPolicy{
+		AllowAutoProvision: uc.effectiveAutoProvision(),
+		DefaultRole:        uc.effectiveDefaultRole(),
+		PromoteToAdmin:     promoteToAdmin,
+	}
+
 	var (
 		sessionOut LoginOutput
 		auditUID   *uuid.UUID
 	)
 	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-		prov, pErr := uc.provisioner.ResolveOrProvisionOIDCUser(txCtx, profile, uc.autoProvision, promoteToAdmin, now)
+		prov, pErr := uc.provisioner.ResolveOrProvisionOIDCUser(txCtx, profile, provisionPolicy, now)
 		if pErr != nil {
 			return pErr
 		}

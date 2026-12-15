@@ -59,6 +59,12 @@ type RegistrationPolicyReader interface {
 	AllowPublicRegistration() bool
 }
 
+// OIDCPolicyReader 为 OIDC 自动建号与默认角色策略声明的动态读取窄口（通则 §1.8）。
+type OIDCPolicyReader interface {
+	OIDCAutoProvision() bool
+	OIDCDefaultRole() string
+}
+
 // PasswordHasher 抽象口令散列与等时燃烧能力（规范 §9.1）。
 type PasswordHasher interface {
 	Hash(plain string) (string, error)
@@ -156,9 +162,16 @@ type OIDCProvisionResult struct {
 	Disabled bool
 }
 
+// OIDCProvisionPolicy 封装一次 OIDC 回调解析时的动态自动建号、默认角色与管理员提权策略。
+type OIDCProvisionPolicy struct {
+	AllowAutoProvision bool
+	DefaultRole        string
+	PromoteToAdmin     bool
+}
+
 // OIDCUserProvisioner 为 iam.authn 向 iam.user 声明的 OIDC 身份解析与绑定窄口（通则 §1.8）。
 type OIDCUserProvisioner interface {
-	ResolveOrProvisionOIDCUser(ctx context.Context, profile OIDCExternalProfile, allowAutoProvision, promoteToAdmin bool, now time.Time) (OIDCProvisionResult, error)
+	ResolveOrProvisionOIDCUser(ctx context.Context, profile OIDCExternalProfile, policy OIDCProvisionPolicy, now time.Time) (OIDCProvisionResult, error)
 	LinkOIDCIdentity(ctx context.Context, userID uuid.UUID, profile OIDCExternalProfile, now time.Time) error
 }
 

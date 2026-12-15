@@ -4,11 +4,14 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import {
   broadcastAuthLogout,
   COOKIE_AUTH_TOKEN,
+  DEFAULT_PUBLIC_SITE_SETTINGS,
   fetchMyProfile,
+  fetchPublicSiteSettings,
   getActiveAccessToken,
   listWebsites,
   type LoginResponse,
   logoutSession,
+  type PublicSiteSettings,
   registerAuthLifecycle,
   setActiveAccessToken,
   type SystemRole,
@@ -213,8 +216,41 @@ export function App() {
   const [datePreset, setDatePreset] = useState<DateRangePreset>("7d");
   const [customDateRange, setCustomDateRange] = useState<CustomDateRange | null>(null);
   const [timezone, setTimezone] = useState<string>("Asia/Shanghai");
+  const [siteSettings, setSiteSettings] = useState<PublicSiteSettings>(DEFAULT_PUBLIC_SITE_SETTINGS);
   const sessionRef = useRef<StoredSession | null>(session);
   sessionRef.current = session;
+
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      try {
+        const pub = await fetchPublicSiteSettings();
+        if (!cancelled) {
+          setSiteSettings(pub);
+          if (pub.default_timezone) {
+            setTimezone((prev) => prev || pub.default_timezone);
+          }
+        }
+      } catch {
+        // 读取公开站点品牌失败时回落默认配置，不阻断页面加载。
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const favicon = siteSettings.site_favicon_url?.trim();
+    if (!favicon) return;
+    let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
+    if (!link) {
+      link = document.createElement("link");
+      link.rel = "icon";
+      document.head.appendChild(link);
+    }
+    link.href = favicon;
+  }, [siteSettings.site_favicon_url]);
 
   const windowBounds = useMemo(
     () => buildDateWindow(datePreset, timezone, new Date(), customDateRange),
@@ -389,26 +425,27 @@ export function App() {
     }
   }, [sessionPrincipalKey, shareSlug, refreshProfileAndWebsites]);
 
-  // 随路由与当前站点动态同步浏览器标签页标题，避免全站恒定显示静态名称。
+  // 随路由、当前站点与网站品牌配置动态同步浏览器标签页标题，避免全站恒定显示静态名称。
   useEffect(() => {
     if (shareSlug) return;
+    const brandName = siteSettings.site_name?.trim() || "Umami";
     if (bootstrapping) {
-      document.title = "正在恢复会话 - Umami";
+      document.title = `正在恢复会话 - ${brandName}`;
       return;
     }
     if (!session) {
-      document.title = "登录 - Umami";
+      document.title = `登录 - ${brandName}`;
       return;
     }
     if (route.section === "websites" && route.websiteId) {
       const tab = route.websiteTab ?? "overview";
       const tabTitle = WEBSITE_TAB_TITLES[tab] ?? "站点概览";
       const matchedSite = websites.find((w) => w.ID === route.websiteId);
-      document.title = matchedSite ? `${tabTitle} · ${matchedSite.Name} - Umami` : `${tabTitle} - Umami`;
+      document.title = matchedSite ? `${tabTitle} · ${matchedSite.Name} - ${brandName}` : `${tabTitle} - ${brandName}`;
       return;
     }
-    document.title = `${SECTION_TITLES[route.section] ?? "控制台"} - Umami`;
-  }, [shareSlug, bootstrapping, session, route, websites]);
+    document.title = `${SECTION_TITLES[route.section] ?? "控制台"} - ${brandName}`;
+  }, [shareSlug, bootstrapping, session, route, websites, siteSettings.site_name]);
 
   const handleLoginSuccess = (username: string, res: LoginResponse) => {
     const stored: StoredSession = {
@@ -452,7 +489,12 @@ export function App() {
     if (shareSlug) {
       return (
         <Suspense fallback={<PageFallback />}>
-          <SharePublicPage slug={shareSlug} dark={dark} onToggleDark={() => setDark((d) => !d)} />
+          <SharePublicPage
+            slug={shareSlug}
+            dark={dark}
+            siteSettings={siteSettings}
+            onToggleDark={() => setDark((d) => !d)}
+          />
         </Suspense>
       );
     }
@@ -468,7 +510,12 @@ export function App() {
     if (!session) {
       return (
         <Suspense fallback={<PageFallback />}>
-          <LoginPage dark={dark} onToggleDark={() => setDark((d) => !d)} onSuccess={handleLoginSuccess} />
+          <LoginPage
+            dark={dark}
+            siteSettings={siteSettings}
+            onToggleDark={() => setDark((d) => !d)}
+            onSuccess={handleLoginSuccess}
+          />
         </Suspense>
       );
     }
@@ -549,6 +596,7 @@ export function App() {
                 token={session.token}
                 userRole={session.role}
                 website={site}
+                siteUrl={siteSettings.site_url}
                 onWebsiteUpdated={(updated) =>
                   setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)))
                 }
@@ -643,6 +691,7 @@ export function App() {
               username={session.username}
               userRole={session.role}
               onProfileChanged={refreshProfileAndWebsites}
+              onSiteSettingsSaved={setSiteSettings}
             />
           );
         default:
@@ -651,6 +700,8 @@ export function App() {
               token={session.token}
               userRole={session.role}
               websites={websites}
+              defaultTimezone={siteSettings.default_timezone}
+              siteUrl={siteSettings.site_url}
               onRefresh={refreshWebsitesOnly}
               onWebsiteUpdated={(updated) =>
                 setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)))
@@ -673,6 +724,7 @@ export function App() {
           avatarUrl={session.avatarUrl}
           userRole={session.role}
           dark={dark}
+          siteSettings={siteSettings}
           datePreset={datePreset}
           onDatePresetChange={setDatePreset}
           onToggleDark={() => setDark((d) => !d)}

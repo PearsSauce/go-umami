@@ -128,7 +128,7 @@ func TestPhase3Security2FAStepUpAndPlatformSettingsEndToEndPG18(t *testing.T) {
 
 	settingsStore := settingscmd.NewSettingsStore(txMgr, setRepo, fxapp.NewSettingsStepUpVerifierAdapter(secRepo))
 	settingsSource := settingsStore.Source()
-	settingshttp.NewHandler(settingsStore, authMW).RegisterRoutes(e)
+	settingshttp.NewHandler(settingsStore, authMW, config.EnvConfig{AppEnv: config.EnvProd}).RegisterRoutes(e)
 
 	// 1. 建立 admin 与普通用户 regularUser。
 	passHash, err := hasher.Hash("SecPass2026!")

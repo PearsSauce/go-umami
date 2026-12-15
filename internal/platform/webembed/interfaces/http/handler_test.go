@@ -160,3 +160,67 @@ func TestEmbeddedScriptsAndImmutableAssetsAndAPI404Guard(t *testing.T) {
 		}
 	}
 }
+
+type stubBrandReader struct {
+	brand webembeddomain.SiteBrandMeta
+}
+
+func (s stubBrandReader) CurrentSiteBrand() webembeddomain.SiteBrandMeta {
+	return s.brand
+}
+
+func TestSPAAndShareInjectDynamicSiteBrandWithEscaping(t *testing.T) {
+	distFS := fstest.MapFS{
+		"index.html": &fstest.MapFile{
+			Data: []byte(`<!doctype html><html><head><title>Umami</title><link rel="icon" href="/old.ico" /></head><body><div id="root"></div></body></html>`),
+		},
+	}
+	scriptsFS := fstest.MapFS{}
+	uc := webembedquery.NewResolveShareMeta(fakeTxMgr{}, &stubShareReader{
+		items: map[string]webembeddomain.ShareMetadata{
+			"site-1": {WebsiteID: uuid.New(), Name: "主站", Domain: "example.com", ShareID: "site-1"},
+		},
+	})
+	h, err := webembedhttp.NewHandlerWithFS(uc, distFS, scriptsFS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.WithSiteBrandReader(stubBrandReader{
+		brand: webembeddomain.SiteBrandMeta{
+			SiteName:       `青桔统计 <Test>`,
+			SiteSubtitle:   `安全统计 "2026"`,
+			SiteFaviconURL: `https://tj.tqq.me/favicon.png`,
+			SiteURL:        `https://tj.tqq.me`,
+		},
+	})
+	e := echo.New()
+	h.RegisterRoutes(e)
+
+	// 1. 根路径注入转义后的站点标题、描述与自定义 Favicon。
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `<title>青桔统计 &lt;Test&gt;</title>`) {
+		t.Fatalf("expected escaped site title, got: %s", body)
+	}
+	if !strings.Contains(body, `href="https://tj.tqq.me/favicon.png"`) || strings.Contains(body, `/old.ico`) {
+		t.Fatalf("expected replaced favicon link, got: %s", body)
+	}
+	if !strings.Contains(body, `name="description" content="安全统计 &#34;2026&#34;"`) {
+		t.Fatalf("expected escaped description meta, got: %s", body)
+	}
+
+	// 2. 分享页使用规范 SiteURL 与动态品牌名生成 OG 标签。
+	recShare := httptest.NewRecorder()
+	e.ServeHTTP(recShare, httptest.NewRequest(http.MethodGet, "http://127.0.0.1/share/site-1", nil))
+	shareBody := recShare.Body.String()
+	if !strings.Contains(shareBody, `property="og:url" content="https://tj.tqq.me/share/site-1"`) {
+		t.Fatalf("expected canonical SiteURL in og:url, got: %s", shareBody)
+	}
+	if !strings.Contains(shareBody, `property="og:site_name" content="青桔统计 &lt;Test&gt;"`) {
+		t.Fatalf("expected escaped og:site_name, got: %s", shareBody)
+	}
+}

@@ -331,6 +331,47 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]IamUser
 	return items, nil
 }
 
+const listUsersByEmail = `-- name: ListUsersByEmail :many
+SELECT
+    id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url
+FROM iam_users
+WHERE LOWER(email) = LOWER($1)
+ORDER BY created_at ASC
+LIMIT 2
+`
+
+func (q *Queries) ListUsersByEmail(ctx context.Context, lower string) ([]IamUser, error) {
+	rows, err := q.db.Query(ctx, listUsersByEmail, lower)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IamUser{}
+	for rows.Next() {
+		var i IamUser
+		if err := rows.Scan(
+			&i.ID,
+			&i.Username,
+			&i.PasswordHash,
+			&i.Role,
+			&i.Disabled,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.DisplayName,
+			&i.Email,
+			&i.EmailVerified,
+			&i.AvatarUrl,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsersByIDs = `-- name: ListUsersByIDs :many
 SELECT
     id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url

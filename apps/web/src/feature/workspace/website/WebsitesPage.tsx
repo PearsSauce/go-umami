@@ -47,6 +47,8 @@ export interface WebsitesPageProps {
   token: string;
   userRole: SystemRole;
   websites: WebsiteItem[];
+  defaultTimezone?: string;
+  siteUrl?: string;
   onRefresh: () => Promise<void>;
   onWebsiteUpdated: (updated: WebsiteItem) => void;
   onOpenWebsite: (websiteId: string, tab?: "overview" | "settings") => void;
@@ -99,6 +101,8 @@ export function WebsitesPage({
   token,
   userRole,
   websites,
+  defaultTimezone = "Asia/Shanghai",
+  siteUrl = "",
   onRefresh,
   onWebsiteUpdated,
   onOpenWebsite,
@@ -110,7 +114,13 @@ export function WebsitesPage({
 
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
-  const [timezone, setTimezone] = useState("Asia/Shanghai");
+  const [timezone, setTimezone] = useState(defaultTimezone || "Asia/Shanghai");
+
+  useEffect(() => {
+    if (!createOpen && !editingSite && defaultTimezone) {
+      setTimezone(defaultTimezone);
+    }
+  }, [createOpen, editingSite, defaultTimezone]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -273,8 +283,10 @@ export function WebsitesPage({
     }
   };
 
-  const buildTrackingScript = (site: WebsiteItem) =>
-    `<script defer src="${window.location.origin}/script.js" data-website-id="${site.ID}"></script>`;
+  const buildTrackingScript = (site: WebsiteItem) => {
+    const base = (siteUrl || window.location.origin).replace(/\/+$/, "");
+    return `<script defer src="${base}/script.js" data-website-id="${site.ID}"></script>`;
+  };
 
   return (
     <div className="flex flex-col gap-6">

@@ -112,8 +112,12 @@ export function ProfilePasswordCard({ token, username, role, onProfileChanged }:
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!currentPassword || !newPassword) {
-      setError("请输入当前密码与新密码");
+    if (hasLocalPassword && !currentPassword) {
+      setError("请输入当前密码");
+      return;
+    }
+    if (!newPassword) {
+      setError("请输入新密码");
       return;
     }
     if (newPassword.length < 8) {
@@ -127,17 +131,23 @@ export function ProfilePasswordCard({ token, username, role, onProfileChanged }:
     setBusy(true);
     try {
       await changeMyPassword(token, {
-        current_password: currentPassword,
+        current_password: hasLocalPassword ? currentPassword : "",
         new_password: newPassword,
       });
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      toast.success("密码已更新", {
-        description: "其余已登录设备会话已自动下线。",
+      toast.success(hasLocalPassword ? "密码已更新" : "本地登录密码已设置", {
+        description: hasLocalPassword
+          ? "其余已登录设备会话已自动下线。"
+          : "现在除青桔通行证外，也可使用用户名与该密码本地登录。",
       });
+      if (!hasLocalPassword) {
+        await loadAccountState();
+        await onProfileChanged?.();
+      }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "修改密码失败");
+      setError(err instanceof Error ? err.message : hasLocalPassword ? "修改密码失败" : "设置本地密码失败");
     } finally {
       setBusy(false);
     }
@@ -376,28 +386,73 @@ export function ProfilePasswordCard({ token, username, role, onProfileChanged }:
               </div>
             </Form>
           ) : (
-            <Alert status="accent">
-              <Alert.Indicator />
-              <Alert.Content className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <Alert.Title>当前账号由 {oidcName} 托管认证凭据</Alert.Title>
-                  <Alert.Description>
-                    如需修改登录密码、管理通行密钥或查看全站会话，请前往 {oidcName} 账号中心操作。
-                  </Alert.Description>
-                </div>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  className="shrink-0"
-                  onPress={() => {
-                    window.open(oidcIssuer, "_blank", "noopener,noreferrer");
-                  }}
-                >
-                  <span>前往账号中心</span>
-                  <ExternalLinkIcon className="h-3.5 w-3.5" />
-                </Button>
-              </Alert.Content>
-            </Alert>
+            <div className="flex flex-col gap-4">
+              <Alert status="accent">
+                <Alert.Indicator />
+                <Alert.Content className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <Alert.Title>当前账号由 {oidcName} 托管认证凭据</Alert.Title>
+                    <Alert.Description>
+                      你可前往 {oidcName} 账号中心管理主凭据，或在下方按需设置一个本地备用登录密码。
+                    </Alert.Description>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="shrink-0"
+                    onPress={() => {
+                      window.open(oidcIssuer, "_blank", "noopener,noreferrer");
+                    }}
+                  >
+                    <span>前往账号中心</span>
+                    <ExternalLinkIcon className="h-3.5 w-3.5" />
+                  </Button>
+                </Alert.Content>
+              </Alert>
+
+              {localLoginEnabled && (
+                <Form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                    <TextField
+                      fullWidth
+                      variant="secondary"
+                      type="password"
+                      value={newPassword}
+                      onChange={setNewPassword}
+                    >
+                      <Label>设置本地备用密码（可选）</Label>
+                      <Input autoComplete="new-password" placeholder="至少 8 位字符" />
+                    </TextField>
+                    <TextField
+                      fullWidth
+                      variant="secondary"
+                      type="password"
+                      value={confirmPassword}
+                      onChange={setConfirmPassword}
+                    >
+                      <Label>确认本地密码</Label>
+                      <Input autoComplete="new-password" placeholder="再次输入以确认" />
+                    </TextField>
+                  </div>
+
+                  {error && (
+                    <Alert status="danger">
+                      <Alert.Indicator />
+                      <Alert.Content>
+                        <Alert.Description>{error}</Alert.Description>
+                      </Alert.Content>
+                    </Alert>
+                  )}
+
+                  <div className="flex justify-end">
+                    <Button type="submit" size="sm" variant="secondary" isDisabled={busy}>
+                      {busy && <Spinner size="sm" color="current" />}
+                      <span>{busy ? "保存中..." : "设置本地密码"}</span>
+                    </Button>
+                  </div>
+                </Form>
+              )}
+            </div>
           )}
         </Card.Content>
       </Card>

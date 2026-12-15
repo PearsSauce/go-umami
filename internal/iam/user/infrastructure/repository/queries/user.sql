@@ -11,6 +11,14 @@ SELECT
 FROM iam_users
 WHERE username = $1;
 
+-- name: ListUsersByEmail :many
+SELECT
+    id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url
+FROM iam_users
+WHERE LOWER(email) = LOWER($1)
+ORDER BY created_at ASC
+LIMIT 2;
+
 -- name: GetUserByID :one
 SELECT
     id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url

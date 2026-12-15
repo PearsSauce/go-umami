@@ -31,6 +31,7 @@ import (
 	workspacewebsite "umami-go/internal/workspace/website"
 	websitedomain "umami-go/internal/workspace/website/domain"
 	"umami-go/shared/common/idgen"
+	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -66,8 +67,10 @@ func RunStartupMigrations(pools *dbPools) error {
 	return nil
 }
 
-// BootstrapAdminAndDemo 按环境变量幂等初始化首任管理员及可选演示站点数据（仅在显式配置时生效）。
+// BootstrapAdminAndDemo 按环境变量幂等初始化首任管理员及可选演示站点数据。
+// 生产模式（APP_ENV=prod，默认）强校核心密钥并彻底禁用任何演示账号与演示站点引导。
 func BootstrapAdminAndDemo(
+	env config.EnvConfig,
 	txMgr database.TransactionManager,
 	users userdomain.Repository,
 	sites websitedomain.Repository,
@@ -75,8 +78,14 @@ func BootstrapAdminAndDemo(
 	flusher *eventcmd.FlushEvents,
 	rollupUC *rollupcmd.AdvanceWatermarks,
 ) error {
+	if err := env.ValidateProductionSafety(); err != nil {
+		return err
+	}
+	slog.Info("runtime environment initialized", "app_env", env.AppEnv)
+
 	username := strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_USERNAME"))
 	password := os.Getenv("BOOTSTRAP_ADMIN_PASSWORD")
+	adminEmail := strings.ToLower(strings.TrimSpace(env.BootstrapAdminEmail))
 	if username == "" || password == "" {
 		return nil
 	}
@@ -90,6 +99,12 @@ func BootstrapAdminAndDemo(
 		existing, err := users.FindByUsername(txCtx, username)
 		if err == nil {
 			adminID = existing.ID
+			// 幂等补齐首任管理员邮箱（仅原邮箱为空时写入），便于青桔通行证首次登录按已验证邮箱无缝认领。
+			if adminEmail != "" && strings.TrimSpace(existing.Email) == "" {
+				if pErr := users.UpdateUserProfile(txCtx, existing.ID, "", adminEmail, true, "", time.Now().UTC()); pErr != nil {
+					return pErr
+				}
+			}
 			return nil
 		}
 		if !errors.Is(err, userdomain.ErrUserNotFound) {
@@ -107,12 +122,14 @@ func BootstrapAdminAndDemo(
 		adminID = newID
 		createdAdmin = true
 		return users.Create(txCtx, userdomain.User{
-			ID:           adminID,
-			Username:     username,
-			PasswordHash: passHash,
-			Role:         "admin",
-			CreatedAt:    now,
-			UpdatedAt:    now,
+			ID:            adminID,
+			Username:      username,
+			PasswordHash:  passHash,
+			Role:          "admin",
+			Email:         adminEmail,
+			EmailVerified: adminEmail != "",
+			CreatedAt:     now,
+			UpdatedAt:     now,
 		})
 	}); err != nil {
 		return err
@@ -121,6 +138,12 @@ func BootstrapAdminAndDemo(
 		slog.Info("bootstrap admin user created", "username", username)
 	}
 
+	if env.IsProd() {
+		if os.Getenv("BOOTSTRAP_DEMO_SEED") == "true" {
+			slog.Warn("ignoring BOOTSTRAP_DEMO_SEED in prod mode")
+		}
+		return nil
+	}
 	if os.Getenv("BOOTSTRAP_DEMO_SEED") != "true" {
 		return nil
 	}

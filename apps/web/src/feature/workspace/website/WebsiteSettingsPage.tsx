@@ -38,6 +38,7 @@ export interface WebsiteSettingsPageProps {
   token: string;
   userRole: SystemRole;
   website: WebsiteItem;
+  siteUrl?: string;
   onWebsiteUpdated: (updated: WebsiteItem) => void;
   onWebsiteDeleted: (websiteId: string) => void;
 }
@@ -46,6 +47,7 @@ export function WebsiteSettingsPage({
   token,
   userRole,
   website,
+  siteUrl = "",
   onWebsiteUpdated,
   onWebsiteDeleted,
 }: WebsiteSettingsPageProps) {
@@ -90,7 +92,7 @@ export function WebsiteSettingsPage({
     normalizedDomain !== website.Domain ||
     reportTimezone !== (website.ReportTimezone || "UTC");
 
-  const origin = window.location.origin;
+  const origin = (siteUrl || window.location.origin).replace(/\/+$/, "");
   const baseScript = `<script defer src="${origin}/script.js" data-website-id="${website.ID}"></script>`;
   const shareUrl = website.ShareID ? `${origin}/share/${website.ShareID}` : "";
 

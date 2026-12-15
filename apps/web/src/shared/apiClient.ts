@@ -41,13 +41,43 @@ export interface OIDCProviderInfo {
   display_name: string;
   issuer?: string;
   start_url?: string;
+  auto_provision?: boolean;
 }
 
 export interface AuthProvidersResponse {
+  demo_mode?: boolean;
   local_login_enabled: boolean;
   public_registration_enabled: boolean;
   oidc: OIDCProviderInfo;
 }
+
+export interface PublicSiteSettings {
+  site_name: string;
+  site_subtitle: string;
+  site_logo_url: string;
+  site_favicon_url: string;
+  site_url: string;
+  footer_copyright: string;
+  icp_beian: string;
+  public_security_beian: string;
+  login_notice: string;
+  default_timezone: string;
+  demo_mode: boolean;
+}
+
+export const DEFAULT_PUBLIC_SITE_SETTINGS: PublicSiteSettings = {
+  site_name: "Umami",
+  site_subtitle: "",
+  site_logo_url: "",
+  site_favicon_url: "",
+  site_url: "",
+  footer_copyright: "",
+  icp_beian: "",
+  public_security_beian: "",
+  login_notice: "",
+  default_timezone: "Asia/Shanghai",
+  demo_mode: false,
+};
 
 export interface LoginResponse {
   access_token: string;
@@ -508,11 +538,24 @@ export interface PlatformRuntimeSettings {
   max_events_per_minute_per_site: number;
   allowed_webhook_domains: string[];
   require_step_up_for_admin_writes: boolean;
+  site_name: string;
+  site_subtitle: string;
+  site_logo_url: string;
+  site_favicon_url: string;
+  site_url: string;
+  footer_copyright: string;
+  icp_beian: string;
+  public_security_beian: string;
+  login_notice: string;
+  default_timezone: string;
+  oidc_auto_provision: boolean;
+  oidc_default_role: "user" | "view-only";
   updated_at?: string;
 }
 
 export interface PlatformSettingsResponse {
   settings: PlatformRuntimeSettings;
+  app_env?: string;
   refresh_interval_seconds: number;
 }
 
@@ -522,6 +565,7 @@ export const COOKIE_AUTH_TOKEN = "__cookie__";
 const AUTH_BROADCAST_CHANNEL = "umami_auth_sync";
 const AUTH_REFRESH_LOCK_NAME = "umami_auth_refresh_lock";
 const AUTH_SURFACE_PATHS = new Set([
+  "/v1/platform/settings/public",
   "/v1/iam/authn/me/providers",
   "/v1/iam/authn/me/login",
   "/v1/iam/authn/me/register",
@@ -703,6 +747,10 @@ async function requestJson<T>(url: string, init: RequestInit = {}, token?: strin
 
 export function fetchAuthProviders(): Promise<AuthProvidersResponse> {
   return requestJson<AuthProvidersResponse>("/v1/iam/authn/me/providers");
+}
+
+export function fetchPublicSiteSettings(): Promise<PublicSiteSettings> {
+  return requestJson<PublicSiteSettings>("/v1/platform/settings/public");
 }
 
 export function startOIDCLink(token: string, returnTo = "/settings"): Promise<{ authorize_url: string }> {

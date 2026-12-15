@@ -264,6 +264,7 @@ type SessionRevoker interface {
 type Repository interface {
 	Create(ctx context.Context, u User) error
 	FindByUsername(ctx context.Context, username string) (User, error)
+	FindByEmail(ctx context.Context, email string) ([]User, error)
 	FindByID(ctx context.Context, id uuid.UUID) (User, error)
 	FindByIDs(ctx context.Context, ids []uuid.UUID) ([]User, error)
 	List(ctx context.Context, search string, limit, offset int32) ([]User, int64, error)
