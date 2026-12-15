@@ -1,0 +1,100 @@
+# CNB CI/CD 流水线配置
+# 策略：前端预构建产物同步至 internal/platform/webembed/assets 后随仓库提交，CI 跳过前端构建；
+# 仅变更 apps/web 或 packages/tracker 源码（未同步产物与后端）时自动跳过流水线。
+
+.backend-watch-paths: &backend-watch-paths
+  - go.mod
+  - go.sum
+  - Dockerfile
+  - .cnb.yml
+  - api/**
+  - cmd/**
+  - internal/**
+  - shared/**
+
+.go-cache-docker: &go-cache-docker
+  docker:
+    volumes:
+      - /root/go/pkg/mod
+      - /root/.cache/go-build
+
+.check-backend-stage: &check-backend-stage
+  name: check-sql-and-backend
+  image: golang:1.27-bookworm
+  env:
+    GOPROXY: https://goproxy.cn,direct
+  script: |
+    set -euo pipefail
+    # 1. 校验预构建前端与采集脚本已就位
+    test -f internal/platform/webembed/assets/dist/index.html
+    test -f internal/platform/webembed/assets/scripts/script.js
+
+    # 2. SQL 规范扫描：禁止非测试代码出现 SELECT *
+    if grep -rnE 'SELECT[[:space:]]+\*' internal/ shared/ --include='*.go' --include='*.sql' | grep -v '_test\.go'; then
+      echo "SQL_SCAN_FAIL: detected forbidden SELECT * query"
+      exit 1
+    fi
+
+    # 3. Go 静态检查、四大构建期校验与单元测试
+    go vet ./...
+    go run ./cmd/ddlcheck
+    go run ./cmd/routecheck
+    go run ./cmd/proccheck
+    go run ./cmd/txcheck
+    go test ./shared/... ./internal/... ./cmd/...
+
+# 主分支推送：执行 SQL/后端检查并构建推送 go-umami 镜像（仅改前端源码自动跳过）
+main:
+  push:
+    - name: check-and-build-go-umami
+      <<: *go-cache-docker
+      services:
+        - docker
+      ifModify: *backend-watch-paths
+      env:
+        IMAGE_NAME: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
+      stages:
+        - *check-backend-stage
+        - name: build-and-push-go-umami
+          script: |
+            set -euo pipefail
+            docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
+            docker build \
+              --build-arg GOPROXY=https://goproxy.cn,direct \
+              -t "${IMAGE_NAME}:${CNB_COMMIT_SHORT}" \
+              -t "${IMAGE_NAME}:latest" \
+              .
+            docker push "${IMAGE_NAME}:${CNB_COMMIT_SHORT}"
+            docker push "${IMAGE_NAME}:latest"
+
+# Pull Request：仅执行 SQL 与后端检查，不推送镜像
+"**":
+  pull_request:
+    - name: pr-check-backend
+      <<: *go-cache-docker
+      ifModify: *backend-watch-paths
+      stages:
+        - *check-backend-stage
+
+# Tag 发版：执行检查并按 Tag 号发布 go-umami 镜像
+"$":
+  tag_push:
+    - name: release-go-umami
+      <<: *go-cache-docker
+      services:
+        - docker
+      env:
+        IMAGE_NAME: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
+      stages:
+        - *check-backend-stage
+        - name: release-push-go-umami
+          script: |
+            set -euo pipefail
+            docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
+            docker build \
+              --build-arg GOPROXY=https://goproxy.cn,direct \
+              -t "${IMAGE_NAME}:${CNB_BRANCH}" \
+              -t "${IMAGE_NAME}:latest" \
+              .
+            docker push "${IMAGE_NAME}:${CNB_BRANCH}"
+            docker push "${IMAGE_NAME}:latest"

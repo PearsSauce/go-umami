@@ -3,12 +3,9 @@
 bin/
 data/
 node_modules/
-apps/web/dist/
-apps/web/node_modules/
-packages/tracker/dist/
-internal/platform/webembed/assets/dist/*
-!internal/platform/webembed/assets/dist/.gitkeep
-internal/platform/webembed/assets/scripts/*.js
+apps/
+packages/
+tests/
 bench/
 doc/
 docs/

@@ -1,0 +1,1 @@
+var e={standard:`max-w-[1280px]`,workbench:`max-w-[1440px]`},t=`max-w-[960px]`;function n(e){return e.section===`boards`?`workbench`:e.section===`websites`&&e.websiteId?e.websiteTab===`segments`?`standard`:`workbench`:`standard`}export{e as n,n as r,t};

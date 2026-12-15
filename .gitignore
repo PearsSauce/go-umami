@@ -5,14 +5,10 @@
 *.out
 coverage.txt
 
-# Frontend / Bun / Vite
+# Frontend / Bun / Vite (local intermediate outputs; prebuilt webembed assets are tracked for CI/Docker)
 node_modules/
 apps/web/dist/
 packages/tracker/dist/
-internal/platform/webembed/assets/dist/*
-!internal/platform/webembed/assets/dist/.gitkeep
-internal/platform/webembed/assets/scripts/*
-!internal/platform/webembed/assets/scripts/.gitkeep
 .vite/
 *.tsbuildinfo
 

@@ -1,34 +1,17 @@
 # syntax=docker/dockerfile:1.7
-# 生产多阶段构建：遵循 docs/standards/服务端开发规范-1.0.md §10.1–§10.2。
-# 1. 前端与采集脚本锁定 oven/bun:1.4-debian 构建并执行体积与单测门禁；
-# 2. Go 阶段内置全部四大纯静态构建期自检（ddlcheck/routecheck/proccheck/txcheck）；
-# 3. 生产运行镜像零 Bun / 零 Node 依赖，仅携带单二进制 umami-server 与离线迁移工具 umami-migrate。
+# 生产两阶段构建：直接内嵌仓库中已构建同步的前端产物（internal/platform/webembed/assets），跳过容器内前端构建。
+# 1. Go 阶段校验内嵌前端产物存在性并编译静态 Linux 单二进制 umami-server 与离线迁移工具 umami-migrate；
+# 2. 生产运行镜像零 Bun / 零 Node 依赖，以非 root 用户运行。
 
-ARG BUN_IMAGE=oven/bun:1.4-debian
 ARG GO_IMAGE=golang:1.27-bookworm
+ARG GOPROXY=https://proxy.golang.org,direct
 
-# ---------- Stage 1: 前端 SPA 与采集脚本构建（Bun + Vite 8） ----------
-FROM ${BUN_IMAGE} AS frontend-builder
-WORKDIR /src
-
-COPY package.json bun.lock ./
-COPY apps/web/package.json ./apps/web/package.json
-COPY packages/tracker/package.json ./packages/tracker/package.json
-RUN bun install --frozen-lockfile
-
-COPY packages ./packages
-COPY apps/web ./apps/web
-
-RUN bun run --cwd packages/tracker build \
- && bun run --cwd packages/tracker check:size \
- && bun run --cwd packages/tracker test \
- && (cd apps/web && bunx tsc --noEmit) \
- && bun run --cwd apps/web build \
- && bun run --cwd apps/web test
-
-# ---------- Stage 2: Go 静态自检、单测与单二进制编译 ----------
+# ---------- Stage 1: Go 单二进制与迁移 CLI 编译 ----------
 FROM ${GO_IMAGE} AS backend-builder
 WORKDIR /src
+
+ARG GOPROXY
+ENV GOPROXY=${GOPROXY}
 
 COPY go.mod go.sum ./
 RUN go mod download
@@ -38,25 +21,14 @@ COPY cmd ./cmd
 COPY internal ./internal
 COPY shared ./shared
 
-# 将 Stage 1 产出的 SPA 与采集脚本注入 embed.FS 静态宿主目录。
-RUN mkdir -p internal/platform/webembed/assets/dist internal/platform/webembed/assets/scripts \
- && find internal/platform/webembed/assets/dist -mindepth 1 ! -name '.gitkeep' -delete
-COPY --from=frontend-builder /src/apps/web/dist/ ./internal/platform/webembed/assets/dist/
-COPY --from=frontend-builder /src/packages/tracker/dist/script.js ./internal/platform/webembed/assets/scripts/script.js
-
-# 构建期强制运行四大静态自检、SELECT * 扫描与领域单测（任一失败中止出包）。
-RUN ! grep -rnE 'SELECT[[:space:]]+\*' internal/ shared/ --include='*.go' --include='*.sql' | grep -v '_test\.go' \
- && go vet ./... \
- && go run ./cmd/ddlcheck \
- && go run ./cmd/routecheck \
- && go run ./cmd/proccheck \
- && go run ./cmd/txcheck \
- && go test ./shared/... ./internal/... ./cmd/...
+# 校验预构建的前端 SPA 与采集脚本已同步至 embed.FS 目录。
+RUN test -f internal/platform/webembed/assets/dist/index.html \
+ && test -f internal/platform/webembed/assets/scripts/script.js
 
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/umami-server ./cmd/server \
  && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/umami-migrate ./cmd/migrate-umami
 
-# ---------- Stage 3: 最小生产运行镜像（零 Bun / 零 Node） ----------
+# ---------- Stage 2: 最小生产运行镜像（零 Bun / 零 Node） ----------
 FROM debian:bookworm-slim AS runtime
 
 RUN apt-get update \
