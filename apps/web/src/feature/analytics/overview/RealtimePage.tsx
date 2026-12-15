@@ -7,13 +7,12 @@ import {
   Card,
   Chip,
   EmptyState,
-  Label,
   ProgressBar,
   Spinner,
   Switch,
   Tooltip,
 } from "@heroui/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   type ActiveVisitorsResponse,
@@ -22,20 +21,53 @@ import {
   fetchOverviewEvents,
   fetchOverviewMetrics,
   type MetricItem,
+  type OverviewFilterParams,
   type WebsiteItem,
 } from "../../../shared/apiClient";
+import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import { buildDateWindow, formatExactNumber, formatRelativeTime } from "../../../shared/dateRange";
-import { RefreshIcon } from "../../../shared/icons";
+import { CloseIcon, RefreshIcon } from "../../../shared/icons";
+
+const VisitorGeoMap = lazy(() =>
+  import("../../../shared/VisitorGeoMap").then((m) => ({ default: m.VisitorGeoMap })),
+);
 
 export interface RealtimePageProps {
   token: string;
   website: WebsiteItem;
 }
 
+type RealtimeGeoFilterKey = "country" | "region" | "city";
+
+function formatEventLocation(ev: EventDetailItem): string {
+  const countryCode = ev.country?.trim().toUpperCase() ?? "";
+  const countryGeo = countryCode ? lookupCountryByAlpha2(countryCode) : null;
+  const countryName = countryGeo?.name ?? countryCode;
+  const region = ev.region?.trim() ?? "";
+  const city = ev.city?.trim() ?? "";
+
+  if (countryCode === "CN") {
+    if (region && city && region !== city) return `${region} · ${city}`;
+    if (city) return city;
+    if (region) return region;
+    return "中国";
+  }
+
+  const parts: string[] = [];
+  if (countryName) parts.push(countryName);
+  if (region && region !== countryName) parts.push(region);
+  if (city && city !== region) parts.push(city);
+  return parts.join(" · ");
+}
+
 export function RealtimePage({ token, website }: RealtimePageProps) {
   const [active, setActive] = useState<ActiveVisitorsResponse | null>(null);
   const [events, setEvents] = useState<EventDetailItem[]>([]);
   const [topPages, setTopPages] = useState<MetricItem[]>([]);
+  const [countryItems, setCountryItems] = useState<MetricItem[]>([]);
+  const [regionItems, setRegionItems] = useState<MetricItem[]>([]);
+  const [cityItems, setCityItems] = useState<MetricItem[]>([]);
+  const [geoFilters, setGeoFilters] = useState<Pick<OverviewFilterParams, RealtimeGeoFilterKey>>({});
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -45,20 +77,26 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
     setError(null);
     try {
       const win = buildDateWindow("24h", website.ReportTimezone || "Asia/Shanghai");
-      const [act, evs, pages] = await Promise.all([
+      const [act, evs, pages, countries, regions, cities] = await Promise.all([
         fetchActiveVisitors(token, website.ID),
-        fetchOverviewEvents(token, website.ID, { ...win, limit: 30 }),
-        fetchOverviewMetrics(token, website.ID, { ...win, dimension: "url_path", limit: 10 }),
+        fetchOverviewEvents(token, website.ID, { ...win, limit: 30, filters: geoFilters }),
+        fetchOverviewMetrics(token, website.ID, { ...win, dimension: "url_path", limit: 10, filters: geoFilters }),
+        fetchOverviewMetrics(token, website.ID, { ...win, dimension: "country", limit: 60 }),
+        fetchOverviewMetrics(token, website.ID, { ...win, dimension: "region", limit: 80 }),
+        fetchOverviewMetrics(token, website.ID, { ...win, dimension: "city", limit: 80 }),
       ]);
       setActive(act);
       setEvents(evs.items);
       setTopPages(pages.items);
+      setCountryItems(countries.items);
+      setRegionItems(regions.items);
+      setCityItems(cities.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载实时数据失败");
     } finally {
       setLoading(false);
     }
-  }, [token, website.ID]);
+  }, [token, website.ID, website.ReportTimezone, geoFilters]);
 
   useEffect(() => {
     void load();
@@ -70,24 +108,62 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
     return () => window.clearInterval(id);
   }, [autoRefresh, load]);
 
+  const toggleGeoFilter = useCallback((key: RealtimeGeoFilterKey, value: string) => {
+    const clean = value.trim();
+    if (!clean || clean === "(direct)") return;
+    setGeoFilters((prev) => {
+      if (prev[key] === clean) {
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { [key]: clean };
+    });
+  }, []);
+
+  const clearGeoFilters = useCallback(() => setGeoFilters({}), []);
+
   const pageviews24h = useMemo(() => events.filter((e) => e.event_type === 1).length, [events]);
   const customEvents24h = useMemo(() => events.filter((e) => e.event_type !== 1).length, [events]);
   const maxPageVisitors = Math.max(1, ...topPages.map((p) => p.visitors));
+  const geoTotalVisitors = useMemo(
+    () => Math.max(1, countryItems.reduce((acc, c) => acc + c.visitors, 0) || (active?.visitors ?? 1)),
+    [countryItems, active?.visitors],
+  );
+
+  const activeFilterEntries = useMemo(() => {
+    const entries: { key: RealtimeGeoFilterKey; label: string; value: string }[] = [];
+    if (geoFilters.country) {
+      const geo = lookupCountryByAlpha2(geoFilters.country);
+      entries.push({
+        key: "country",
+        label: "国家 / 地区",
+        value: geo ? `${geo.name} (${geo.code})` : geoFilters.country,
+      });
+    }
+    if (geoFilters.region) {
+      entries.push({ key: "region", label: "省 / 州", value: geoFilters.region });
+    }
+    if (geoFilters.city) {
+      entries.push({ key: "city", label: "城市", value: geoFilters.city });
+    }
+    return entries;
+  }, [geoFilters]);
 
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">实时</h1>
-          <p className="mt-0.5 text-xs text-muted">{website.Name} · 近 30 分钟实时在线与最新访问流</p>
+          <p className="mt-0.5 text-xs text-muted">{website.Name} · 近 30 分钟实时在线、24 小时 3D 航线与最新访问流</p>
         </div>
         <div className="flex items-center gap-3">
           <Switch isSelected={autoRefresh} onChange={setAutoRefresh} size="sm">
-            <Switch.Content className="flex items-center gap-2">
+            <Switch.Content className="flex items-center gap-2 text-xs text-muted">
               <Switch.Control>
                 <Switch.Thumb />
               </Switch.Control>
-              <Label className="text-xs text-muted">自动刷新</Label>
+              自动刷新
             </Switch.Content>
           </Switch>
 
@@ -154,16 +230,64 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
         </KPI>
       </KPIGroup>
 
+      {activeFilterEntries.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs text-muted">实时流地理筛选：</span>
+          {activeFilterEntries.map((entry) => (
+            <Chip key={entry.key} size="sm" variant="soft" color="warning">
+              <Chip.Label>
+                {entry.label}：{entry.value}
+              </Chip.Label>
+            </Chip>
+          ))}
+          <Button size="sm" variant="ghost" onPress={clearGeoFilters}>
+            <CloseIcon className="h-3.5 w-3.5" />
+            <span>清除筛选</span>
+          </Button>
+        </div>
+      )}
+
+      <Suspense
+        fallback={
+          <Card>
+            <Card.Content>
+              <EmptyState className="flex h-[340px] flex-col items-center justify-center gap-2.5 text-xs text-muted">
+                <Spinner size="md" color="accent" aria-label="加载实时 3D 航线地球" />
+                <span>正在加载实时 3D 航线地球...</span>
+              </EmptyState>
+            </Card.Content>
+          </Card>
+        }
+      >
+        <VisitorGeoMap
+          items={countryItems}
+          regionItems={regionItems}
+          cityItems={cityItems}
+          totalVisitors={geoTotalVisitors}
+          activeCountry={geoFilters.country}
+          activeRegion={geoFilters.region}
+          activeCity={geoFilters.city}
+          defaultMode="world-3d"
+          storageKey="umami_realtime_geo_mode"
+          titlePrefix="实时"
+          onSelectCountry={(code) => toggleGeoFilter("country", code)}
+          onSelectRegion={(region) => toggleGeoFilter("region", region)}
+          onSelectCity={(city) => toggleGeoFilter("city", city)}
+        />
+      </Suspense>
+
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card className="overflow-hidden p-0 lg:col-span-2">
-          <Card.Header className="border-b border-border/70 px-5 py-3.5">
+          <Card.Header className="flex flex-row items-center justify-between border-b border-border/70 px-5 py-3.5">
             <Card.Title className="text-sm">最新动态</Card.Title>
+            <span className="text-xs text-muted tabular-nums">最近 {events.length} 条</span>
           </Card.Header>
           <Card.Content className="p-5">
             {events.length > 0 ? (
               <Timeline size="sm" density="compact" aria-label="实时访问时间线">
                 {events.map((ev, idx) => {
                   const status = ev.event_type === 2 ? "warning" : idx === 0 ? "current" : "success";
+                  const locationLabel = formatEventLocation(ev);
                   return (
                     <Timeline.Item key={ev.event_id} status={status}>
                       <Timeline.Marker>
@@ -179,6 +303,11 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
                               <span className="truncate font-medium text-foreground">
                                 {ev.event_name ? `触发事件 ${ev.event_name}` : ev.url_path}
                               </span>
+                              {locationLabel && (
+                                <Chip size="sm" variant="soft" color="default">
+                                  <Chip.Label>{locationLabel}</Chip.Label>
+                                </Chip>
+                              )}
                             </div>
                             <div className="truncate text-xs text-muted">
                               {ev.url_path} · {ev.browser || "未知浏览器"} · {ev.os || "未知系统"}
@@ -195,7 +324,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
               </Timeline>
             ) : (
               <EmptyState className="py-12 text-center text-xs text-muted">
-                近 24 小时暂无实时访问动态
+                {activeFilterEntries.length > 0 ? "当前地理筛选条件下暂无近 24 小时动态" : "近 24 小时暂无实时访问动态"}
               </EmptyState>
             )}
           </Card.Content>

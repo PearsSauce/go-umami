@@ -271,6 +271,22 @@ func TestPhase1WebEmbedAndPublicShareEndToEndPG18(t *testing.T) {
 		if len(shared.TopPages) < 2 {
 			t.Fatalf("tz=%s expected top_pages >= 2, got %+v", tc.tz, shared.TopPages)
 		}
+		if len(shared.Countries) == 0 {
+			t.Fatalf("tz=%s expected countries breakdown non-empty", tc.tz)
+		}
+	}
+
+	// 6.1 验证公开分享接口支持地理维度只读精确筛选。
+	filteredAPI := doJSON(e, http.MethodGet, fmt.Sprintf("/api/share/%s/overview?tz=Asia/Shanghai&start_at=%s&end_at=%s&country=CN", slug, shStart, shEnd), "", "")
+	if filteredAPI.Code != http.StatusOK {
+		t.Fatalf("GET filtered shared overview failed: %d %s", filteredAPI.Code, filteredAPI.Body.String())
+	}
+	var filteredShared overviewdomain.SharedOverviewResult
+	if err := json.Unmarshal(filteredAPI.Body.Bytes(), &filteredShared); err != nil {
+		t.Fatalf("decode filtered shared overview: %v", err)
+	}
+	if len(filteredShared.Countries) == 0 {
+		t.Fatalf("expected baseline countries preserved under geo filter")
 	}
 
 	// 7. 关闭分享开关后，/share/:slug 与 /api/share/:slug/overview 必须立即返回 404。

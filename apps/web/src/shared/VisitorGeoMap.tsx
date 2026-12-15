@@ -43,6 +43,8 @@ import {
 } from "./geoDetailLoader";
 import { CloseIcon, GlobeIcon, PauseIcon, PlayIcon } from "./icons";
 
+export type GeoMapMode = "world-2d" | "china-2d" | "world-3d";
+
 export interface VisitorGeoMapProps {
   items: MetricItem[];
   regionItems?: MetricItem[];
@@ -51,12 +53,13 @@ export interface VisitorGeoMapProps {
   activeCountry?: string;
   activeRegion?: string;
   activeCity?: string;
+  defaultMode?: GeoMapMode;
+  storageKey?: string;
+  titlePrefix?: string;
   onSelectCountry: (countryCode: string) => void;
   onSelectRegion?: (region: string) => void;
   onSelectCity?: (city: string) => void;
 }
-
-type GeoMapMode = "world-2d" | "china-2d" | "world-3d";
 
 interface CountryFeatureProps {
   featureKey: string;
@@ -145,16 +148,16 @@ function buildGlobeSky(isDark: boolean): SkySpecification {
   };
 }
 
-function readInitialMapMode(): GeoMapMode {
-  if (typeof window === "undefined") return "world-2d";
+function readInitialMapMode(storageKey: string, fallback: GeoMapMode): GeoMapMode {
+  if (typeof window === "undefined") return fallback;
   try {
-    const saved = window.localStorage.getItem(MAP_MODE_STORAGE_KEY);
+    const saved = window.localStorage.getItem(storageKey);
     if (saved === "world-2d" || saved === "china-2d" || saved === "world-3d") {
       return saved;
     }
-    return "world-2d";
+    return fallback;
   } catch {
-    return "world-2d";
+    return fallback;
   }
 }
 
@@ -1044,13 +1047,16 @@ export function VisitorGeoMap({
   activeCountry,
   activeRegion,
   activeCity,
+  defaultMode = "world-2d",
+  storageKey = MAP_MODE_STORAGE_KEY,
+  titlePrefix = "",
   onSelectCountry,
   onSelectRegion,
   onSelectCity,
 }: VisitorGeoMapProps) {
   const activeUpper = activeCountry?.trim().toUpperCase();
   const isDark = useDocumentDarkTheme();
-  const [mapMode, setMapMode] = useState<GeoMapMode>(() => readInitialMapMode());
+  const [mapMode, setMapMode] = useState<GeoMapMode>(() => readInitialMapMode(storageKey, defaultMode));
   const [showProvinceLabels, setShowProvinceLabels] = useState(true);
   const [showFlightPaths, setShowFlightPaths] = useState(true);
   const [autoSpin, setAutoSpin] = useState(true);
@@ -1063,19 +1069,22 @@ export function VisitorGeoMap({
   const [chinaLoading, setChinaLoading] = useState(false);
   const [chinaBundle, setChinaBundle] = useState<ChinaAdmin1Bundle | null>(null);
 
-  const handleChangeMapMode = useCallback((next: GeoMapMode) => {
-    setMapMode(next);
-    setHoverCountry(null);
-    setHoveredProvince(null);
-    setHoveredArc(null);
-    if (typeof window !== "undefined") {
-      try {
-        window.localStorage.setItem(MAP_MODE_STORAGE_KEY, next);
-      } catch {
-        // 存储不可用时回退至内存态切换。
+  const handleChangeMapMode = useCallback(
+    (next: GeoMapMode) => {
+      setMapMode(next);
+      setHoverCountry(null);
+      setHoveredProvince(null);
+      setHoveredArc(null);
+      if (typeof window !== "undefined") {
+        try {
+          window.localStorage.setItem(storageKey, next);
+        } catch {
+          // 存储不可用时回退至内存态切换。
+        }
       }
-    }
-  }, []);
+    },
+    [storageKey],
+  );
 
   // 按需懒加载中国省级行政区边界（进入 2D 中国时触发一次并缓存）。
   useEffect(() => {
@@ -1432,7 +1441,7 @@ export function VisitorGeoMap({
         <div className="flex flex-wrap items-center gap-2">
           {mapMode === "china-2d" ? (
             <>
-              <Widget.Title>中国访客分布</Widget.Title>
+              <Widget.Title>{titlePrefix ? `中国${titlePrefix}访客分布` : "中国访客分布"}</Widget.Title>
               <Chip size="sm" variant="soft" color={chinaVisitors > 0 ? "accent" : "default"}>
                 <Chip.Label className="tabular-nums">
                   {formatExactNumber(chinaVisitors)} 访客
@@ -1455,7 +1464,15 @@ export function VisitorGeoMap({
             </>
           ) : (
             <>
-              <Widget.Title>{mapMode === "world-3d" ? "全球访客 3D 地球" : "全球访客分布"}</Widget.Title>
+              <Widget.Title>
+                {mapMode === "world-3d"
+                  ? titlePrefix
+                    ? `${titlePrefix}访客 3D 航线地球`
+                    : "全球访客 3D 地球"
+                  : titlePrefix
+                    ? `${titlePrefix}访客分布`
+                    : "全球访客分布"}
+              </Widget.Title>
               <Chip size="sm" variant="soft" color={countryPoints.length > 0 ? "accent" : "default"}>
                 <Chip.Label className="tabular-nums">
                   {countryPoints.length > 0

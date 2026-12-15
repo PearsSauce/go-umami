@@ -193,6 +193,7 @@ func (h *Handler) SharedOverview(c *echo.Context) error {
 		Start:          start,
 		End:            end,
 		Now:            now,
+		Filters:        parsePublicGeoFilters(c),
 	})
 	if err != nil {
 		return response.FailErr(c, mapOverviewError(err))
@@ -279,6 +280,17 @@ func parseFilters(c *echo.Context) []overviewdomain.FilterClause {
 	}
 	if v := strings.TrimSpace(c.QueryParam("url_regex")); v != "" {
 		out = append(out, overviewdomain.FilterClause{Column: "url_path", Op: overviewdomain.OpRegex, Value: v})
+	}
+	return out
+}
+
+func parsePublicGeoFilters(c *echo.Context) []overviewdomain.FilterClause {
+	keys := []string{"country", "region", "city"}
+	var out []overviewdomain.FilterClause
+	for _, k := range keys {
+		if v := strings.TrimSpace(c.QueryParam(k)); v != "" {
+			out = append(out, overviewdomain.FilterClause{Column: k, Op: overviewdomain.OpEq, Value: v})
+		}
 	}
 	return out
 }

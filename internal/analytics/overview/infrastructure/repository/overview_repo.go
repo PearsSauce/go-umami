@@ -523,6 +523,7 @@ func (r *OverviewRepo) QueryEvents(
 		SELECT
 			event_id, session_seq, event_type, url_path,
 			COALESCE(referrer_domain, ''), browser, os, device,
+			COALESCE(country, ''), COALESCE(region, ''), COALESCE(city, ''),
 			COALESCE(utm_source, ''), COALESCE(event_name, ''), created_at
 		FROM ingest_website_events
 		WHERE website_id = $1
@@ -550,6 +551,9 @@ func (r *OverviewRepo) QueryEvents(
 			&item.Browser,
 			&item.OS,
 			&item.Device,
+			&item.Country,
+			&item.Region,
+			&item.City,
 			&item.UTMSource,
 			&item.EventName,
 			&item.CreatedAt,

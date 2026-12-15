@@ -7,6 +7,7 @@ import (
 	"time"
 
 	overviewdomain "umami-go/internal/analytics/overview/domain"
+	"umami-go/internal/analytics/overview/infrastructure/repository/builder"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -17,6 +18,7 @@ type GetSharedOverviewInput struct {
 	Start          time.Time
 	End            time.Time
 	Now            time.Time
+	Filters        []overviewdomain.FilterClause
 }
 
 // GetSharedOverview 服务 GET /api/share/:slug/overview：
@@ -55,6 +57,25 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		now = time.Now().UTC()
 	}
 
+	// 公开分享接口仅允许按脱敏聚合地理维度（country/region/city）执行等值筛选，拒绝正则与私有字段探测。
+	var filters []overviewdomain.FilterClause
+	for _, f := range in.Filters {
+		col := strings.TrimSpace(f.Column)
+		val := strings.TrimSpace(f.Value)
+		if val == "" {
+			continue
+		}
+		if f.Op != overviewdomain.OpEq || (col != "country" && col != "region" && col != "city") {
+			return overviewdomain.SharedOverviewResult{}, overviewdomain.ErrUnsupportedFilter
+		}
+		filters = append(filters, overviewdomain.FilterClause{Column: col, Op: overviewdomain.OpEq, Value: val})
+	}
+
+	sessDims, eventEqDims, hasFuzzyOrNeg, err := builder.ClassifyFilters(filters)
+	if err != nil {
+		return overviewdomain.SharedOverviewResult{}, err
+	}
+
 	var scope overviewdomain.ShareScope
 	if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		var err error
@@ -74,11 +95,14 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		ViewerTimezone:     viewerTZ,
 		Start:              in.Start,
 		End:                in.End,
+		SessionDimCount:    sessDims,
+		EventEqualDimCount: eventEqDims,
+		HasFuzzyOrRegex:    hasFuzzyOrNeg,
 	})
 	if err != nil {
 		return overviewdomain.SharedOverviewResult{}, err
 	}
-	route, singleDim := refineRouteForBounds(route, scope.ReportTimezone, in.Start, in.End, nil)
+	route, singleDim := refineRouteForBounds(route, scope.ReportTimezone, in.Start, in.End, filters)
 
 	var overviewRes overviewdomain.OverviewResult
 	var activeCount uint64
@@ -106,7 +130,7 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	default:
 		err = database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
 			var qErr error
-			overviewRes, qErr = uc.repo.QueryHypercoreExact(txCtx, scope.WebsiteID, viewerTZ, in.Start, in.End, nil)
+			overviewRes, qErr = uc.repo.QueryHypercoreExact(txCtx, scope.WebsiteID, viewerTZ, in.Start, in.End, filters)
 			if qErr != nil {
 				return qErr
 			}
@@ -118,20 +142,36 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		return overviewdomain.SharedOverviewResult{}, fmt.Errorf("query shared overview (%s): %w", route, err)
 	}
 
-	var topPages []overviewdomain.MetricItem
+	var topPages, countries, regions, cities []overviewdomain.MetricItem
 	if err := database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
 		var mErr error
-		topPages, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "url_path", in.Start, in.End, nil, 10)
+		topPages, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "url_path", in.Start, in.End, filters, 10)
+		if mErr != nil {
+			return mErr
+		}
+		// 地理分布总览保持全窗基线，便于公开访客在地图与排行卡片上直接切换不同国家或省市。
+		countries, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "country", in.Start, in.End, nil, 60)
+		if mErr != nil {
+			return mErr
+		}
+		regions, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "region", in.Start, in.End, nil, 80)
+		if mErr != nil {
+			return mErr
+		}
+		cities, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "city", in.Start, in.End, nil, 80)
 		return mErr
 	}); err != nil {
-		return overviewdomain.SharedOverviewResult{}, fmt.Errorf("query shared top pages: %w", err)
+		return overviewdomain.SharedOverviewResult{}, fmt.Errorf("query shared overview breakdowns: %w", err)
 	}
 
 	return overviewdomain.SharedOverviewResult{
-		Website:  scope,
-		Stats:    overviewRes.Stats,
-		Series:   overviewRes.Series,
-		Active:   activeCount,
-		TopPages: topPages,
+		Website:   scope,
+		Stats:     overviewRes.Stats,
+		Series:    overviewRes.Series,
+		Active:    activeCount,
+		TopPages:  topPages,
+		Countries: countries,
+		Regions:   regions,
+		Cities:    cities,
 	}, nil
 }

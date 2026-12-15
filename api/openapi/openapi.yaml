@@ -250,7 +250,7 @@ paths:
   /api/share/{slug}/overview:
     get:
       operationId: getSharedWebsiteOverview
-      summary: 公开免登录只读查询站点汇总、按日时序、实时活跃与 Top 页面（零个体明细与租户标识）
+      summary: 公开免登录只读查询站点汇总、按日时序、实时活跃、Top 页面与地理聚合分布（支持 country/region/city 筛选，零个体明细与租户标识）
       parameters:
         - name: slug
           in: path
@@ -258,6 +258,18 @@ paths:
           schema:
             type: string
         - name: tz
+          in: query
+          schema:
+            type: string
+        - name: country
+          in: query
+          schema:
+            type: string
+        - name: region
+          in: query
+          schema:
+            type: string
+        - name: city
           in: query
           schema:
             type: string
@@ -358,7 +370,7 @@ paths:
   /v1/analytics/overview/me/{website_id}/events:
     get:
       operationId: listOverviewEvents
-      summary: 分页查询规范事件明细（ingest_website_events）
+      summary: 分页查询规范事件明细（ingest_website_events，含国家/省州/城市脱敏归属地）
       parameters:
         - name: website_id
           in: path

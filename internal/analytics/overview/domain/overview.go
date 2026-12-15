@@ -55,13 +55,16 @@ type ShareSiteAccessReader interface {
 	ResolveByShareID(ctx context.Context, shareID string) (ShareScope, error)
 }
 
-// SharedOverviewResult 仅向公开分享访客暴露汇总、按日时序、实时活跃与 Top URL 排行，不暴露个体明细。
+// SharedOverviewResult 仅向公开分享访客暴露汇总、按日时序、实时活跃、Top 页面与地理聚合排行，不暴露个体明细。
 type SharedOverviewResult struct {
-	Website  ShareScope        `json:"website"`
-	Stats    OverviewStats     `json:"stats"`
-	Series   []TimeSeriesPoint `json:"series"`
-	Active   uint64            `json:"active_visitors"`
-	TopPages []MetricItem      `json:"top_pages"`
+	Website   ShareScope        `json:"website"`
+	Stats     OverviewStats     `json:"stats"`
+	Series    []TimeSeriesPoint `json:"series"`
+	Active    uint64            `json:"active_visitors"`
+	TopPages  []MetricItem      `json:"top_pages"`
+	Countries []MetricItem      `json:"countries"`
+	Regions   []MetricItem      `json:"regions"`
+	Cities    []MetricItem      `json:"cities"`
 }
 
 // OverviewStats 为大盘概览聚合结果（含 100% 精确 UV 与实际命中路由层）。
@@ -110,7 +113,7 @@ type SessionSummaryItem struct {
 	ExitPath   string    `json:"exit_path"`
 }
 
-// EventDetailItem 表示单条规范事件明细。
+// EventDetailItem 表示单条规范事件明细（含 IP 归属地脱敏聚合后的国家/省州/城市字段，不含原始 IP）。
 type EventDetailItem struct {
 	EventID        uuid.UUID `json:"event_id"`
 	SessionSeq     int32     `json:"session_seq"`
@@ -120,6 +123,9 @@ type EventDetailItem struct {
 	Browser        string    `json:"browser"`
 	OS             string    `json:"os"`
 	Device         string    `json:"device"`
+	Country        string    `json:"country"`
+	Region         string    `json:"region"`
+	City           string    `json:"city"`
 	UTMSource      string    `json:"utm_source"`
 	EventName      string    `json:"event_name"`
 	CreatedAt      time.Time `json:"created_at"`

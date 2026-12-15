@@ -231,6 +231,9 @@ export interface SharedOverviewResponse {
   series: TimeSeriesPoint[];
   active_visitors: number;
   top_pages: MetricItem[];
+  countries: MetricItem[];
+  regions: MetricItem[];
+  cities: MetricItem[];
 }
 
 export interface OverviewStats {
@@ -290,6 +293,9 @@ export interface EventDetailItem {
   browser: string;
   os: string;
   device: string;
+  country: string;
+  region: string;
+  city: string;
   utm_source: string;
   event_name: string;
   created_at: string;
@@ -1144,7 +1150,14 @@ export function updatePlatformSettings(
 
 export function fetchSharedOverview(
   slug: string,
-  params: { startAt: string; endAt: string; tz?: string },
+  params: {
+    startAt: string;
+    endAt: string;
+    tz?: string;
+    country?: string;
+    region?: string;
+    city?: string;
+  },
 ): Promise<SharedOverviewResponse> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
@@ -1152,6 +1165,15 @@ export function fetchSharedOverview(
   });
   if (params.tz) {
     qs.set("tz", params.tz);
+  }
+  if (params.country) {
+    qs.set("country", params.country);
+  }
+  if (params.region) {
+    qs.set("region", params.region);
+  }
+  if (params.city) {
+    qs.set("city", params.city);
   }
   return requestJson<SharedOverviewResponse>(`/api/share/${encodeURIComponent(slug)}/overview?${qs}`);
 }
