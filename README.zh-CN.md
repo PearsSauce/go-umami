@@ -1,6 +1,6 @@
 # Umami Go
 
-[English](./README.md) | **简体中文**
+[English](./README.md) | **简体中文** · [代码仓库](https://cnb.cool/nsuuu/go-umami) · [MIT 许可](./LICENSE)
 
 Umami Go 是面向自托管场景构建的 Umami v3.5.1 全量复刻分析系统，后端采用 **Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB**，前端采用 **Bun + Vite 8 + React 19 + HeroUI v3**。管理控制台 SPA 与零依赖采集脚本（`script.js`，gzip <= 2.2 KB）均内嵌至单个 Go 可执行文件，生产环境零 Bun/Node.js 运行时依赖。
 
@@ -72,6 +72,8 @@ flowchart LR
 ### 方式一：Docker Compose（推荐）
 
 ```bash
+git clone https://cnb.cool/nsuuu/go-umami.git
+cd go-umami
 cp .env.example .env
 # 编辑 .env，替换 POSTGRES_PASSWORD、INGEST_SALT、FIELD_ENCRYPTION_KEY 与 BOOTSTRAP_ADMIN_PASSWORD
 docker compose up -d --build
@@ -255,3 +257,12 @@ docker compose --profile migrate run --rm migrate \
 ├── shared/                 # 公共配置、数据库事务守卫、缓存、鉴权与错误类型
 └── tests/golden/           # PostgreSQL 18 集成测试与全时区精确 UV 黄金测试
 ```
+
+---
+
+## 开源许可
+
+本项目（[nsuuu/go-umami](https://cnb.cool/nsuuu/go-umami)）基于 [MIT License](./LICENSE) 协议开源。
+
+- 功能设计与兼容接口对标 [Umami](https://github.com/umami-software/umami)（MIT 许可）。
+- 各第三方依赖遵循其各自原有许可协议。其中 `apps/web` 中引用的 `@heroui-pro/react` 属于商业组件包，受 HeroUI Pro 商业许可约束，安装需具备有效的 HeroUI Pro 授权。

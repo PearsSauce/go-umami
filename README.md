@@ -1,6 +1,6 @@
 # Umami Go
 
-**English** | [简体中文](./README.zh-CN.md)
+**English** | [简体中文](./README.zh-CN.md) · [Repository](https://cnb.cool/nsuuu/go-umami) · [MIT License](./LICENSE)
 
 Umami Go is a self-hosted web analytics platform engineered as a full-featured reimplementation of Umami v3.5.1 using **Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB** on the backend and **Bun + Vite 8 + React 19 + HeroUI v3** on the frontend. Both the management SPA and the zero-dependency tracking script (`script.js`, gzip <= 2.2 KB) are embedded into a single Go binary, requiring zero Bun or Node.js runtime in production.
 
@@ -72,6 +72,8 @@ The backend enforces strict layered boundaries (`internal/<domain>/<seat>/{domai
 ### Option 1: Docker Compose (Recommended)
 
 ```bash
+git clone https://cnb.cool/nsuuu/go-umami.git
+cd go-umami
 cp .env.example .env
 # Edit .env to set POSTGRES_PASSWORD, INGEST_SALT, FIELD_ENCRYPTION_KEY, and BOOTSTRAP_ADMIN_PASSWORD
 docker compose up -d --build
@@ -255,3 +257,12 @@ docker compose --profile migrate run --rm migrate \
 ├── shared/                 # Shared config, database tx helpers, cache, auth & error types
 └── tests/golden/           # PostgreSQL 18 integration & exact-UV golden tests
 ```
+
+---
+
+## License
+
+This project ([nsuuu/go-umami](https://cnb.cool/nsuuu/go-umami)) is licensed under the [MIT License](./LICENSE).
+
+- Product capabilities and API compatibility are modeled after [Umami](https://github.com/umami-software/umami) (MIT License).
+- Third-party dependencies retain their respective licenses. Note that `@heroui-pro/react` in `apps/web` is a commercial component package governed by the HeroUI Pro license and requires a valid HeroUI Pro subscription to install.
