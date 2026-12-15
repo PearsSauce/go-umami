@@ -23,6 +23,7 @@
 
 /* 沿用 HeroUI v3 与 HeroUI Pro 原生 oklch 设计令牌与内置动效，桥接 Pro 组件引用的 --color-* 语义令牌。 */
 :root {
+  color-scheme: light;
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
   --accent: oklch(0.59 0.185 254);
   --accent-foreground: oklch(0.99 0 0);
@@ -48,15 +49,26 @@
   --umami-chart-uv: #2563eb;
   --umami-chart-pv: #93c5fd;
   --umami-bar-fill: color-mix(in oklch, var(--accent) 11%, transparent);
+  --umami-rr-bg: #ffffff;
+  --umami-rr-fg: #0f172a;
+  --umami-rr-muted: #475569;
+  --umami-rr-track: #e2e8f0;
+  --umami-rr-border: #e2e8f0;
 }
 
 .dark,
 [data-theme="dark"] {
+  color-scheme: dark;
   --accent: oklch(0.64 0.18 254);
   --accent-foreground: oklch(0.99 0 0);
   --umami-chart-uv: #60a5fa;
   --umami-chart-pv: #2563eb;
   --umami-bar-fill: color-mix(in oklch, var(--accent) 18%, transparent);
+  --umami-rr-bg: var(--surface);
+  --umami-rr-fg: var(--foreground);
+  --umami-rr-muted: var(--muted);
+  --umami-rr-track: var(--default);
+  --umami-rr-border: var(--border);
 }
 
 body {

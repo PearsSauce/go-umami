@@ -302,7 +302,7 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
         </Alert>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
         <Card className="overflow-hidden p-0">
           <Card.Header className="border-b border-border/70 px-4 py-3.5">
             <Card.Title className="text-sm">我的团队（{teams.length}）</Card.Title>
@@ -335,7 +335,7 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
           {selectedTeam ? (
             <>
               <Card>
-                <Card.Header className="flex flex-wrap items-center justify-between gap-2">
+                <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-3">
                   <div>
                     <Card.Title className="text-base">{selectedTeam.name}</Card.Title>
                     <Card.Description>我的角色：{ROLE_LABELS[selectedTeam.role]}</Card.Description>

@@ -152,7 +152,7 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
         </Alert>
       )}
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-2">
         <Card>
           <Card.Header className="flex flex-row items-start justify-between gap-2">
             <div>

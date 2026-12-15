@@ -6,6 +6,7 @@
     "dev": "vite",
     "build": "vite build && bun run ./scripts/check-bundle.ts",
     "test": "vitest run",
+    "test:e2e": "bun run ./scripts/e2e-smoke.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

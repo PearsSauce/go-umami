@@ -355,7 +355,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
       </KPIGroup>
 
       <Card>
-        <Card.Header className="flex flex-wrap items-center justify-between gap-2 pb-2">
+        <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-2 pb-2">
           <div>
             <Card.Title className="text-sm">实时访问脉搏（{REALTIME_WINDOW_META[windowMode].label}）</Card.Title>
             <Card.Description>按时间分桶实时统计页面浏览与自定义事件活跃频次</Card.Description>

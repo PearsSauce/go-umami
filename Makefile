@@ -4,7 +4,7 @@ GOPATH_BIN := $(shell go env GOPATH)/bin
 GOLANGCI_LINT := $(shell command -v golangci-lint 2>/dev/null || echo $(GOPATH_BIN)/golangci-lint)
 SQLC := $(shell command -v sqlc 2>/dev/null || echo $(HOME)/.local/bin/sqlc)
 
-.PHONY: build vet lint sqlc-check sql-scan ddlcheck routecheck proccheck txcheck test-unit test-golden test-poc-pg18 frontend-check build-single-binary build-migrate-cli gates ci
+.PHONY: build vet lint sqlc-check sql-scan ddlcheck routecheck proccheck txcheck test-unit test-golden test-poc-pg18 test-e2e frontend-check build-single-binary build-migrate-cli gates ci
 
 build:
 	go build ./...
@@ -74,6 +74,10 @@ build-migrate-cli:
 
 test-golden:
 	go test -v -race ./tests/golden/...
+
+# 面向本地运行中的单二进制服务执行真实浏览器端到端冒烟巡检（含深色模式与右侧抽屉定位断言）。
+test-e2e:
+	bun run --cwd apps/web test:e2e
 
 # 按规范 §10.2 顺序执行后端门禁。
 gates: build vet lint sql-scan ddlcheck routecheck proccheck txcheck test-unit

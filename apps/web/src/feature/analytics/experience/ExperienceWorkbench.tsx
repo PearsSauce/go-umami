@@ -118,6 +118,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
   const [issueFilter, setIssueFilter] = useState<"all" | "open" | "resolved" | "ignored">("all");
   const [issues, setIssues] = useState<ErrorIssueItem[]>([]);
+  const [errorsLoaded, setErrorsLoaded] = useState(false);
   const [selectedIssueId, setSelectedIssueId] = useState<string>("");
   const [checkedIssueIds, setCheckedIssueIds] = useState<Set<string>>(() => new Set());
   const [issueEvents, setIssueEvents] = useState<ErrorEventItem[]>([]);
@@ -125,6 +126,14 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   const [vitalsReport, setVitalsReport] = useState<VitalsReportResponse | null>(null);
   const [vitalsPathFilter, setVitalsPathFilter] = useState<string>("");
   const [debouncedVitalsPath, setDebouncedVitalsPath] = useState<string>("");
+
+  useEffect(() => {
+    setHeatmapData(null);
+    setCleanSnapshotHtml("");
+    setIssues([]);
+    setErrorsLoaded(false);
+    setVitalsReport(null);
+  }, [websiteId]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedVitalsPath(vitalsPathFilter), 280);
@@ -207,6 +216,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     try {
       const res = await listErrorIssues(token, websiteId, issueFilter);
       setIssues(res.items);
+      setErrorsLoaded(true);
       setCheckedIssueIds((prev) => {
         if (prev.size === 0) return prev;
         const valid = new Set(res.items.map((item) => item.id));
@@ -299,7 +309,18 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     shadow.innerHTML = "";
 
     const styleEl = document.createElement("style");
-    styleEl.textContent = `${rrwebPlayerCss}\n.rr-player { margin: 0 auto; border-radius: 10px; overflow: hidden; }`;
+    styleEl.textContent = `${rrwebPlayerCss}
+.rr-player { margin: 0 auto; border-radius: 10px; overflow: hidden; background: var(--umami-rr-bg, #ffffff) !important; border: 1px solid var(--umami-rr-border, #e2e8f0); box-shadow: none !important; }
+.rr-player .rr-controller { background: var(--umami-rr-bg, #ffffff) !important; color: var(--umami-rr-fg, #0f172a) !important; border-top: 1px solid var(--umami-rr-border, #e2e8f0); }
+.rr-player .rr-timeline__time { color: var(--umami-rr-muted, #475569) !important; }
+.rr-player .rr-progress { background: var(--umami-rr-track, #e2e8f0) !important; border-top-color: var(--umami-rr-bg, #ffffff) !important; border-bottom-color: var(--umami-rr-bg, #ffffff) !important; }
+.rr-player .rr-progress__step { background: color-mix(in oklch, var(--accent, #2563eb) 38%, transparent) !important; }
+.rr-player .rr-progress__handler { background: var(--accent, #2563eb) !important; }
+.rr-player .rr-controller__btns button { color: var(--umami-rr-fg, #0f172a) !important; }
+.rr-player .rr-controller__btns button:hover { background: var(--umami-rr-track, #e2e8f0) !important; }
+.rr-player .rr-controller__btns button.active { background: var(--accent, #2563eb) !important; color: #ffffff !important; }
+.rr-player .rr-controller__btns svg { fill: currentColor; }
+.rr-player .switch .label { color: var(--umami-rr-muted, #475569) !important; }`;
     shadow.appendChild(styleEl);
 
     const target = document.createElement("div");
@@ -724,7 +745,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     <Card className="flex h-full flex-col">
       {selectedIssue ? (
         <>
-          <Card.Header className="flex flex-wrap items-start justify-between gap-3">
+          <Card.Header className="flex flex-row flex-wrap items-start justify-between gap-3">
             <div className="min-w-0">
               <Card.Title className="font-mono text-sm">{selectedIssue.name}</Card.Title>
               <Card.Description>{selectedIssue.message}</Card.Description>
@@ -884,15 +905,15 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
               <Tabs.Indicator />
             </Tabs.Tab>
             <Tabs.Tab id="heatmap">
-              点击热图（{heatmapData?.total_clicks ?? 0}）
+              {heatmapData ? `点击热图（${heatmapData.total_clicks}）` : "点击热图"}
               <Tabs.Indicator />
             </Tabs.Tab>
             <Tabs.Tab id="errors">
-              错误监控（{issues.length}）
+              {errorsLoaded ? `错误监控（${issues.length}）` : "错误监控"}
               <Tabs.Indicator />
             </Tabs.Tab>
             <Tabs.Tab id="vitals">
-              性能指标（{vitalsReport?.total_samples ?? 0}）
+              {vitalsReport ? `性能指标（${vitalsReport.total_samples}）` : "性能指标"}
               <Tabs.Indicator />
             </Tabs.Tab>
           </Tabs.List>
@@ -923,7 +944,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         {/* 2. 点击热图 */}
         <Tabs.Panel id="heatmap" className="pt-5">
           <Card>
-            <Card.Header className="flex flex-wrap items-center justify-between gap-3">
+            <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-3">
                 <Card.Title className="text-sm">页面点击热图</Card.Title>
                 {heatmapData && heatmapData.available_urls.length > 0 && (

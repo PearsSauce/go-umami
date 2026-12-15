@@ -965,7 +965,7 @@ export function BoardBuilder({
 
       {activeBoard && editMode && (
         <Card>
-          <Card.Header className="flex flex-wrap items-center justify-between gap-2">
+          <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-2">
             <div>
               <Card.Title className="text-xs">添加组件（{activeBoard.widgets.length} / 18）</Card.Title>
               <Card.Description>点击目录项追加至看板网格，支持 PV/UV 趋势图与 2D/3D 访客地图</Card.Description>

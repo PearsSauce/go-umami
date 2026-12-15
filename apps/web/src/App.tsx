@@ -16,6 +16,7 @@ import {
 } from "./shared/apiClient";
 import type { AppRoute, WebsiteSubTab } from "./shared/AppShell";
 import { buildDateWindow, type CustomDateRange, type DateRangePreset } from "./shared/dateRange";
+import { ErrorBoundary } from "./shared/ErrorBoundary";
 import { PageViewSkeleton } from "./shared/PageSkeletons";
 
 // 壳层与所有业务页面按路由延迟拆包，确保首屏入口远低于 150 KB gz 门禁。
@@ -651,7 +652,9 @@ export function App() {
           onLogout={() => void handleLogout()}
           onNavigate={navigate}
         >
-          <Suspense fallback={<PageFallback />}>{renderMainContent()}</Suspense>
+          <ErrorBoundary resetKey={`${route.section}:${route.websiteId ?? ""}:${route.websiteTab ?? ""}`}>
+            <Suspense fallback={<PageFallback />}>{renderMainContent()}</Suspense>
+          </ErrorBoundary>
         </AppShell>
       </Suspense>
     );
@@ -660,7 +663,7 @@ export function App() {
   return (
     <>
       <Toast.Provider placement="bottom end" maxVisibleToasts={4} />
-      {renderAppView()}
+      <ErrorBoundary resetKey={shareSlug ?? "app"}>{renderAppView()}</ErrorBoundary>
     </>
   );
 }

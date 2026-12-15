@@ -549,15 +549,15 @@ export function WebsiteOverviewPage({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
-        <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 items-center gap-3">
           <Surface
             variant="default"
-            className="flex h-11 w-11 items-center justify-center rounded-2xl text-foreground shadow-sm ring-1 ring-border/60"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-foreground shadow-sm ring-1 ring-border/60"
           >
             <GlobeIcon className="h-5 w-5" />
           </Surface>
-          <div>
+          <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-tight text-foreground">{website.Name}</h1>
               <Chip size="sm" variant="soft" color="success">

@@ -12,7 +12,13 @@ export interface ShortLinkQrModalProps {
   onClose: () => void;
 }
 
-type QrEccLevel = "M" | "H";
+export type QrEccLevel = "M" | "H";
+
+export interface QrVectorModel {
+  size: number;
+  data: boolean[][];
+  path: string;
+}
 
 // 基于 ISO/IEC 18004 矩阵构建纯矢量路径，避免 dangerouslySetInnerHTML 拼接 SVG。
 function buildQrPath(matrix: boolean[][]): string {
@@ -28,18 +34,21 @@ function buildQrPath(matrix: boolean[][]): string {
   return parts.join("");
 }
 
+export function buildQrVectorModel(url: string, ecc: QrEccLevel = "M"): QrVectorModel | null {
+  const clean = url.trim();
+  if (!clean) return null;
+  const encoded = encode(clean, { ecc, border: 2 });
+  return {
+    size: encoded.size,
+    data: encoded.data,
+    path: buildQrPath(encoded.data),
+  };
+}
+
 export function ShortLinkQrModal({ item, fullUrl, onClose }: ShortLinkQrModalProps) {
   const [ecc, setEcc] = useState<QrEccLevel>("M");
 
-  const qr = useMemo(() => {
-    if (!fullUrl) return null;
-    const encoded = encode(fullUrl, { ecc, border: 2 });
-    return {
-      size: encoded.size,
-      data: encoded.data,
-      path: buildQrPath(encoded.data),
-    };
-  }, [fullUrl, ecc]);
+  const qr = useMemo(() => buildQrVectorModel(fullUrl, ecc), [fullUrl, ecc]);
 
   const handleDownloadSvg = () => {
     if (!item || !fullUrl) return;

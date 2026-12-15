@@ -1564,8 +1564,9 @@ export function VisitorGeoMap({
                           : "font-medium text-slate-700/85 dark:text-slate-300/80"
                       }`}
                       style={{
-                        textShadow:
-                          "0 0 3px var(--color-surface, #fff), 0 0 5px var(--color-surface, #fff), 0 1px 2px rgba(0,0,0,0.2)",
+                        textShadow: isDark
+                          ? "0 0 4px rgba(9, 15, 29, 0.96), 0 1px 2px rgba(0, 0, 0, 0.85)"
+                          : "0 0 3px rgba(255, 255, 255, 0.95), 0 0 5px rgba(255, 255, 255, 0.9), 0 1px 2px rgba(15, 23, 42, 0.16)",
                       }}
                     >
                       {prov.shortName}
@@ -1669,10 +1670,12 @@ export function VisitorGeoMap({
     <div className="flex flex-wrap items-center gap-2">
       {!embedded && (
         <Widget.Legend className="hidden lg:flex">
-          <Widget.LegendItem color="#c7d9fd">低</Widget.LegendItem>
-          <Widget.LegendItem color="#6b9cf8">中</Widget.LegendItem>
-          <Widget.LegendItem color="#2563eb">高</Widget.LegendItem>
-          {renderFlightArcs && <Widget.LegendItem color="#ea580c">流量飞线</Widget.LegendItem>}
+          <Widget.LegendItem color={isDark ? "#1e3a6e" : "#c7d9fd"}>低</Widget.LegendItem>
+          <Widget.LegendItem color={isDark ? "#2553a8" : "#6b9cf8"}>中</Widget.LegendItem>
+          <Widget.LegendItem color={isDark ? "#3b76f6" : "#2563eb"}>高</Widget.LegendItem>
+          {renderFlightArcs && (
+            <Widget.LegendItem color={isDark ? "#fb923c" : "#ea580c"}>流量飞线</Widget.LegendItem>
+          )}
         </Widget.Legend>
       )}
 

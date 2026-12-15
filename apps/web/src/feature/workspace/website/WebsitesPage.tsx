@@ -324,20 +324,22 @@ export function WebsitesPage({
             <KPI.Header>
               <KPI.Title>当前在线访客</KPI.Title>
             </KPI.Header>
-            <KPI.Content className="flex items-center gap-2">
+            <KPI.Content>
               {aggregateSummary.anyLoading && aggregateSummary.totalActive === 0 ? (
                 <Skeleton className="h-7 w-16 rounded-lg" />
               ) : (
-                <>
-                  <span
-                    className={`h-2 w-2 rounded-full ${
-                      aggregateSummary.totalActive > 0 ? "bg-emerald-500" : "bg-default-400"
-                    }`}
-                  />
-                  <KPI.Value value={aggregateSummary.totalActive} className="tabular-nums">
-                    {() => formatExactNumber(aggregateSummary.totalActive)}
-                  </KPI.Value>
-                </>
+                <KPI.Value value={aggregateSummary.totalActive} className="tabular-nums">
+                  {() => (
+                    <span className="inline-flex items-center gap-2">
+                      <span
+                        className={`h-2 w-2 shrink-0 rounded-full ${
+                          aggregateSummary.totalActive > 0 ? "bg-emerald-500" : "bg-default-400"
+                        }`}
+                      />
+                      <span>{formatExactNumber(aggregateSummary.totalActive)}</span>
+                    </span>
+                  )}
+                </KPI.Value>
               )}
             </KPI.Content>
           </KPI>
@@ -412,12 +414,12 @@ export function WebsitesPage({
           <Table.ScrollContainer>
             <Table.Content aria-label="网站列表">
               <Table.Header>
-                <Table.Column isRowHeader>名称与域名</Table.Column>
-                <Table.Column>在线</Table.Column>
-                <Table.Column>近 7 天访客 / 浏览量</Table.Column>
-                <Table.Column>7 日趋势</Table.Column>
-                <Table.Column>归属</Table.Column>
-                <Table.Column className="text-right">操作</Table.Column>
+                <Table.Column isRowHeader className="whitespace-nowrap">名称与域名</Table.Column>
+                <Table.Column className="whitespace-nowrap">在线</Table.Column>
+                <Table.Column className="whitespace-nowrap">近 7 天访客 / 浏览量</Table.Column>
+                <Table.Column className="whitespace-nowrap">7 日趋势</Table.Column>
+                <Table.Column className="whitespace-nowrap">归属</Table.Column>
+                <Table.Column className="whitespace-nowrap text-right">操作</Table.Column>
               </Table.Header>
               <Table.Body>
                 {filtered.map((site) => {
@@ -467,13 +469,16 @@ export function WebsitesPage({
                             size="sm"
                             variant="soft"
                             color={st.active > 0 ? "success" : "default"}
+                            className="whitespace-nowrap"
                           >
                             <span
-                              className={`h-1.5 w-1.5 rounded-full ${
+                              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                                 st.active > 0 ? "bg-emerald-500" : "bg-default-400"
                               }`}
                             />
-                            <Chip.Label className="tabular-nums">{formatExactNumber(st.active)} 在线</Chip.Label>
+                            <Chip.Label className="whitespace-nowrap tabular-nums">
+                              {formatExactNumber(st.active)} 在线
+                            </Chip.Label>
                           </Chip>
                         )}
                       </Table.Cell>
