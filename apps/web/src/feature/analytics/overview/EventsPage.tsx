@@ -433,46 +433,66 @@ export function EventsPage({
                 <Table.ScrollContainer>
                   <Table.Content aria-label="事件明细流水">
                     <Table.Header>
-                      <Table.Column>类型</Table.Column>
-                      <Table.Column isRowHeader>路径 / 事件名称</Table.Column>
-                      <Table.Column>地理归属</Table.Column>
-                      <Table.Column>来源</Table.Column>
-                      <Table.Column>环境</Table.Column>
-                      <Table.Column className="text-right">时间</Table.Column>
-                      <Table.Column className="text-right">详情</Table.Column>
+                      <Table.Column className="whitespace-nowrap">类型</Table.Column>
+                      <Table.Column isRowHeader className="whitespace-nowrap">路径 / 事件名称</Table.Column>
+                      <Table.Column className="whitespace-nowrap">地理归属</Table.Column>
+                      <Table.Column className="whitespace-nowrap">来源</Table.Column>
+                      <Table.Column className="whitespace-nowrap">环境</Table.Column>
+                      <Table.Column className="whitespace-nowrap text-right">时间</Table.Column>
+                      <Table.Column className="whitespace-nowrap text-right">详情</Table.Column>
                     </Table.Header>
                     <Table.Body>
                       {events.map((ev) => {
                         const hasProps = Boolean(ev.props && Object.keys(ev.props).length > 0);
+                        const location = formatGeoLocation(ev.country, ev.region, ev.city);
+                        const referrer = ev.referrer_domain || "(直接访问)";
+                        const env = [ev.browser, ev.os, ev.device].filter(Boolean).join(" · ") || "—";
                         return (
                           <Table.Row key={ev.event_id} id={ev.event_id}>
-                            <Table.Cell>
+                            <Table.Cell className="whitespace-nowrap">
                               <Chip color={ev.event_type === 2 ? "accent" : "default"} variant="soft" size="sm">
                                 <Chip.Label>{ev.event_type === 2 ? "事件" : "浏览"}</Chip.Label>
                               </Chip>
                             </Table.Cell>
-                            <Table.Cell>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="font-medium text-foreground">{ev.event_name || ev.url_path}</span>
+                            <Table.Cell className="max-w-[260px] xl:max-w-[380px]">
+                              <div className="flex items-center gap-1.5">
+                                <span
+                                  title={ev.event_name || ev.url_path}
+                                  className="min-w-0 truncate font-medium text-foreground"
+                                >
+                                  {ev.event_name || ev.url_path}
+                                </span>
                                 {hasProps && (
-                                  <Chip size="sm" variant="soft" color="warning">
+                                  <Chip size="sm" variant="soft" color="warning" className="shrink-0">
                                     <Chip.Label>含属性</Chip.Label>
                                   </Chip>
                                 )}
                               </div>
-                              {ev.event_name && <div className="font-mono text-xs text-muted">{ev.url_path}</div>}
+                              {ev.event_name && (
+                                <div title={ev.url_path} className="truncate font-mono text-xs text-muted">
+                                  {ev.url_path}
+                                </div>
+                              )}
                             </Table.Cell>
-                            <Table.Cell className="max-w-[160px] truncate text-xs text-foreground">
-                              {formatGeoLocation(ev.country, ev.region, ev.city)}
+                            <Table.Cell className="max-w-[180px] text-xs text-foreground xl:max-w-[240px]">
+                              <span title={location} className="block truncate">
+                                {location}
+                              </span>
                             </Table.Cell>
-                            <Table.Cell className="text-xs text-muted">{ev.referrer_domain || "(直接访问)"}</Table.Cell>
-                            <Table.Cell className="text-xs text-muted">
-                              {[ev.browser, ev.os, ev.device].filter(Boolean).join(" · ") || "—"}
+                            <Table.Cell className="max-w-[160px] text-xs text-muted xl:max-w-[220px]">
+                              <span title={referrer} className="block truncate">
+                                {referrer}
+                              </span>
                             </Table.Cell>
-                            <Table.Cell className="text-right text-xs text-muted tabular-nums">
+                            <Table.Cell className="max-w-[180px] text-xs text-muted xl:max-w-[240px]">
+                              <span title={env} className="block truncate">
+                                {env}
+                              </span>
+                            </Table.Cell>
+                            <Table.Cell className="whitespace-nowrap text-right text-xs text-muted tabular-nums">
                               {formatDateTime(ev.created_at, activeTZ)}
                             </Table.Cell>
-                            <Table.Cell className="text-right">
+                            <Table.Cell className="whitespace-nowrap text-right">
                               <Button size="sm" variant="ghost" onPress={() => setInspectEvent(ev)}>
                                 {hasProps ? "属性 / 轨迹" : "轨迹"}
                               </Button>

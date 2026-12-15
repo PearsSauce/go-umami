@@ -167,7 +167,7 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
   return (
     <div className="min-h-screen bg-background text-foreground">
       <header className="border-b border-border/70 bg-surface">
-        <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between px-5 sm:px-8">
+        <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between px-5 sm:px-8">
           <Link href="/" className="flex items-center gap-2.5 text-foreground no-underline">
             <UmamiLogoIcon className="h-5 w-5" />
             <span className="text-[16px] font-bold tracking-tight">umami</span>
@@ -196,7 +196,7 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
         </div>
       </header>
 
-      <main className="mx-auto flex max-w-[1200px] flex-col gap-6 px-5 py-8 sm:px-8">
+      <main className="mx-auto flex max-w-[1280px] flex-col gap-6 px-5 py-8 sm:px-8">
         {error ? (
           <Card>
             <Card.Content>

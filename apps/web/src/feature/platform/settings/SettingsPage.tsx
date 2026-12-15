@@ -2,6 +2,7 @@ import { Tabs } from "@heroui/react";
 import { useState } from "react";
 
 import type { StepUpTicketResponse, SystemRole } from "../../../shared/apiClient";
+import { FORM_READING_MAX_WIDTH_CLASS } from "../../../shared/layoutWidth";
 import { ApiKeyManager } from "../../iam/apikey/ApiKeyManager";
 import { SecurityCenter } from "../../iam/security/SecurityCenter";
 import { ProfilePasswordCard } from "../../iam/user/ProfilePasswordCard";
@@ -17,7 +18,7 @@ export function SettingsPage({ token, username, userRole }: SettingsPageProps) {
   const [latestStepUp, setLatestStepUp] = useState<StepUpTicketResponse | null>(null);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className={`flex w-full ${FORM_READING_MAX_WIDTH_CLASS} flex-col gap-6`}>
       <div>
         <h1 className="text-2xl font-semibold tracking-tight text-foreground">设置</h1>
         <p className="mt-0.5 text-xs text-muted">管理个人档案、密码与双因素安全、开放 API 密钥及实例配置</p>

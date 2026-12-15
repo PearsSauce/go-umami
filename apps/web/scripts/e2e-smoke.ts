@@ -254,16 +254,22 @@ async function main() {
       ),
     );
 
-    const websitesLayout = await client.eval<{ chipHeight: number; headerSingleLine: boolean }>(`(() => {
+    const websitesLayout = await client.eval<{ chipHeight: number; headerSingleLine: boolean; maxW: string; tier: string }>(`(() => {
       const chip = Array.from(document.querySelectorAll("span")).find((el) => /\\d+\\s*在线/.test(el.textContent || ""));
       const th = Array.from(document.querySelectorAll("[role='columnheader']")).find((el) => (el.textContent || "").includes("近 7 天访客"));
+      const shell = document.querySelector("[data-layout-tier]");
       return {
         chipHeight: chip ? chip.getBoundingClientRect().height : 0,
         headerSingleLine: th ? th.getBoundingClientRect().height < 42 : true,
+        maxW: shell ? getComputedStyle(shell).maxWidth : "",
+        tier: shell?.getAttribute("data-layout-tier") || "",
       };
     })()`);
     if (websitesLayout.chipHeight > 28) {
       throw new Error(`网站列表“在线”标签折行异常：height=${websitesLayout.chipHeight}px`);
+    }
+    if (websitesLayout.tier !== "standard" || websitesLayout.maxW !== "1280px") {
+      throw new Error(`网站列表应使用 standard/1280px 布局档，实际为 ${websitesLayout.tier}/${websitesLayout.maxW}`);
     }
     assertStep("登录控制台并验证网站列表聚合 KPI、微统计与单行标签排版");
 
@@ -420,6 +426,24 @@ async function main() {
         `document.body.innerText.includes("危险操作") && document.body.innerText.includes("重置统计数据") && document.body.innerText.includes("删除当前网站")`,
       ),
     );
+    const settingsLayout = await client.eval<{ outerTier: string; outerMaxW: string; formMaxW: string; leftDelta: number }>(`(() => {
+      const outer = document.querySelector("[data-layout-tier]");
+      const heading = document.querySelector("h1");
+      const formWrap = heading?.parentElement?.parentElement;
+      if (!outer || !formWrap) return { outerTier: "", outerMaxW: "", formMaxW: "", leftDelta: 999 };
+      const padLeft = parseFloat(getComputedStyle(outer).paddingLeft) || 0;
+      const outerContentLeft = outer.getBoundingClientRect().left + padLeft;
+      const formLeft = formWrap.getBoundingClientRect().left;
+      return {
+        outerTier: outer.getAttribute("data-layout-tier") || "",
+        outerMaxW: getComputedStyle(outer).maxWidth,
+        formMaxW: getComputedStyle(formWrap).maxWidth,
+        leftDelta: Math.abs(formLeft - outerContentLeft),
+      };
+    })()`);
+    if (settingsLayout.outerTier !== "workbench" || settingsLayout.outerMaxW !== "1440px" || settingsLayout.formMaxW !== "960px" || settingsLayout.leftDelta > 2) {
+      throw new Error(`站点设置三档外层对齐/内收 960px 校验失败：${JSON.stringify(settingsLayout)}`);
+    }
     await client.eval(`Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").trim() === "重置数据")?.click()`);
     await waitFor("输入名称确认重置弹窗打开且确认按钮默认禁用", () =>
       client!.eval<boolean>(`(() => {

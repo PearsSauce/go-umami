@@ -5,6 +5,7 @@ import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import type { SystemRole, WebsiteItem } from "./apiClient";
 import { DATE_RANGE_OPTIONS, type DateRangePreset } from "./dateRange";
+import { LAYOUT_CONTAINER_CLASS, resolveLayoutWidthTier } from "./layoutWidth";
 import {
   ActivityIcon,
   BoardIcon,
@@ -110,6 +111,7 @@ function AppShellInner({
   const [cmdQuery, setCmdQuery] = useState("");
 
   const expanded = isMobile || isOpen;
+  const layoutTier = resolveLayoutWidthTier(route);
   const inWebsite = route.section === "websites" && Boolean(route.websiteId);
   const activeWebsite = websites.find((w) => w.ID === route.websiteId) ?? null;
   const fallbackWebsite = activeWebsite ?? websites[0] ?? null;
@@ -551,7 +553,12 @@ function AppShellInner({
           </div>
         </header>
 
-        <div className="mx-auto w-full max-w-[1280px] flex-1 px-5 py-8 sm:px-8">{children}</div>
+        <div
+          data-layout-tier={layoutTier}
+          className={`mx-auto w-full ${LAYOUT_CONTAINER_CLASS[layoutTier]} flex-1 px-5 py-8 sm:px-8`}
+        >
+          {children}
+        </div>
       </Sidebar.Main>
 
       <Command>

@@ -32,6 +32,7 @@ import {
 import { copyToClipboard } from "../../../shared/clipboard";
 import { formatDateTime, TIMEZONE_OPTIONS } from "../../../shared/dateRange";
 import { CopyIcon, RefreshIcon, TrashIcon } from "../../../shared/icons";
+import { FORM_READING_MAX_WIDTH_CLASS } from "../../../shared/layoutWidth";
 
 export interface WebsiteSettingsPageProps {
   token: string;
@@ -191,7 +192,7 @@ export function WebsiteSettingsPage({
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className={`flex w-full ${FORM_READING_MAX_WIDTH_CLASS} flex-col gap-6`}>
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">网站设置</h1>
         <p className="mt-0.5 text-xs text-muted">

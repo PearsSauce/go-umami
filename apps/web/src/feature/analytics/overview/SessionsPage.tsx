@@ -232,14 +232,14 @@ export function SessionsPage({
             <Table.ScrollContainer>
               <Table.Content aria-label="访客会话列表">
                 <Table.Header>
-                  <Table.Column isRowHeader>访客会话</Table.Column>
-                  <Table.Column>地理归属</Table.Column>
-                  <Table.Column>环境</Table.Column>
-                  <Table.Column>入口 / 出口</Table.Column>
-                  <Table.Column className="text-right">浏览 / 事件</Table.Column>
-                  <Table.Column className="text-right">访问时长</Table.Column>
-                  <Table.Column className="text-right">开始时间</Table.Column>
-                  <Table.Column className="text-right">操作</Table.Column>
+                  <Table.Column isRowHeader className="whitespace-nowrap">访客会话</Table.Column>
+                  <Table.Column className="whitespace-nowrap">地理归属</Table.Column>
+                  <Table.Column className="whitespace-nowrap">环境</Table.Column>
+                  <Table.Column className="whitespace-nowrap">入口 / 出口</Table.Column>
+                  <Table.Column className="whitespace-nowrap text-right">浏览 / 事件</Table.Column>
+                  <Table.Column className="whitespace-nowrap text-right">访问时长</Table.Column>
+                  <Table.Column className="whitespace-nowrap text-right">开始时间</Table.Column>
+                  <Table.Column className="whitespace-nowrap text-right">操作</Table.Column>
                 </Table.Header>
                 <Table.Body>
                   {sessions.map((s) => {
@@ -251,15 +251,27 @@ export function SessionsPage({
                     const env = [s.browser, s.os, s.device].filter(Boolean).join(" · ") || "—";
                     return (
                       <Table.Row key={s.visit_id} id={s.visit_id}>
-                        <Table.Cell className="font-mono text-xs text-foreground">
+                        <Table.Cell className="whitespace-nowrap font-mono text-xs text-foreground">
                           #{s.session_seq} · {s.visit_id.slice(0, 8)}
                         </Table.Cell>
-                        <Table.Cell className="max-w-[180px] truncate text-xs text-foreground">{location}</Table.Cell>
-                        <Table.Cell className="max-w-[180px] truncate text-xs text-muted">{env}</Table.Cell>
-                        <Table.Cell className="max-w-[240px]">
-                          <div className="truncate font-mono text-xs text-foreground">{s.entry_path}</div>
+                        <Table.Cell className="max-w-[180px] text-xs text-foreground xl:max-w-[240px]">
+                          <span title={location} className="block truncate">
+                            {location}
+                          </span>
+                        </Table.Cell>
+                        <Table.Cell className="max-w-[180px] text-xs text-muted xl:max-w-[240px]">
+                          <span title={env} className="block truncate">
+                            {env}
+                          </span>
+                        </Table.Cell>
+                        <Table.Cell className="max-w-[240px] xl:max-w-[340px]">
+                          <div title={s.entry_path} className="truncate font-mono text-xs text-foreground">
+                            {s.entry_path}
+                          </div>
                           {s.exit_path && s.exit_path !== s.entry_path && (
-                            <div className="truncate font-mono text-[11px] text-muted">→ {s.exit_path}</div>
+                            <div title={s.exit_path} className="truncate font-mono text-[11px] text-muted">
+                              → {s.exit_path}
+                            </div>
                           )}
                         </Table.Cell>
                         <Table.Cell className="text-right text-xs tabular-nums">

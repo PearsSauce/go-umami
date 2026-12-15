@@ -1578,17 +1578,22 @@ export function VisitorGeoMap({
 
             <GeoMap.Controls position="bottom-right">
               <GeoMap.ZoomControl
-                className="rounded-xl border border-separator/70 bg-surface/90 shadow-sm backdrop-blur-md"
+                variant="ghost"
+                className="overflow-hidden rounded-3xl border border-border/80 bg-surface/95 shadow-sm backdrop-blur-md"
                 zoomInLabel="放大地图"
                 zoomOutLabel="缩小地图"
               />
               {mapMode === "world-3d" && (
                 <>
                   <GeoMap.CompassControl
-                    className="rounded-xl border border-separator/70 bg-surface/90 shadow-sm backdrop-blur-md"
+                    variant="ghost"
+                    className="overflow-hidden rounded-3xl border border-border/80 bg-surface/95 shadow-sm backdrop-blur-md"
                     label="重置正北视角"
                   />
-                  <GeoMap.ControlGroup className="rounded-xl border border-separator/70 bg-surface/90 shadow-sm backdrop-blur-md">
+                  <GeoMap.ControlGroup
+                    variant="ghost"
+                    className="overflow-hidden rounded-3xl border border-border/80 bg-surface/95 shadow-sm backdrop-blur-md"
+                  >
                     <GeoMap.ControlButton
                       label={autoSpin ? "暂停地球自转" : "开启地球自转"}
                       onPress={() => setAutoSpin((v) => !v)}
@@ -1599,7 +1604,8 @@ export function VisitorGeoMap({
                 </>
               )}
               <GeoMap.FullscreenControl
-                className="rounded-xl border border-separator/70 bg-surface/90 shadow-sm backdrop-blur-md"
+                variant="ghost"
+                className="overflow-hidden rounded-3xl border border-border/80 bg-surface/95 shadow-sm backdrop-blur-md"
                 label="全屏查看地图"
               />
             </GeoMap.Controls>

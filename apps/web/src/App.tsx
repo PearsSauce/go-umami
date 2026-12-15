@@ -178,7 +178,7 @@ function hasDeepLinkTarget(route: AppRoute): boolean {
 
 function PageFallback() {
   return (
-    <div className="mx-auto w-full max-w-[1200px] py-2">
+    <div className="w-full py-2">
       <PageViewSkeleton />
     </div>
   );
