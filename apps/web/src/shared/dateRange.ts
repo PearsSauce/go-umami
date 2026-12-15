@@ -1,4 +1,9 @@
-export type DateRangePreset = "today" | "24h" | "7d" | "30d" | "90d" | "this_month" | "this_year";
+export type DateRangePreset = "today" | "24h" | "7d" | "30d" | "90d" | "this_month" | "this_year" | "custom";
+
+export interface CustomDateRange {
+  startDate: string; // YYYY-MM-DD
+  endDate: string; // YYYY-MM-DD (inclusive)
+}
 
 export const DATE_RANGE_OPTIONS: { id: DateRangePreset; label: string }[] = [
   { id: "today", label: "今日" },
@@ -8,6 +13,7 @@ export const DATE_RANGE_OPTIONS: { id: DateRangePreset; label: string }[] = [
   { id: "90d", label: "最近 90 天" },
   { id: "this_month", label: "本月" },
   { id: "this_year", label: "今年" },
+  { id: "custom", label: "自定义范围" },
 ];
 
 export const TIMEZONE_OPTIONS = [
@@ -108,11 +114,34 @@ export function zonedMidnightToUTC(year: number, month: number, day: number, tim
   return guess;
 }
 
+function parseCivilDate(ymd?: string): { year: number; month: number; day: number } | null {
+  if (!ymd) return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
+  return { year, month, day };
+}
+
+// 生成默认近 7 天自定义自然日范围（按目标 IANA 时区对齐）。
+export function defaultCustomDateRange(timezone = "Asia/Shanghai", now: Date = new Date()): CustomDateRange {
+  const tz = normalizeTimezone(timezone);
+  const today = getZonedParts(now, tz);
+  const start = shiftCivilDate(today.year, today.month, today.day, -6);
+  return {
+    startDate: `${start.year}-${pad2(start.month)}-${pad2(start.day)}`,
+    endDate: `${today.year}-${pad2(today.month)}-${pad2(today.day)}`,
+  };
+}
+
 // 按所选 IANA 时区构造严格对齐自然日/整点边界的半开时间窗 [startAt, endAt)。
 export function buildDateWindow(
   preset: DateRangePreset,
   timezone = "Asia/Shanghai",
   now: Date = new Date(),
+  customRange?: CustomDateRange | null,
 ): { startAt: string; endAt: string } {
   if (preset === "24h") {
     const endMs = Math.ceil(now.getTime() / (3600 * 1000)) * 3600 * 1000;
@@ -124,6 +153,22 @@ export function buildDateWindow(
   }
 
   const tz = normalizeTimezone(timezone);
+  if (preset === "custom" && customRange) {
+    const parsedStart = parseCivilDate(customRange.startDate);
+    const parsedEnd = parseCivilDate(customRange.endDate);
+    if (parsedStart && parsedEnd) {
+      const startMs = zonedMidnightToUTC(parsedStart.year, parsedStart.month, parsedStart.day, tz);
+      const endNext = shiftCivilDate(parsedEnd.year, parsedEnd.month, parsedEnd.day, 1);
+      const endMs = zonedMidnightToUTC(endNext.year, endNext.month, endNext.day, tz);
+      if (endMs > startMs) {
+        return {
+          startAt: new Date(startMs).toISOString(),
+          endAt: new Date(endMs).toISOString(),
+        };
+      }
+    }
+  }
+
   const today = getZonedParts(now, tz);
   const tomorrow = shiftCivilDate(today.year, today.month, today.day, 1);
   const endMs = zonedMidnightToUTC(tomorrow.year, tomorrow.month, tomorrow.day, tz);
@@ -139,14 +184,14 @@ export function buildDateWindow(
     case "this_year":
       startDate = { year: today.year, month: 1, day: 1 };
       break;
-    case "7d":
-      startDate = shiftCivilDate(today.year, today.month, today.day, -6);
-      break;
     case "30d":
       startDate = shiftCivilDate(today.year, today.month, today.day, -29);
       break;
     case "90d":
       startDate = shiftCivilDate(today.year, today.month, today.day, -89);
+      break;
+    default:
+      startDate = shiftCivilDate(today.year, today.month, today.day, -6);
       break;
   }
 
@@ -154,6 +199,55 @@ export function buildDateWindow(
   return {
     startAt: new Date(startMs).toISOString(),
     endAt: new Date(endMs).toISOString(),
+  };
+}
+
+// 构造紧邻当前窗口之前、跨度完全一致的环比对比时间窗 [start - span, start)。
+export function buildPreviousDateWindow(startAt: string, endAt: string): { startAt: string; endAt: string } {
+  const start = parseValidDate(startAt);
+  const end = parseValidDate(endAt);
+  if (!start || !end || end.getTime() <= start.getTime()) {
+    return { startAt, endAt };
+  }
+  const spanMs = end.getTime() - start.getTime();
+  return {
+    startAt: new Date(start.getTime() - spanMs).toISOString(),
+    endAt: start.toISOString(),
+  };
+}
+
+export interface TrendDelta {
+  pct: number;
+  direction: "up" | "down" | "neutral";
+  label: string;
+}
+
+// 计算当前期与上期的环比涨跌幅（支持 0 基线与反向指标情绪翻转，如跳出率下降视为正向）。
+export function computeTrendDelta(current: number, previous: number, invertSentiment = false): TrendDelta {
+  if (!Number.isFinite(current) || !Number.isFinite(previous)) {
+    return { pct: 0, direction: "neutral", label: "0%" };
+  }
+  if (previous === 0) {
+    if (current === 0) {
+      return { pct: 0, direction: "neutral", label: "0%" };
+    }
+    const rawPct = current > 0 ? 100 : -100;
+    const isPositive = invertSentiment ? rawPct < 0 : rawPct > 0;
+    return {
+      pct: rawPct,
+      direction: isPositive ? "up" : "down",
+      label: rawPct > 0 ? "+100%" : "-100%",
+    };
+  }
+  const rawPct = Math.round(((current - previous) / Math.abs(previous)) * 100);
+  if (rawPct === 0) {
+    return { pct: 0, direction: "neutral", label: "0%" };
+  }
+  const isPositive = invertSentiment ? rawPct < 0 : rawPct > 0;
+  return {
+    pct: rawPct,
+    direction: isPositive ? "up" : "down",
+    label: `${rawPct > 0 ? "+" : ""}${rawPct}%`,
   };
 }
 

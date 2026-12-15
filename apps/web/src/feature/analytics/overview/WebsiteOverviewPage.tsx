@@ -1,5 +1,6 @@
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
+import { TrendChip } from "@heroui-pro/react/trend-chip";
 import {
   Alert,
   Button,
@@ -27,16 +28,21 @@ import {
   fetchOverviewStats,
   fetchOverviewTimeSeries,
   listAnnotations,
+  listSegments,
   type MetricItem,
   type OverviewFilterParams,
   type OverviewStats,
+  type SegmentItem,
   type TimeSeriesPoint,
   type WebsiteItem,
 } from "../../../shared/apiClient";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
+import { downloadCsv } from "../../../shared/csvExport";
 import {
   buildDateWindow,
-  DATE_RANGE_OPTIONS,
+  buildPreviousDateWindow,
+  computeTrendDelta,
+  type CustomDateRange,
   type DateRangePreset,
   formatDateWindowLabel,
   formatDurationSeconds,
@@ -45,8 +51,10 @@ import {
   formatShortNumber,
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
-import { GlobeIcon, RefreshIcon } from "../../../shared/icons";
+import { DateRangeSelector } from "../../../shared/DateRangeSelector";
+import { DownloadIcon, ExpandIcon, GlobeIcon, RefreshIcon } from "../../../shared/icons";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
+import { MetricsDetailDrawer } from "./MetricsDetailDrawer";
 
 // MapLibre 离线世界地图独立延迟拆包，避免进入首屏主壳体积预算。
 const VisitorGeoMap = lazy(() =>
@@ -58,15 +66,14 @@ export interface WebsiteOverviewPageProps {
   website: WebsiteItem;
   datePreset: DateRangePreset;
   onDatePresetChange: (preset: DateRangePreset) => void;
+  customDateRange: CustomDateRange | null;
+  onCustomDateRangeChange: (range: CustomDateRange) => void;
   timezone: string;
   onTimezoneChange: (tz: string) => void;
   onOpenSettings: () => void;
 }
 
-type FilterKey = keyof Pick<
-  OverviewFilterParams,
-  "url_path" | "event_name" | "referrer_domain" | "utm_source" | "browser" | "os" | "device" | "country" | "region" | "city"
->;
+type FilterKey = keyof OverviewFilterParams;
 
 const FILTER_LABELS: Record<FilterKey, string> = {
   url_path: "页面路径",
@@ -79,7 +86,70 @@ const FILTER_LABELS: Record<FilterKey, string> = {
   country: "国家/地区",
   region: "省/州",
   city: "城市",
+  referrer_neq: "排除来源",
+  url_regex: "路径正则",
 };
+
+interface KpiTrendBadgeProps {
+  current: number;
+  previous: number | undefined;
+  previousLabel: string;
+  invertSentiment?: boolean;
+}
+
+function KpiTrendBadge({ current, previous, previousLabel, invertSentiment = false }: KpiTrendBadgeProps) {
+  if (previous === undefined) return null;
+  const delta = computeTrendDelta(current, previous, invertSentiment);
+  const needsCustomArrow = invertSentiment && delta.direction !== "neutral";
+  return (
+    <Tooltip delay={0}>
+      <span className="inline-flex">
+        <TrendChip trend={delta.direction} variant="soft" size="sm" className="tabular-nums">
+          {needsCustomArrow && (
+            <TrendChip.Indicator>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                {delta.pct < 0 ? <path d="M12 5v14m5-5-5 5-5-5" /> : <path d="M12 19V5m-5 5 5-5 5 5" />}
+              </svg>
+            </TrendChip.Indicator>
+          )}
+          {delta.label}
+        </TrendChip>
+      </span>
+      <Tooltip.Content>
+        <p>较上期变化（上期：{previousLabel}）</p>
+      </Tooltip.Content>
+    </Tooltip>
+  );
+}
+
+function segmentToFilters(seg: SegmentItem): OverviewFilterParams {
+  const next: OverviewFilterParams = {};
+  for (const rule of seg.parameters?.filters ?? []) {
+    const val = rule.value?.trim();
+    if (!val) continue;
+    if (rule.op === "eq") {
+      if (
+        rule.column === "url_path" ||
+        rule.column === "referrer_domain" ||
+        rule.column === "utm_source" ||
+        rule.column === "browser" ||
+        rule.column === "os" ||
+        rule.column === "device" ||
+        rule.column === "country" ||
+        rule.column === "region" ||
+        rule.column === "city" ||
+        rule.column === "event_name"
+      ) {
+        next[rule.column] = val;
+      }
+    } else if (rule.op === "neq" && rule.column === "referrer_domain") {
+      next.referrer_neq = val;
+    } else if (rule.op === "regex" && rule.column === "url_path") {
+      next.url_regex = val;
+    }
+  }
+  return next;
+}
 
 interface BreakdownTab {
   key: FilterKey;
@@ -95,6 +165,7 @@ interface MetricBreakdownCardProps {
   loading: boolean;
   activeFilterValue?: string;
   onSelectValue: (key: FilterKey, value: string) => void;
+  onOpenDetail: (key: FilterKey, label: string) => void;
 }
 
 // 采用 HeroUI Tabs + Indicator 与 ProgressBar 构成的维度占比卡片，点击任意项可下钻筛选整页。
@@ -107,9 +178,11 @@ function MetricBreakdownCard({
   loading,
   activeFilterValue,
   onSelectValue,
+  onOpenDetail,
 }: MetricBreakdownCardProps) {
   const maxVal = Math.max(1, ...items.map((i) => i.visitors));
   const denom = Math.max(1, totalVisitors, maxVal);
+  const activeTabLabel = tabs.find((t) => t.key === activeTab)?.label ?? FILTER_LABELS[activeTab];
 
   const renderRows = () => {
     if (loading && items.length === 0) {
@@ -209,12 +282,40 @@ function MetricBreakdownCard({
           <div className="flex shrink-0 items-center gap-1.5">
             {loading && items.length > 0 && <Spinner size="sm" color="accent" aria-label="刷新维度" />}
             <span className="text-xs font-medium text-muted">访客</span>
+            <Tooltip delay={0}>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                aria-label={`查看全部${activeTabLabel}明细`}
+                onPress={() => onOpenDetail(activeTab, activeTabLabel)}
+                className="h-7 w-7 min-w-0"
+              >
+                <ExpandIcon className="h-3.5 w-3.5" />
+              </Button>
+              <Tooltip.Content>
+                <p>查看全部{activeTabLabel}明细</p>
+              </Tooltip.Content>
+            </Tooltip>
           </div>
         </div>
 
         <Tabs.Panel id={activeTab} className="flex-1 p-3">
           {renderRows()}
         </Tabs.Panel>
+
+        {items.length > 0 && (
+          <div className="flex items-center justify-end border-t border-border/60 px-3 py-1.5">
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => onOpenDetail(activeTab, activeTabLabel)}
+              className="h-7 px-2 text-xs text-muted"
+            >
+              查看全部{activeTabLabel}明细 →
+            </Button>
+          </div>
+        )}
       </Tabs>
     </Card>
   );
@@ -225,11 +326,17 @@ export function WebsiteOverviewPage({
   website,
   datePreset,
   onDatePresetChange,
+  customDateRange,
+  onCustomDateRangeChange,
   timezone,
   onTimezoneChange,
   onOpenSettings,
 }: WebsiteOverviewPageProps) {
   const [filters, setFilters] = useState<OverviewFilterParams>({});
+  const [selectedSegmentId, setSelectedSegmentId] = useState<string>("");
+  const [segments, setSegments] = useState<SegmentItem[]>([]);
+  const [detailDrawer, setDetailDrawer] = useState<{ key: FilterKey; label: string } | null>(null);
+
   const [pagesTab, setPagesTab] = useState<FilterKey>("url_path");
   const [sourceTab, setSourceTab] = useState<FilterKey>("referrer_domain");
   const [envTab, setEnvTab] = useState<FilterKey>("browser");
@@ -248,6 +355,7 @@ export function WebsiteOverviewPage({
   const [envLoading, setEnvLoading] = useState(false);
 
   const [stats, setStats] = useState<OverviewStats | null>(null);
+  const [prevStats, setPrevStats] = useState<OverviewStats | null>(null);
   const [series, setSeries] = useState<TimeSeriesPoint[]>([]);
   const [active, setActive] = useState<ActiveVisitorsResponse | null>(null);
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
@@ -262,7 +370,14 @@ export function WebsiteOverviewPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const windowBounds = useMemo(() => buildDateWindow(datePreset, timezone), [datePreset, timezone]);
+  const windowBounds = useMemo(
+    () => buildDateWindow(datePreset, timezone, new Date(), customDateRange),
+    [datePreset, timezone, customDateRange],
+  );
+  const prevWindowBounds = useMemo(
+    () => buildPreviousDateWindow(windowBounds.startAt, windowBounds.endAt),
+    [windowBounds.startAt, windowBounds.endAt],
+  );
   const windowLabel = useMemo(
     () => formatDateWindowLabel(datePreset, windowBounds.startAt, windowBounds.endAt, timezone),
     [datePreset, windowBounds.startAt, windowBounds.endAt, timezone],
@@ -270,7 +385,22 @@ export function WebsiteOverviewPage({
 
   useEffect(() => {
     setFilters((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    setSelectedSegmentId("");
   }, [website.ID]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void listSegments(token, website.ID)
+      .then((res) => {
+        if (!cancelled) setSegments(res.items);
+      })
+      .catch(() => {
+        if (!cancelled) setSegments([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, website.ID]);
 
   // 整页概览加载仅响应站点、时间窗、时区与筛选变化；单张维度卡片内切换 Tab 走独立局部请求，杜绝全页重刷。
   const loadOverview = useCallback(async () => {
@@ -280,8 +410,9 @@ export function WebsiteOverviewPage({
     const curSourceTab = sourceTabRef.current;
     const curEnvTab = envTabRef.current;
     try {
-      const [st, ts, act, anns, pMet, sMet, eMet, cMet, rMet, ciMet] = await Promise.all([
+      const [st, prevSt, ts, act, anns, pMet, sMet, eMet, cMet, rMet, ciMet] = await Promise.all([
         fetchOverviewStats(token, website.ID, { ...windowBounds, tz: timezone, filters }),
+        fetchOverviewStats(token, website.ID, { ...prevWindowBounds, tz: timezone, filters }).catch(() => null),
         fetchOverviewTimeSeries(token, website.ID, { ...windowBounds, tz: timezone, filters }),
         fetchActiveVisitors(token, website.ID),
         listAnnotations(token, website.ID).catch(() => ({ items: [] as AnnotationItem[] })),
@@ -293,6 +424,7 @@ export function WebsiteOverviewPage({
         fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "city", limit: 60, filters }),
       ]);
       setStats(st);
+      setPrevStats(prevSt);
       setSeries(ts.series);
       setActive(act);
       setAnnotations(anns.items);
@@ -307,7 +439,7 @@ export function WebsiteOverviewPage({
     } finally {
       setLoading(false);
     }
-  }, [token, website.ID, windowBounds, timezone, filters]);
+  }, [token, website.ID, windowBounds, prevWindowBounds, timezone, filters]);
 
   useEffect(() => {
     void loadOverview();
@@ -346,6 +478,7 @@ export function WebsiteOverviewPage({
   );
 
   const toggleFilter = (key: FilterKey, value: string) => {
+    setSelectedSegmentId("");
     setFilters((prev) => {
       const next = { ...prev };
       if (next[key] === value) {
@@ -355,6 +488,28 @@ export function WebsiteOverviewPage({
       }
       return next;
     });
+  };
+
+  const handleSelectSegment = (segId: string) => {
+    if (!segId || segId === "__none__") {
+      setSelectedSegmentId("");
+      setFilters({});
+      return;
+    }
+    const found = segments.find((s) => s.id === segId);
+    if (!found) return;
+    setSelectedSegmentId(found.id);
+    setFilters(segmentToFilters(found));
+  };
+
+  const handleExportOverviewCsv = () => {
+    const rows = series.map((pt) => [pt.date, pt.visitors, pt.pageviews]);
+    downloadCsv(
+      `${website.Name}-overview-${datePreset}.csv`,
+      ["日期", "精确访客数", "浏览量"],
+      rows,
+      `已导出 ${rows.length} 天趋势数据`,
+    );
   };
 
   const activeFilterEntries = Object.entries(filters).filter(([, v]) => Boolean(v)) as [FilterKey, string][];
@@ -370,6 +525,18 @@ export function WebsiteOverviewPage({
       avgDurationSec: visits > 0 ? Math.round(totalDurationSec / visits) : 0,
     };
   }, [stats?.visits, stats?.bounces, stats?.total_duration_sec]);
+
+  const prevSessionMetrics = useMemo(() => {
+    if (!prevStats) return null;
+    const visits = prevStats.visits ?? 0;
+    const bounces = prevStats.bounces ?? 0;
+    const totalDurationSec = prevStats.total_duration_sec ?? 0;
+    return {
+      visits,
+      bounceRate: visits > 0 ? Math.round((bounces / visits) * 100) : 0,
+      avgDurationSec: visits > 0 ? Math.round(totalDurationSec / visits) : 0,
+    };
+  }, [prevStats]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -415,28 +582,42 @@ export function WebsiteOverviewPage({
             <Chip.Label className="font-mono text-[11px] tabular-nums">{windowLabel}</Chip.Label>
           </Chip>
 
-          <Select
-            aria-label="选择统计时间范围"
-            variant="secondary"
-            value={datePreset}
-            onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
-            className="w-36"
-          >
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox>
-                {DATE_RANGE_OPTIONS.map((opt) => (
-                  <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
-                    {opt.label}
+          {segments.length > 0 && (
+            <Select
+              aria-label="套用已保存分段"
+              variant="secondary"
+              value={selectedSegmentId || "__none__"}
+              onChange={(k) => k != null && handleSelectSegment(String(k))}
+              className="w-40"
+            >
+              <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  <ListBox.Item id="__none__" textValue="全部访客（无分段）">
+                    全部访客
                     <ListBox.ItemIndicator />
                   </ListBox.Item>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
+                  {segments.map((seg) => (
+                    <ListBox.Item key={seg.id} id={seg.id} textValue={seg.name}>
+                      {seg.name}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          )}
+
+          <DateRangeSelector
+            preset={datePreset}
+            onPresetChange={onDatePresetChange}
+            customRange={customDateRange}
+            onCustomRangeChange={onCustomDateRangeChange}
+            timezone={timezone}
+          />
 
           <Select
             aria-label="选择报表时区"
@@ -460,6 +641,22 @@ export function WebsiteOverviewPage({
               </ListBox>
             </Select.Popover>
           </Select>
+
+          <Tooltip delay={0}>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="secondary"
+              isDisabled={series.length === 0}
+              onPress={handleExportOverviewCsv}
+              aria-label="导出趋势 CSV"
+            >
+              <DownloadIcon className="h-4 w-4" />
+            </Button>
+            <Tooltip.Content>
+              <p>导出当前趋势 CSV</p>
+            </Tooltip.Content>
+          </Tooltip>
 
           <Tooltip delay={0}>
             <Button
@@ -508,7 +705,15 @@ export function WebsiteOverviewPage({
               })}
             </TagGroup.List>
           </TagGroup>
-          <Button size="sm" variant="ghost" onPress={() => setFilters({})} className="h-7 px-2 text-xs text-muted">
+          <Button
+            size="sm"
+            variant="ghost"
+            onPress={() => {
+              setSelectedSegmentId("");
+              setFilters({});
+            }}
+            className="h-7 px-2 text-xs text-muted"
+          >
             清除全部
           </Button>
         </div>
@@ -528,7 +733,7 @@ export function WebsiteOverviewPage({
           <KPI.Header>
             <KPI.Title>浏览量</KPI.Title>
           </KPI.Header>
-          <KPI.Content>
+          <KPI.Content className="flex flex-wrap items-center gap-2">
             <KPI.Value value={stats?.pageviews ?? 0} className="tabular-nums">
               {() => (
                 <span title={formatExactNumber(stats?.pageviews ?? 0)}>
@@ -536,6 +741,11 @@ export function WebsiteOverviewPage({
                 </span>
               )}
             </KPI.Value>
+            <KpiTrendBadge
+              current={stats?.pageviews ?? 0}
+              previous={prevStats?.pageviews}
+              previousLabel={formatExactNumber(prevStats?.pageviews ?? 0)}
+            />
           </KPI.Content>
         </KPI>
         <KPIGroup.Separator />
@@ -543,7 +753,7 @@ export function WebsiteOverviewPage({
           <KPI.Header>
             <KPI.Title>访问次数</KPI.Title>
           </KPI.Header>
-          <KPI.Content>
+          <KPI.Content className="flex flex-wrap items-center gap-2">
             <KPI.Value value={sessionMetrics.visits} className="tabular-nums">
               {() => (
                 <span title={formatExactNumber(sessionMetrics.visits)}>
@@ -551,6 +761,11 @@ export function WebsiteOverviewPage({
                 </span>
               )}
             </KPI.Value>
+            <KpiTrendBadge
+              current={sessionMetrics.visits}
+              previous={prevSessionMetrics?.visits}
+              previousLabel={formatExactNumber(prevSessionMetrics?.visits ?? 0)}
+            />
           </KPI.Content>
         </KPI>
         <KPIGroup.Separator />
@@ -558,7 +773,7 @@ export function WebsiteOverviewPage({
           <KPI.Header>
             <KPI.Title>访客</KPI.Title>
           </KPI.Header>
-          <KPI.Content>
+          <KPI.Content className="flex flex-wrap items-center gap-2">
             <KPI.Value value={stats?.visitors ?? 0} className="tabular-nums">
               {() => (
                 <span title={formatExactNumber(stats?.visitors ?? 0)}>
@@ -566,6 +781,11 @@ export function WebsiteOverviewPage({
                 </span>
               )}
             </KPI.Value>
+            <KpiTrendBadge
+              current={stats?.visitors ?? 0}
+              previous={prevStats?.visitors}
+              previousLabel={formatExactNumber(prevStats?.visitors ?? 0)}
+            />
           </KPI.Content>
         </KPI>
         <KPIGroup.Separator />
@@ -573,10 +793,16 @@ export function WebsiteOverviewPage({
           <KPI.Header>
             <KPI.Title>跳出率</KPI.Title>
           </KPI.Header>
-          <KPI.Content>
+          <KPI.Content className="flex flex-wrap items-center gap-2">
             <KPI.Value value={sessionMetrics.bounceRate} className="tabular-nums">
               {() => formatPercent(sessionMetrics.bounceRate)}
             </KPI.Value>
+            <KpiTrendBadge
+              current={sessionMetrics.bounceRate}
+              previous={prevSessionMetrics?.bounceRate}
+              previousLabel={formatPercent(prevSessionMetrics?.bounceRate ?? 0)}
+              invertSentiment
+            />
           </KPI.Content>
         </KPI>
         <KPIGroup.Separator />
@@ -584,10 +810,15 @@ export function WebsiteOverviewPage({
           <KPI.Header>
             <KPI.Title>平均访问时长</KPI.Title>
           </KPI.Header>
-          <KPI.Content>
+          <KPI.Content className="flex flex-wrap items-center gap-2">
             <KPI.Value value={sessionMetrics.avgDurationSec} className="tabular-nums">
               {() => formatDurationSeconds(sessionMetrics.avgDurationSec)}
             </KPI.Value>
+            <KpiTrendBadge
+              current={sessionMetrics.avgDurationSec}
+              previous={prevSessionMetrics?.avgDurationSec}
+              previousLabel={formatDurationSeconds(prevSessionMetrics?.avgDurationSec ?? 0)}
+            />
           </KPI.Content>
         </KPI>
       </KPIGroup>
@@ -611,6 +842,7 @@ export function WebsiteOverviewPage({
           loading={loading || pagesLoading}
           activeFilterValue={filters[pagesTab]}
           onSelectValue={toggleFilter}
+          onOpenDetail={(key, label) => setDetailDrawer({ key, label })}
         />
 
         <MetricBreakdownCard
@@ -629,6 +861,7 @@ export function WebsiteOverviewPage({
           loading={loading || sourceLoading}
           activeFilterValue={filters[sourceTab]}
           onSelectValue={toggleFilter}
+          onOpenDetail={(key, label) => setDetailDrawer({ key, label })}
         />
 
         <MetricBreakdownCard
@@ -648,6 +881,7 @@ export function WebsiteOverviewPage({
           loading={loading || envLoading}
           activeFilterValue={filters[envTab]}
           onSelectValue={toggleFilter}
+          onOpenDetail={(key, label) => setDetailDrawer({ key, label })}
         />
 
         <MetricBreakdownCard
@@ -663,6 +897,7 @@ export function WebsiteOverviewPage({
           loading={loading}
           activeFilterValue={filters[geoTab]}
           onSelectValue={toggleFilter}
+          onOpenDetail={(key, label) => setDetailDrawer({ key, label })}
         />
       </section>
 
@@ -691,6 +926,26 @@ export function WebsiteOverviewPage({
           onSelectCity={(city) => toggleFilter("city", city)}
         />
       </Suspense>
+
+      <MetricsDetailDrawer
+        isOpen={Boolean(detailDrawer)}
+        onClose={() => setDetailDrawer(null)}
+        token={token}
+        websiteId={website.ID}
+        websiteName={website.Name}
+        dimension={detailDrawer?.key ?? "url_path"}
+        dimensionLabel={detailDrawer?.label ?? "页面"}
+        startAt={windowBounds.startAt}
+        endAt={windowBounds.endAt}
+        filters={filters}
+        totalVisitors={stats?.visitors ?? 0}
+        activeFilterValue={detailDrawer ? filters[detailDrawer.key] : undefined}
+        onSelectValue={(val) => {
+          if (detailDrawer) {
+            toggleFilter(detailDrawer.key, val);
+          }
+        }}
+      />
     </div>
   );
 }

@@ -98,6 +98,7 @@ function issueStatusLabel(status: "open" | "resolved" | "ignored"): string {
 }
 
 export function ExperienceWorkbench({ token, websiteId, websiteName }: ExperienceWorkbenchProps) {
+  const [activeTab, setActiveTab] = useState<"replay" | "heatmap" | "errors" | "vitals">("replay");
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
   );
@@ -123,6 +124,12 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
   const [vitalsReport, setVitalsReport] = useState<VitalsReportResponse | null>(null);
   const [vitalsPathFilter, setVitalsPathFilter] = useState<string>("");
+  const [debouncedVitalsPath, setDebouncedVitalsPath] = useState<string>("");
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedVitalsPath(vitalsPathFilter), 280);
+    return () => window.clearTimeout(timer);
+  }, [vitalsPathFilter]);
 
   useEffect(() => {
     const mq = window.matchMedia("(min-width: 1024px)");
@@ -237,42 +244,51 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   const loadVitals = useCallback(async () => {
     if (!websiteId) return;
     try {
-      const res = await fetchVitalsReport(token, websiteId, vitalsPathFilter || undefined);
+      const res = await fetchVitalsReport(token, websiteId, debouncedVitalsPath || undefined);
       setVitalsReport(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载性能指标失败");
     }
-  }, [token, websiteId, vitalsPathFilter]);
+  }, [token, websiteId, debouncedVitalsPath]);
+
+  // 按当前激活子视图按需懒加载，避免首次打开体验分析即同时拉取录屏分片、热图快照、错误堆栈与性能指标。
+  useEffect(() => {
+    if (activeTab === "replay") {
+      void loadReplays();
+    }
+  }, [activeTab, loadReplays]);
 
   useEffect(() => {
-    void loadReplays();
-  }, [loadReplays]);
-
-  useEffect(() => {
-    if (selectedSessionId) {
+    if (activeTab === "replay" && selectedSessionId) {
       void loadReplayPlayback(selectedSessionId);
     }
-  }, [selectedSessionId, loadReplayPlayback]);
+  }, [activeTab, selectedSessionId, loadReplayPlayback]);
 
   useEffect(() => {
-    void loadHeatmap();
-  }, [loadHeatmap]);
+    if (activeTab === "heatmap") {
+      void loadHeatmap();
+    }
+  }, [activeTab, loadHeatmap]);
 
   useEffect(() => {
-    void loadErrors();
-  }, [loadErrors]);
+    if (activeTab === "errors") {
+      void loadErrors();
+    }
+  }, [activeTab, loadErrors]);
 
   useEffect(() => {
-    if (selectedIssueId) {
+    if (activeTab === "errors" && selectedIssueId) {
       void loadIssueEvents(selectedIssueId);
-    } else {
+    } else if (!selectedIssueId) {
       setIssueEvents([]);
     }
-  }, [selectedIssueId, loadIssueEvents]);
+  }, [activeTab, selectedIssueId, loadIssueEvents]);
 
   useEffect(() => {
-    void loadVitals();
-  }, [loadVitals]);
+    if (activeTab === "vitals") {
+      void loadVitals();
+    }
+  }, [activeTab, loadVitals]);
 
   // Shadow DOM 隔离挂载 rrweb-player 并严格卸载内部 iframe 防止内存泄漏。
   useEffect(() => {
@@ -856,7 +872,11 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         </Alert>
       )}
 
-      <Tabs defaultSelectedKey="replay" className="w-full">
+      <Tabs
+        selectedKey={activeTab}
+        onSelectionChange={(k) => setActiveTab(String(k) as "replay" | "heatmap" | "errors" | "vitals")}
+        className="w-full"
+      >
         <Tabs.ListContainer>
           <Tabs.List aria-label="体验分析子视图">
             <Tabs.Tab id="replay">

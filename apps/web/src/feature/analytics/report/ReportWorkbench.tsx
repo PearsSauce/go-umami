@@ -16,6 +16,9 @@ import {
   Table,
   Tabs,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+  Tooltip,
 } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -29,14 +32,17 @@ import {
   runAttributionReport,
   runFunnelReport,
 } from "../../../shared/apiClient";
+import { downloadCsv } from "../../../shared/csvExport";
 import {
-  DATE_RANGE_OPTIONS,
+  type CustomDateRange,
   type DateRangePreset,
   formatDateWindowLabel,
   formatExactNumber,
   formatPercent,
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
+import { DateRangeSelector } from "../../../shared/DateRangeSelector";
+import { DownloadIcon } from "../../../shared/icons";
 
 export interface ReportWorkbenchProps {
   token: string;
@@ -44,6 +50,8 @@ export interface ReportWorkbenchProps {
   websiteName: string;
   datePreset: DateRangePreset;
   onDatePresetChange: (preset: DateRangePreset) => void;
+  customDateRange: CustomDateRange | null;
+  onCustomDateRangeChange: (range: CustomDateRange) => void;
   startAt: string;
   endAt: string;
   timezone?: string;
@@ -187,10 +195,13 @@ export function ReportWorkbench({
   websiteName,
   datePreset,
   onDatePresetChange,
+  customDateRange,
+  onCustomDateRangeChange,
   startAt,
   endAt,
   timezone = "Asia/Shanghai",
 }: ReportWorkbenchProps) {
+  const [activeTab, setActiveTab] = useState<"funnel" | "retention" | "attribution">("funnel");
   const [error, setError] = useState<string | null>(null);
 
   const [funnelSteps, setFunnelSteps] = useState<FunnelStepInput[]>([
@@ -203,6 +214,7 @@ export function ReportWorkbench({
   const [funnelLoading, setFunnelLoading] = useState(false);
 
   const [retentionTZ, setRetentionTZ] = useState<string>("Asia/Shanghai");
+  const [retentionDays, setRetentionDays] = useState<7 | 14 | 30>(7);
   const [retentionData, setRetentionData] = useState<RetentionResponse | null>(null);
   const [retentionLoading, setRetentionLoading] = useState(false);
 
@@ -242,7 +254,7 @@ export function ReportWorkbench({
         startAt,
         endAt,
         tz: retentionTZ,
-        maxDays: 7,
+        maxDays: retentionDays,
       });
       setRetentionData(res);
     } catch (err) {
@@ -250,7 +262,7 @@ export function ReportWorkbench({
     } finally {
       setRetentionLoading(false);
     }
-  }, [token, websiteId, startAt, endAt, retentionTZ]);
+  }, [token, websiteId, startAt, endAt, retentionTZ, retentionDays]);
 
   const loadAttribution = useCallback(async () => {
     if (!websiteId) return;
@@ -274,17 +286,24 @@ export function ReportWorkbench({
     }
   }, [token, websiteId, startAt, endAt, attrModel, attrChannel, goalType, goalValue, lookbackDays]);
 
+  // 仅在对应报表子视图激活时执行重查询，避免首次进入报表页同时触发三路聚合负载。
   useEffect(() => {
-    void loadFunnel();
-  }, [loadFunnel]);
+    if (activeTab === "funnel") {
+      void loadFunnel();
+    }
+  }, [activeTab, loadFunnel]);
 
   useEffect(() => {
-    void loadRetention();
-  }, [loadRetention]);
+    if (activeTab === "retention") {
+      void loadRetention();
+    }
+  }, [activeTab, loadRetention]);
 
   useEffect(() => {
-    void loadAttribution();
-  }, [loadAttribution]);
+    if (activeTab === "attribution") {
+      void loadAttribution();
+    }
+  }, [activeTab, loadAttribution]);
 
   const funnelChartData = useMemo<Record<string, string | number>[]>(() => {
     if (!funnelData?.steps.length) return [];
@@ -302,7 +321,7 @@ export function ReportWorkbench({
     if (rows.length === 0) return [];
     const latestRow = rows[rows.length - 1];
     const points: Record<string, string | number>[] = [];
-    for (let day = 0; day <= 7; day++) {
+    for (let day = 0; day <= retentionDays; day++) {
       let totalCohort = 0;
       let totalRetained = 0;
       for (const row of rows) {
@@ -325,7 +344,53 @@ export function ReportWorkbench({
       points.push(point);
     }
     return points;
-  }, [retentionData]);
+  }, [retentionData, retentionDays]);
+
+  const handleExportReportCsv = () => {
+    if (activeTab === "funnel" && funnelData?.steps.length) {
+      downloadCsv(
+        `${websiteName}-funnel.csv`,
+        ["步骤", "类型", "目标值", "到达访客", "流失访客", "步进转化率", "总体转化率"],
+        funnelData.steps.map((s) => [
+          s.step,
+          s.type,
+          s.value,
+          s.visitors,
+          s.dropoff,
+          formatPercent(s.step_conversion_rate, 1),
+          formatPercent(s.overall_conversion_rate, 1),
+        ]),
+        "已导出漏斗转化报表 CSV",
+      );
+      return;
+    }
+    if (activeTab === "retention" && retentionData?.rows.length) {
+      const headers = ["队列日期", "队列访客", ...Array.from({ length: retentionDays + 1 }, (_, i) => `第 ${i} 天`)];
+      const rows = retentionData.rows.map((r) => [
+        r.date,
+        r.cohort_size,
+        ...Array.from({ length: retentionDays + 1 }, (_, offset) => {
+          const cell = r.retention.find((c) => c.day_offset === offset);
+          return cell ? formatPercent(cell.rate, 1) : "";
+        }),
+      ]);
+      downloadCsv(`${websiteName}-retention-${retentionDays}d.csv`, headers, rows, "已导出队列留存矩阵 CSV");
+      return;
+    }
+    if (activeTab === "attribution" && attrData?.items.length) {
+      downloadCsv(
+        `${websiteName}-attribution.csv`,
+        ["归因渠道", "转化访客", "占比"],
+        attrData.items.map((it) => [it.channel, it.conversions, formatPercent(it.share, 1)]),
+        "已导出渠道归因报表 CSV",
+      );
+    }
+  };
+
+  const canExportCurrent =
+    (activeTab === "funnel" && Boolean(funnelData?.steps.length)) ||
+    (activeTab === "retention" && Boolean(retentionData?.rows.length)) ||
+    (activeTab === "attribution" && Boolean(attrData?.items.length));
 
   const hasLatestCohortCurve = useMemo(
     () => retentionCurveData.some((pt) => typeof pt.latestRate === "number"),
@@ -355,28 +420,28 @@ export function ReportWorkbench({
               {formatDateWindowLabel(datePreset, startAt, endAt, timezone)}
             </Chip.Label>
           </Chip>
-          <Select
-            aria-label="选择统计时间范围"
-            variant="secondary"
-            value={datePreset}
-            onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
-            className="w-36"
-          >
-            <Select.Trigger>
-              <Select.Value />
-              <Select.Indicator />
-            </Select.Trigger>
-            <Select.Popover>
-              <ListBox>
-                {DATE_RANGE_OPTIONS.map((opt) => (
-                  <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
-                    {opt.label}
-                    <ListBox.ItemIndicator />
-                  </ListBox.Item>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
+          <DateRangeSelector
+            preset={datePreset}
+            onPresetChange={onDatePresetChange}
+            customRange={customDateRange}
+            onCustomRangeChange={onCustomDateRangeChange}
+            timezone={timezone}
+          />
+          <Tooltip delay={0}>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="secondary"
+              isDisabled={!canExportCurrent}
+              onPress={handleExportReportCsv}
+              aria-label="导出当前报表 CSV"
+            >
+              <DownloadIcon className="h-4 w-4" />
+            </Button>
+            <Tooltip.Content>
+              <p>导出当前报表 CSV</p>
+            </Tooltip.Content>
+          </Tooltip>
         </div>
       </div>
 
@@ -389,7 +454,11 @@ export function ReportWorkbench({
         </Alert>
       )}
 
-      <Tabs defaultSelectedKey="funnel" className="w-full">
+      <Tabs
+        selectedKey={activeTab}
+        onSelectionChange={(k) => setActiveTab(String(k) as "funnel" | "retention" | "attribution")}
+        className="w-full"
+      >
         <Tabs.ListContainer>
           <Tabs.List aria-label="报表类型切换">
             <Tabs.Tab id="funnel">
@@ -630,30 +699,50 @@ export function ReportWorkbench({
             <Card.Header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <Card.Title className="text-sm">队列留存热力表</Card.Title>
-                <Card.Description>按每日首次访问队列追踪后续 7 天精确回访留存率</Card.Description>
+                <Card.Description>按每日首次访问队列追踪后续 {retentionDays} 天精确回访留存率</Card.Description>
               </div>
-              <Select
-                aria-label="留存报表时区"
-                variant="secondary"
-                value={retentionTZ}
-                onChange={(k) => k != null && setRetentionTZ(String(k))}
-                className="w-52"
-              >
-                <Select.Trigger>
-                  <Select.Value />
-                  <Select.Indicator />
-                </Select.Trigger>
-                <Select.Popover>
-                  <ListBox>
-                    {TIMEZONE_OPTIONS.map((tz) => (
-                      <ListBox.Item key={tz.id} id={tz.id} textValue={tz.label}>
-                        {tz.label}
-                        <ListBox.ItemIndicator />
-                      </ListBox.Item>
-                    ))}
-                  </ListBox>
-                </Select.Popover>
-              </Select>
+              <div className="flex flex-wrap items-center gap-2">
+                <ToggleButtonGroup
+                  aria-label="选择留存观察窗口"
+                  size="sm"
+                  selectionMode="single"
+                  disallowEmptySelection
+                  selectedKeys={new Set([String(retentionDays)])}
+                  onSelectionChange={(keys) => {
+                    const first = Number([...keys][0]);
+                    if (first === 7 || first === 14 || first === 30) {
+                      setRetentionDays(first);
+                    }
+                  }}
+                >
+                  <ToggleButton id="7">7 天</ToggleButton>
+                  <ToggleButton id="14">14 天</ToggleButton>
+                  <ToggleButton id="30">30 天</ToggleButton>
+                </ToggleButtonGroup>
+
+                <Select
+                  aria-label="留存报表时区"
+                  variant="secondary"
+                  value={retentionTZ}
+                  onChange={(k) => k != null && setRetentionTZ(String(k))}
+                  className="w-52"
+                >
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {TIMEZONE_OPTIONS.map((tz) => (
+                        <ListBox.Item key={tz.id} id={tz.id} textValue={tz.label}>
+                          {tz.label}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+              </div>
             </Card.Header>
             <Card.Content className="flex flex-col gap-5">
               {retentionLoading && !retentionData ? (
@@ -727,7 +816,7 @@ export function ReportWorkbench({
                       <Table.Header>
                         <Table.Column isRowHeader>日期</Table.Column>
                         <Table.Column className="text-right">访客</Table.Column>
-                        {Array.from({ length: 8 }, (_, i) => (
+                        {Array.from({ length: retentionDays + 1 }, (_, i) => (
                           <Table.Column key={i} className="text-center">
                             第 {i} 天
                           </Table.Column>
@@ -740,7 +829,7 @@ export function ReportWorkbench({
                             <Table.Cell className="text-right font-semibold text-foreground">
                               {formatExactNumber(row.cohort_size)}
                             </Table.Cell>
-                            {Array.from({ length: 8 }, (_, offset) => {
+                            {Array.from({ length: retentionDays + 1 }, (_, offset) => {
                               const cell = row.retention.find((c) => c.day_offset === offset);
                               if (!cell) {
                                 return (

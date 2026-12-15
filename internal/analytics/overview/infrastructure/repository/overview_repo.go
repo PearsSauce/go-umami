@@ -3,8 +3,10 @@ package repository
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/RoaringBitmap/roaring/v2"
@@ -492,33 +494,82 @@ func (r *OverviewRepo) QueryMetrics(
 	return out, nil
 }
 
-// QuerySessions 分页查询 analytics_visit_summary 访问摘要明细（显式列 + LIMIT/OFFSET，通则 §7.4）。
+// QuerySessions 按 visit_id 分页查询会话摘要明细（含地理、环境、事件数、受控白名单筛选、关键词过滤与精确总数）。
 func (r *OverviewRepo) QuerySessions(
 	ctx context.Context,
 	websiteID uuid.UUID,
 	start, end time.Time,
+	filter overviewdomain.DetailsFilter,
 	limit, offset int32,
-) ([]overviewdomain.SessionSummaryItem, error) {
+) (overviewdomain.SessionPage, error) {
 	tx, err := inTx(ctx)
 	if err != nil {
-		return nil, err
+		return overviewdomain.SessionPage{}, err
 	}
-	rows, err := tx.Query(ctx, `
-		SELECT
-			visit_id, session_seq, started_at, ended_at, pageviews, entry_path, exit_path
-		FROM analytics_visit_summary
-		WHERE website_id = $1
-		  AND started_at >= $2
-		  AND started_at < $3
-		ORDER BY started_at DESC, visit_id DESC
-		LIMIT $4 OFFSET $5
-	`, websiteID, start.UTC(), end.UTC(), limit, offset)
+	whereExtra, extraArgs, err := builder.BuildWhereSQL(filter.Filters, 4)
 	if err != nil {
-		return nil, fmt.Errorf("query session summaries: %w", err)
+		return overviewdomain.SessionPage{}, err
+	}
+	args := append([]any{websiteID, start.UTC(), end.UTC()}, extraArgs...)
+	nextIdx := 4 + len(extraArgs)
+
+	searchClause := ""
+	if q := strings.TrimSpace(filter.Search); q != "" {
+		pattern := "%" + escapeLikePattern(q) + "%"
+		searchClause = fmt.Sprintf(
+			`WHERE entry_path ILIKE $%d ESCAPE '\' OR exit_path ILIKE $%d ESCAPE '\' OR browser ILIKE $%d ESCAPE '\' OR os ILIKE $%d ESCAPE '\' OR country ILIKE $%d ESCAPE '\' OR region ILIKE $%d ESCAPE '\' OR city ILIKE $%d ESCAPE '\'`,
+			nextIdx, nextIdx, nextIdx, nextIdx, nextIdx, nextIdx, nextIdx,
+		)
+		args = append(args, pattern)
+		nextIdx++
+	}
+	limitIdx := nextIdx
+	offsetIdx := nextIdx + 1
+	args = append(args, limit, offset)
+
+	// #nosec G202 -- whereExtra 与 searchClause 仅由受控白名单列与参数占位符拼装。
+	sqlStr := fmt.Sprintf(`
+		WITH filtered_visits AS (
+			SELECT
+				visit_id,
+				MAX(session_seq)::integer AS session_seq,
+				MIN(created_at) AS started_at,
+				MAX(created_at) AS ended_at,
+				COALESCE(COUNT(*) FILTER (WHERE event_type = 1), 0)::integer AS pageviews,
+				COALESCE(COUNT(*) FILTER (WHERE event_type = 2), 0)::integer AS events,
+				COALESCE((ARRAY_AGG(url_path ORDER BY created_at ASC, event_id ASC))[1], '') AS entry_path,
+				COALESCE((ARRAY_AGG(url_path ORDER BY created_at DESC, event_id DESC))[1], '') AS exit_path,
+				COALESCE(MAX(NULLIF(browser, '')), '') AS browser,
+				COALESCE(MAX(NULLIF(os, '')), '') AS os,
+				COALESCE(MAX(NULLIF(device, '')), '') AS device,
+				COALESCE(MAX(NULLIF(country, '')), '') AS country,
+				COALESCE(MAX(NULLIF(region, '')), '') AS region,
+				COALESCE(MAX(NULLIF(city, '')), '') AS city,
+				COALESCE(MAX(NULLIF(referrer_domain, '')), '') AS referrer_domain
+			FROM ingest_website_events
+			WHERE website_id = $1
+			  AND created_at >= $2
+			  AND created_at < $3%s
+			GROUP BY visit_id
+		)
+		SELECT
+			visit_id, session_seq, started_at, ended_at, pageviews, events,
+			entry_path, exit_path, browser, os, device, country, region, city, referrer_domain,
+			COUNT(*) OVER()::bigint AS total_count
+		FROM filtered_visits
+		%s
+		ORDER BY started_at DESC, visit_id DESC
+		LIMIT $%d OFFSET $%d
+	`, whereExtra, searchClause, limitIdx, offsetIdx)
+
+	rows, err := tx.Query(ctx, sqlStr, args...)
+	if err != nil {
+		return overviewdomain.SessionPage{}, fmt.Errorf("query session summaries: %w", err)
 	}
 	defer rows.Close()
 
 	out := make([]overviewdomain.SessionSummaryItem, 0)
+	var total int64
 	for rows.Next() {
 		var item overviewdomain.SessionSummaryItem
 		if err := rows.Scan(
@@ -527,66 +578,104 @@ func (r *OverviewRepo) QuerySessions(
 			&item.StartedAt,
 			&item.EndedAt,
 			&item.Pageviews,
+			&item.Events,
 			&item.EntryPath,
 			&item.ExitPath,
+			&item.Browser,
+			&item.OS,
+			&item.Device,
+			&item.Country,
+			&item.Region,
+			&item.City,
+			&item.ReferrerDomain,
+			&total,
 		); err != nil {
-			return nil, err
+			return overviewdomain.SessionPage{}, err
 		}
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return overviewdomain.SessionPage{}, err
 	}
-	return out, nil
+	return overviewdomain.SessionPage{Total: total, Items: out}, nil
 }
 
-// QueryEvents 分页查询 ingest_website_events 事件明细（显式列 + 受控白名单筛选 + LIMIT/OFFSET）。
+// QueryEvents 分页查询 ingest_website_events 事件明细（显式列 + 受控白名单筛选 + 事件类型/会话追踪 + LIMIT/OFFSET + 总数）。
 func (r *OverviewRepo) QueryEvents(
 	ctx context.Context,
 	websiteID uuid.UUID,
 	start, end time.Time,
-	filters []overviewdomain.FilterClause,
+	filter overviewdomain.DetailsFilter,
 	limit, offset int32,
-) ([]overviewdomain.EventDetailItem, error) {
+) (overviewdomain.EventPage, error) {
 	tx, err := inTx(ctx)
 	if err != nil {
-		return nil, err
+		return overviewdomain.EventPage{}, err
 	}
-	whereExtra, extraArgs, err := builder.BuildWhereSQL(filters, 4)
+	whereExtra, extraArgs, err := builder.BuildWhereSQL(filter.Filters, 4)
 	if err != nil {
-		return nil, err
+		return overviewdomain.EventPage{}, err
 	}
-	limitIdx := 4 + len(extraArgs)
-	offsetIdx := limitIdx + 1
 	args := append([]any{websiteID, start.UTC(), end.UTC()}, extraArgs...)
+	nextIdx := 4 + len(extraArgs)
+
+	var extraPreds strings.Builder
+	extraPreds.WriteString(whereExtra)
+	if filter.EventType == 1 || filter.EventType == 2 {
+		fmt.Fprintf(&extraPreds, " AND event_type = $%d", nextIdx)
+		args = append(args, filter.EventType)
+		nextIdx++
+	}
+	if filter.VisitID != nil && *filter.VisitID != uuid.Nil {
+		fmt.Fprintf(&extraPreds, " AND visit_id = $%d", nextIdx)
+		args = append(args, *filter.VisitID)
+		nextIdx++
+	}
+	if q := strings.TrimSpace(filter.Search); q != "" {
+		pattern := "%" + escapeLikePattern(q) + "%"
+		fmt.Fprintf(
+			&extraPreds,
+			` AND (url_path ILIKE $%d ESCAPE '\' OR COALESCE(event_name, '') ILIKE $%d ESCAPE '\' OR COALESCE(referrer_domain, '') ILIKE $%d ESCAPE '\' OR COALESCE(city, '') ILIKE $%d ESCAPE '\' OR COALESCE(region, '') ILIKE $%d ESCAPE '\')`,
+			nextIdx, nextIdx, nextIdx, nextIdx, nextIdx,
+		)
+		args = append(args, pattern)
+		nextIdx++
+	}
+
+	limitIdx := nextIdx
+	offsetIdx := nextIdx + 1
 	args = append(args, limit, offset)
 
-	// #nosec G202 -- whereExtra 仅由静态白名单列与参数占位符拼装。
+	// #nosec G202 -- extraPreds 仅由静态白名单列与参数占位符拼装。
 	sqlStr := fmt.Sprintf(`
 		SELECT
-			event_id, session_seq, event_type, url_path,
+			event_id, visit_id, session_seq, event_type, url_path,
 			COALESCE(referrer_domain, ''), browser, os, device,
 			COALESCE(country, ''), COALESCE(region, ''), COALESCE(city, ''),
-			COALESCE(utm_source, ''), COALESCE(event_name, ''), created_at
+			COALESCE(utm_source, ''), COALESCE(event_name, ''), props, created_at,
+			COUNT(*) OVER()::bigint AS total_count
 		FROM ingest_website_events
 		WHERE website_id = $1
 		  AND created_at >= $2
 		  AND created_at < $3%s
 		ORDER BY created_at DESC, event_id DESC
 		LIMIT $%d OFFSET $%d
-	`, whereExtra, limitIdx, offsetIdx)
+	`, extraPreds.String(), limitIdx, offsetIdx)
 
 	rows, err := tx.Query(ctx, sqlStr, args...)
 	if err != nil {
-		return nil, fmt.Errorf("query event details: %w", err)
+		return overviewdomain.EventPage{}, fmt.Errorf("query event details: %w", err)
 	}
 	defer rows.Close()
 
 	out := make([]overviewdomain.EventDetailItem, 0)
+	var total int64
 	for rows.Next() {
 		var item overviewdomain.EventDetailItem
+		var rawProps []byte
 		if err := rows.Scan(
 			&item.EventID,
+			&item.VisitID,
 			&item.SessionSeq,
 			&item.EventType,
 			&item.URLPath,
@@ -599,16 +688,26 @@ func (r *OverviewRepo) QueryEvents(
 			&item.City,
 			&item.UTMSource,
 			&item.EventName,
+			&rawProps,
 			&item.CreatedAt,
+			&total,
 		); err != nil {
-			return nil, err
+			return overviewdomain.EventPage{}, err
+		}
+		if len(rawProps) > 0 {
+			item.Props = json.RawMessage(rawProps)
 		}
 		out = append(out, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return overviewdomain.EventPage{}, err
 	}
-	return out, nil
+	return overviewdomain.EventPage{Total: total, Items: out}, nil
+}
+
+func escapeLikePattern(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(s)
 }
 
 func decodeBitmap(raw []byte) (*roaring.Bitmap, error) {

@@ -2,6 +2,7 @@ package domain
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -112,33 +113,63 @@ type MetricItem struct {
 	Longitude *float64 `json:"longitude,omitempty"`
 }
 
-// SessionSummaryItem 表示单次访问会话摘要明细。
+// SessionSummaryItem 表示单次访问会话摘要明细（含地理与客户端环境信息）。
 type SessionSummaryItem struct {
-	VisitID    uuid.UUID `json:"visit_id"`
-	SessionSeq int32     `json:"session_seq"`
-	StartedAt  time.Time `json:"started_at"`
-	EndedAt    time.Time `json:"ended_at"`
-	Pageviews  int32     `json:"pageviews"`
-	EntryPath  string    `json:"entry_path"`
-	ExitPath   string    `json:"exit_path"`
-}
-
-// EventDetailItem 表示单条规范事件明细（含 IP 归属地脱敏聚合后的国家/省州/城市字段，不含原始 IP）。
-type EventDetailItem struct {
-	EventID        uuid.UUID `json:"event_id"`
+	VisitID        uuid.UUID `json:"visit_id"`
 	SessionSeq     int32     `json:"session_seq"`
-	EventType      int16     `json:"event_type"`
-	URLPath        string    `json:"url_path"`
-	ReferrerDomain string    `json:"referrer_domain"`
+	StartedAt      time.Time `json:"started_at"`
+	EndedAt        time.Time `json:"ended_at"`
+	Pageviews      int32     `json:"pageviews"`
+	Events         int32     `json:"events"`
+	EntryPath      string    `json:"entry_path"`
+	ExitPath       string    `json:"exit_path"`
 	Browser        string    `json:"browser"`
 	OS             string    `json:"os"`
 	Device         string    `json:"device"`
 	Country        string    `json:"country"`
 	Region         string    `json:"region"`
 	City           string    `json:"city"`
-	UTMSource      string    `json:"utm_source"`
-	EventName      string    `json:"event_name"`
-	CreatedAt      time.Time `json:"created_at"`
+	ReferrerDomain string    `json:"referrer_domain"`
+}
+
+// EventDetailItem 表示单条规范事件明细（含 IP 归属地脱敏聚合后的国家/省州/城市字段与自定义属性载荷，不含原始 IP）。
+type EventDetailItem struct {
+	EventID        uuid.UUID       `json:"event_id"`
+	VisitID        uuid.UUID       `json:"visit_id"`
+	SessionSeq     int32           `json:"session_seq"`
+	EventType      int16           `json:"event_type"`
+	URLPath        string          `json:"url_path"`
+	ReferrerDomain string          `json:"referrer_domain"`
+	Browser        string          `json:"browser"`
+	OS             string          `json:"os"`
+	Device         string          `json:"device"`
+	Country        string          `json:"country"`
+	Region         string          `json:"region"`
+	City           string          `json:"city"`
+	UTMSource      string          `json:"utm_source"`
+	EventName      string          `json:"event_name"`
+	Props          json.RawMessage `json:"props,omitempty"`
+	CreatedAt      time.Time       `json:"created_at"`
+}
+
+// DetailsFilter 定义会话与事件分页明细查询的附加受控筛选条件。
+type DetailsFilter struct {
+	Filters   []FilterClause
+	Search    string
+	EventType int16
+	VisitID   *uuid.UUID
+}
+
+// SessionPage 表示带总数的会话分页查询结果。
+type SessionPage struct {
+	Total int64                `json:"total"`
+	Items []SessionSummaryItem `json:"items"`
+}
+
+// EventPage 表示带总数的事件分页查询结果。
+type EventPage struct {
+	Total int64             `json:"total"`
+	Items []EventDetailItem `json:"items"`
 }
 
 // OverviewResult 同时承载单窗大盘聚合与按日时序，避免同一查询重复解码位图。
@@ -155,6 +186,6 @@ type Repository interface {
 	QueryVisitSummaryStats(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filters []FilterClause) (VisitSummaryStats, error)
 	QueryActiveVisitors(ctx context.Context, websiteID uuid.UUID, since, now time.Time) (uint64, error)
 	QueryMetrics(ctx context.Context, websiteID uuid.UUID, dimension string, start, end time.Time, filters []FilterClause, limit int32) ([]MetricItem, error)
-	QuerySessions(ctx context.Context, websiteID uuid.UUID, start, end time.Time, limit, offset int32) ([]SessionSummaryItem, error)
-	QueryEvents(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filters []FilterClause, limit, offset int32) ([]EventDetailItem, error)
+	QuerySessions(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filter DetailsFilter, limit, offset int32) (SessionPage, error)
+	QueryEvents(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filter DetailsFilter, limit, offset int32) (EventPage, error)
 }

@@ -12,6 +12,7 @@
     "@heroui-pro/react": "^1.1.0",
     "@heroui/react": "~3.2.9",
     "@heroui/styles": "~3.2.9",
+    "@internationalized/date": "^3.12.4",
     "@react-aria/utils": "^3.34.1",
     "@tanstack/react-virtual": "^3.14.34",
     "maplibre-gl": "^6.22.0",

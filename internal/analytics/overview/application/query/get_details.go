@@ -55,7 +55,7 @@ func (uc *GetMetrics) Handle(ctx context.Context, in GetMetricsInput) ([]overvie
 	if _, _, _, err := builder.ClassifyFilters(in.Filters); err != nil {
 		return nil, err
 	}
-	limit := clampLimit(in.Limit, 20, 200)
+	limit := clampLimit(in.Limit, 20, 500)
 
 	var scope overviewdomain.WebsiteScope
 	if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
@@ -84,11 +84,14 @@ type ListDetailsInput struct {
 	Start       time.Time
 	End         time.Time
 	Filters     []overviewdomain.FilterClause
+	Search      string
+	EventType   int16
+	VisitID     *uuid.UUID
 	Limit       int32
 	Offset      int32
 }
 
-// ListSessions 分页查询访问摘要明细。
+// ListSessions 分页查询访问会话摘要明细（含总数、地理与环境信息及受控筛选）。
 type ListSessions struct {
 	txMgr  database.TransactionManager
 	access overviewdomain.WebsiteAccessReader
@@ -99,9 +102,12 @@ func NewListSessions(txMgr database.TransactionManager, access overviewdomain.We
 	return &ListSessions{txMgr: txMgr, access: access, repo: repo}
 }
 
-func (uc *ListSessions) Handle(ctx context.Context, in ListDetailsInput) ([]overviewdomain.SessionSummaryItem, error) {
+func (uc *ListSessions) Handle(ctx context.Context, in ListDetailsInput) (overviewdomain.SessionPage, error) {
 	if !in.End.After(in.Start) {
-		return nil, overviewdomain.ErrInvalidTimeRange
+		return overviewdomain.SessionPage{}, overviewdomain.ErrInvalidTimeRange
+	}
+	if _, _, _, err := builder.ClassifyFilters(in.Filters); err != nil {
+		return overviewdomain.SessionPage{}, err
 	}
 	limit := clampLimit(in.Limit, 25, 200)
 	offset := in.Offset
@@ -109,21 +115,24 @@ func (uc *ListSessions) Handle(ctx context.Context, in ListDetailsInput) ([]over
 		offset = 0
 	}
 
-	var items []overviewdomain.SessionSummaryItem
+	var page overviewdomain.SessionPage
 	if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		scope, err := uc.access.AuthorizeWebsite(txCtx, in.PrincipalID, in.WebsiteID)
 		if err != nil {
 			return err
 		}
-		items, err = uc.repo.QuerySessions(txCtx, scope.WebsiteID, in.Start, in.End, limit, offset)
+		page, err = uc.repo.QuerySessions(txCtx, scope.WebsiteID, in.Start, in.End, overviewdomain.DetailsFilter{
+			Filters: in.Filters,
+			Search:  in.Search,
+		}, limit, offset)
 		return err
 	}); err != nil {
-		return nil, fmt.Errorf("list sessions: %w", err)
+		return overviewdomain.SessionPage{}, fmt.Errorf("list sessions: %w", err)
 	}
-	return items, nil
+	return page, nil
 }
 
-// ListEvents 分页查询事件明细（支持受控白名单筛选）。
+// ListEvents 分页查询事件明细（支持受控白名单筛选、事件类型过滤与单会话轨迹追溯）。
 type ListEvents struct {
 	txMgr      database.TransactionManager
 	replicaMgr database.ReplicaTransactionManager
@@ -140,12 +149,12 @@ func NewListEvents(
 	return &ListEvents{txMgr: txMgr, replicaMgr: replicaMgr, access: access, repo: repo}
 }
 
-func (uc *ListEvents) Handle(ctx context.Context, in ListDetailsInput) ([]overviewdomain.EventDetailItem, error) {
+func (uc *ListEvents) Handle(ctx context.Context, in ListDetailsInput) (overviewdomain.EventPage, error) {
 	if !in.End.After(in.Start) {
-		return nil, overviewdomain.ErrInvalidTimeRange
+		return overviewdomain.EventPage{}, overviewdomain.ErrInvalidTimeRange
 	}
 	if _, _, _, err := builder.ClassifyFilters(in.Filters); err != nil {
-		return nil, err
+		return overviewdomain.EventPage{}, err
 	}
 	limit := clampLimit(in.Limit, 25, 200)
 	offset := in.Offset
@@ -159,18 +168,23 @@ func (uc *ListEvents) Handle(ctx context.Context, in ListDetailsInput) ([]overvi
 		scope, err = uc.access.AuthorizeWebsite(txCtx, in.PrincipalID, in.WebsiteID)
 		return err
 	}); err != nil {
-		return nil, err
+		return overviewdomain.EventPage{}, err
 	}
 
-	var items []overviewdomain.EventDetailItem
+	var page overviewdomain.EventPage
 	if err := database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
 		var err error
-		items, err = uc.repo.QueryEvents(txCtx, scope.WebsiteID, in.Start, in.End, in.Filters, limit, offset)
+		page, err = uc.repo.QueryEvents(txCtx, scope.WebsiteID, in.Start, in.End, overviewdomain.DetailsFilter{
+			Filters:   in.Filters,
+			Search:    in.Search,
+			EventType: in.EventType,
+			VisitID:   in.VisitID,
+		}, limit, offset)
 		return err
 	}); err != nil {
-		return nil, fmt.Errorf("list events: %w", err)
+		return overviewdomain.EventPage{}, fmt.Errorf("list events: %w", err)
 	}
-	return items, nil
+	return page, nil
 }
 
 func clampLimit(v, def, maxVal int32) int32 {

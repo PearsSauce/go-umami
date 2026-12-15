@@ -1,3 +1,5 @@
+import { BarChart } from "@heroui-pro/react/bar-chart";
+import { ChartTooltip } from "@heroui-pro/react/chart-tooltip";
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import { Timeline } from "@heroui-pro/react/timeline";
@@ -10,6 +12,8 @@ import {
   ProgressBar,
   Spinner,
   Switch,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
 } from "@heroui/react";
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
@@ -25,8 +29,9 @@ import {
   type WebsiteItem,
 } from "../../../shared/apiClient";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
-import { buildDateWindow, formatExactNumber, formatRelativeTime } from "../../../shared/dateRange";
+import { formatExactNumber, formatRelativeTime } from "../../../shared/dateRange";
 import { CloseIcon, RefreshIcon } from "../../../shared/icons";
+import { SessionJourneyDrawer } from "./SessionJourneyDrawer";
 
 const VisitorGeoMap = lazy(() =>
   import("../../../shared/VisitorGeoMap").then((m) => ({ default: m.VisitorGeoMap })),
@@ -38,6 +43,67 @@ export interface RealtimePageProps {
 }
 
 type RealtimeGeoFilterKey = "country" | "region" | "city";
+type RealtimeWindow = "30m" | "1h" | "24h";
+
+const REALTIME_WINDOW_META: Record<RealtimeWindow, { label: string; minutes: number; bucketMinutes: number; buckets: number }> = {
+  "30m": { label: "近 30 分钟", minutes: 30, bucketMinutes: 1, buckets: 30 },
+  "1h": { label: "近 1 小时", minutes: 60, bucketMinutes: 2, buckets: 30 },
+  "24h": { label: "近 24 小时", minutes: 24 * 60, bucketMinutes: 60, buckets: 24 },
+};
+
+interface PulseTooltipEntry {
+  color?: string;
+  dataKey?: string | number;
+  fill?: string;
+  name?: string;
+  value?: number | string;
+}
+
+function PulseTooltipContent({
+  active,
+  label,
+  payload,
+}: {
+  active?: boolean;
+  label?: string | number;
+  payload?: readonly PulseTooltipEntry[];
+}) {
+  if (!active || !payload?.length) return null;
+  return (
+    <ChartTooltip active={active} indicator="dot">
+      <ChartTooltip.Header>{String(label ?? "")}</ChartTooltip.Header>
+      {payload.map((entry, idx) => (
+        <ChartTooltip.Item key={`${String(entry.dataKey ?? idx)}-${idx}`}>
+          <ChartTooltip.Indicator color={entry.color || entry.fill} />
+          <ChartTooltip.Label>{entry.name ?? String(entry.dataKey ?? "")}</ChartTooltip.Label>
+          <ChartTooltip.Value>{formatExactNumber(Number(entry.value ?? 0))}</ChartTooltip.Value>
+        </ChartTooltip.Item>
+      ))}
+    </ChartTooltip>
+  );
+}
+
+function buildRealtimeRange(win: RealtimeWindow, nowMs: number): { startAt: string; endAt: string } {
+  const spanMs = REALTIME_WINDOW_META[win].minutes * 60 * 1000;
+  return {
+    startAt: new Date(nowMs - spanMs).toISOString(),
+    endAt: new Date(nowMs + 1000).toISOString(),
+  };
+}
+
+function formatBucketClock(ms: number, timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("zh-CN", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date(ms));
+  } catch {
+    const d = new Date(ms);
+    return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  }
+}
 
 function formatEventLocation(ev: EventDetailItem): string {
   const countryCode = ev.country?.trim().toUpperCase() ?? "";
@@ -61,6 +127,7 @@ function formatEventLocation(ev: EventDetailItem): string {
 }
 
 export function RealtimePage({ token, website }: RealtimePageProps) {
+  const [windowMode, setWindowMode] = useState<RealtimeWindow>("24h");
   const [active, setActive] = useState<ActiveVisitorsResponse | null>(null);
   const [events, setEvents] = useState<EventDetailItem[]>([]);
   const [topPages, setTopPages] = useState<MetricItem[]>([]);
@@ -69,17 +136,22 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
   const [cityItems, setCityItems] = useState<MetricItem[]>([]);
   const [geoFilters, setGeoFilters] = useState<Pick<OverviewFilterParams, RealtimeGeoFilterKey>>({});
   const [autoRefresh, setAutoRefresh] = useState(true);
+  const [lastUpdatedMs, setLastUpdatedMs] = useState<number>(() => Date.now());
+  const [inspectEvent, setInspectEvent] = useState<EventDetailItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+
+  const activeTZ = website.ReportTimezone || "Asia/Shanghai";
 
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const nowMs = Date.now();
     try {
-      const win = buildDateWindow("24h", website.ReportTimezone || "Asia/Shanghai");
+      const win = buildRealtimeRange(windowMode, nowMs);
       const [act, evs, pages, countries, regions, cities] = await Promise.all([
         fetchActiveVisitors(token, website.ID),
-        fetchOverviewEvents(token, website.ID, { ...win, limit: 30, filters: geoFilters }),
+        fetchOverviewEvents(token, website.ID, { ...win, limit: 200, filters: geoFilters }),
         fetchOverviewMetrics(token, website.ID, { ...win, dimension: "url_path", limit: 10, filters: geoFilters }),
         fetchOverviewMetrics(token, website.ID, { ...win, dimension: "country", limit: 60 }),
         fetchOverviewMetrics(token, website.ID, { ...win, dimension: "region", limit: 80 }),
@@ -91,12 +163,13 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
       setCountryItems(countries.items);
       setRegionItems(regions.items);
       setCityItems(cities.items);
+      setLastUpdatedMs(nowMs);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载实时数据失败");
     } finally {
       setLoading(false);
     }
-  }, [token, website.ID, website.ReportTimezone, geoFilters]);
+  }, [token, website.ID, windowMode, geoFilters]);
 
   useEffect(() => {
     void load();
@@ -123,13 +196,43 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
 
   const clearGeoFilters = useCallback(() => setGeoFilters({}), []);
 
-  const pageviews24h = useMemo(() => events.filter((e) => e.event_type === 1).length, [events]);
-  const customEvents24h = useMemo(() => events.filter((e) => e.event_type !== 1).length, [events]);
+  const pageviewsInWin = useMemo(() => events.filter((e) => e.event_type === 1).length, [events]);
+  const customEventsInWin = useMemo(() => events.filter((e) => e.event_type !== 1).length, [events]);
   const maxPageVisitors = Math.max(1, ...topPages.map((p) => p.visitors));
   const geoTotalVisitors = useMemo(
     () => Math.max(1, countryItems.reduce((acc, c) => acc + c.visitors, 0) || (active?.visitors ?? 1)),
     [countryItems, active?.visitors],
   );
+
+  const pulseChartData = useMemo<Record<string, string | number>[]>(() => {
+    const meta = REALTIME_WINDOW_META[windowMode];
+    const bucketMs = meta.bucketMinutes * 60 * 1000;
+    const endAligned = Math.ceil(lastUpdatedMs / bucketMs) * bucketMs;
+    const startAligned = endAligned - meta.buckets * bucketMs;
+    const rows = Array.from({ length: meta.buckets }, (_, idx) => ({
+      bucketStart: startAligned + idx * bucketMs,
+      label: formatBucketClock(startAligned + idx * bucketMs, activeTZ),
+      pageviews: 0,
+      events: 0,
+    }));
+    for (const ev of events) {
+      const ts = new Date(ev.created_at).getTime();
+      if (!Number.isFinite(ts) || ts < startAligned || ts >= endAligned) continue;
+      const idx = Math.min(meta.buckets - 1, Math.max(0, Math.floor((ts - startAligned) / bucketMs)));
+      if (ev.event_type === 2) {
+        rows[idx].events += 1;
+      } else {
+        rows[idx].pageviews += 1;
+      }
+    }
+    return rows.map((r) => ({
+      label: r.label,
+      pageviews: r.pageviews,
+      events: r.events,
+    }));
+  }, [events, windowMode, lastUpdatedMs, activeTZ]);
+
+  const journeyRange = useMemo(() => buildRealtimeRange("24h", lastUpdatedMs), [lastUpdatedMs]);
 
   const activeFilterEntries = useMemo(() => {
     const entries: { key: RealtimeGeoFilterKey; label: string; value: string }[] = [];
@@ -155,15 +258,35 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-foreground">实时</h1>
-          <p className="mt-0.5 text-xs text-muted">{website.Name} · 近 30 分钟实时在线、24 小时 3D 航线与最新访问流</p>
+          <p className="mt-0.5 text-xs text-muted">
+            {website.Name} · {REALTIME_WINDOW_META[windowMode].label}脉搏分布、3D 航线与最新访问流
+          </p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <ToggleButtonGroup
+            aria-label="选择实时观测窗口"
+            size="sm"
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={new Set([windowMode])}
+            onSelectionChange={(keys) => {
+              const first = [...keys][0];
+              if (first === "30m" || first === "1h" || first === "24h") {
+                setWindowMode(first);
+              }
+            }}
+          >
+            <ToggleButton id="30m">近 30 分钟</ToggleButton>
+            <ToggleButton id="1h">近 1 小时</ToggleButton>
+            <ToggleButton id="24h">近 24 小时</ToggleButton>
+          </ToggleButtonGroup>
+
           <Switch isSelected={autoRefresh} onChange={setAutoRefresh} size="sm">
             <Switch.Content className="flex items-center gap-2 text-xs text-muted">
               <Switch.Control>
                 <Switch.Thumb />
               </Switch.Control>
-              自动刷新
+              15s 自动刷新
             </Switch.Content>
           </Switch>
 
@@ -209,26 +332,82 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
         <KPIGroup.Separator />
         <KPI>
           <KPI.Header>
-            <KPI.Title>近期页面浏览</KPI.Title>
+            <KPI.Title>窗口内页面浏览</KPI.Title>
           </KPI.Header>
           <KPI.Content>
-            <KPI.Value value={pageviews24h} className="tabular-nums">
-              {() => formatExactNumber(pageviews24h)}
+            <KPI.Value value={pageviewsInWin} className="tabular-nums">
+              {() => formatExactNumber(pageviewsInWin)}
             </KPI.Value>
           </KPI.Content>
         </KPI>
         <KPIGroup.Separator />
         <KPI>
           <KPI.Header>
-            <KPI.Title>近期自定义事件</KPI.Title>
+            <KPI.Title>窗口内自定义事件</KPI.Title>
           </KPI.Header>
           <KPI.Content>
-            <KPI.Value value={customEvents24h} className="tabular-nums">
-              {() => formatExactNumber(customEvents24h)}
+            <KPI.Value value={customEventsInWin} className="tabular-nums">
+              {() => formatExactNumber(customEventsInWin)}
             </KPI.Value>
           </KPI.Content>
         </KPI>
       </KPIGroup>
+
+      <Card>
+        <Card.Header className="flex flex-wrap items-center justify-between gap-2 pb-2">
+          <div>
+            <Card.Title className="text-sm">实时访问脉搏（{REALTIME_WINDOW_META[windowMode].label}）</Card.Title>
+            <Card.Description>按时间分桶实时统计页面浏览与自定义事件活跃频次</Card.Description>
+          </div>
+          <div className="flex items-center gap-4 text-xs text-muted">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "var(--umami-chart-uv)" }} />
+              <span className="text-foreground">页面浏览</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
+              <span className="text-foreground">自定义事件</span>
+            </span>
+          </div>
+        </Card.Header>
+        <Card.Content className="pt-1">
+          <BarChart
+            aria-label="实时访问脉搏柱状图"
+            data={pulseChartData}
+            height={160}
+            margin={{ top: 6, right: 8, left: 0, bottom: 0 }}
+          >
+            <BarChart.Grid strokeDasharray="3 3" vertical={false} />
+            <BarChart.XAxis dataKey="label" interval="preserveStartEnd" minTickGap={28} />
+            <BarChart.YAxis width={34} allowDecimals={false} />
+            <BarChart.Tooltip
+              content={(props) => (
+                <PulseTooltipContent
+                  active={props.active}
+                  label={props.label}
+                  payload={props.payload as readonly PulseTooltipEntry[] | undefined}
+                />
+              )}
+            />
+            <BarChart.Bar
+              dataKey="pageviews"
+              name="页面浏览"
+              stackId="pulse"
+              fill="var(--umami-chart-uv)"
+              radius={[3, 3, 0, 0]}
+              maxBarSize={18}
+            />
+            <BarChart.Bar
+              dataKey="events"
+              name="自定义事件"
+              stackId="pulse"
+              fill="#f59e0b"
+              radius={[3, 3, 0, 0]}
+              maxBarSize={18}
+            />
+          </BarChart>
+        </Card.Content>
+      </Card>
 
       {activeFilterEntries.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
@@ -280,12 +459,14 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
         <Card className="overflow-hidden p-0 lg:col-span-2">
           <Card.Header className="flex flex-row items-center justify-between border-b border-border/70 px-5 py-3.5">
             <Card.Title className="text-sm">最新动态</Card.Title>
-            <span className="text-xs text-muted tabular-nums">最近 {events.length} 条</span>
+            <span className="text-xs text-muted tabular-nums">
+              最近 {Math.min(30, events.length)} / {events.length} 条
+            </span>
           </Card.Header>
           <Card.Content className="p-5">
             {events.length > 0 ? (
               <Timeline size="sm" density="compact" aria-label="实时访问时间线">
-                {events.map((ev, idx) => {
+                {events.slice(0, 30).map((ev, idx) => {
                   const status = ev.event_type === 2 ? "warning" : idx === 0 ? "current" : "success";
                   const locationLabel = formatEventLocation(ev);
                   return (
@@ -313,9 +494,21 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
                               {ev.url_path} · {ev.browser || "未知浏览器"} · {ev.os || "未知系统"}
                             </div>
                           </div>
-                          <span className="shrink-0 pt-0.5 text-xs text-muted tabular-nums">
-                            {formatRelativeTime(ev.created_at, Date.now(), website.ReportTimezone || "Asia/Shanghai")}
-                          </span>
+                          <div className="flex shrink-0 items-center gap-2">
+                            <span className="text-xs text-muted tabular-nums">
+                              {formatRelativeTime(ev.created_at, lastUpdatedMs, activeTZ)}
+                            </span>
+                            {ev.visit_id && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onPress={() => setInspectEvent(ev)}
+                                className="h-6 min-w-0 px-1.5 text-xs"
+                              >
+                                轨迹
+                              </Button>
+                            )}
+                          </div>
                         </div>
                       </Timeline.Content>
                     </Timeline.Item>
@@ -324,7 +517,9 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
               </Timeline>
             ) : (
               <EmptyState className="py-12 text-center text-xs text-muted">
-                {activeFilterEntries.length > 0 ? "当前地理筛选条件下暂无近 24 小时动态" : "近 24 小时暂无实时访问动态"}
+                {activeFilterEntries.length > 0
+                  ? `当前地理筛选条件下暂无${REALTIME_WINDOW_META[windowMode].label}动态`
+                  : `${REALTIME_WINDOW_META[windowMode].label}暂无实时访问动态`}
               </EmptyState>
             )}
           </Card.Content>
@@ -332,7 +527,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
 
         <Card className="overflow-hidden p-0">
           <Card.Header className="flex flex-row items-center justify-between border-b border-border/70 px-5 py-3.5">
-            <Card.Title className="text-sm">热门页面（24h）</Card.Title>
+            <Card.Title className="text-sm">热门页面（{REALTIME_WINDOW_META[windowMode].label}）</Card.Title>
             <span className="text-xs text-muted">访客</span>
           </Card.Header>
           <Card.Content className="flex flex-col gap-3 p-4">
@@ -362,6 +557,19 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
           </Card.Content>
         </Card>
       </div>
+
+      <SessionJourneyDrawer
+        isOpen={Boolean(inspectEvent)}
+        onClose={() => setInspectEvent(null)}
+        token={token}
+        websiteId={website.ID}
+        visitId={inspectEvent?.visit_id ?? ""}
+        sessionSeq={inspectEvent?.session_seq}
+        startAt={journeyRange.startAt}
+        endAt={journeyRange.endAt}
+        timezone={activeTZ}
+        highlightEventId={inspectEvent?.event_id}
+      />
     </div>
   );
 }

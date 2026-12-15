@@ -633,7 +633,7 @@ function AppShellInner({
                   <>
                     <Command.Separator />
                     <Command.Group heading="时间范围">
-                      {DATE_RANGE_OPTIONS.map((opt) => (
+                      {DATE_RANGE_OPTIONS.filter((opt) => opt.id !== "custom").map((opt) => (
                         <Command.Item
                           key={`range:${opt.id}`}
                           id={`range:${opt.id}`}

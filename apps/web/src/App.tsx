@@ -15,7 +15,7 @@ import {
   type WebsiteItem,
 } from "./shared/apiClient";
 import type { AppRoute, WebsiteSubTab } from "./shared/AppShell";
-import { buildDateWindow, type DateRangePreset } from "./shared/dateRange";
+import { buildDateWindow, type CustomDateRange, type DateRangePreset } from "./shared/dateRange";
 
 // 壳层与所有业务页面按路由延迟拆包，确保首屏入口远低于 150 KB gz 门禁。
 const AppShell = lazy(() => import("./shared/AppShell").then((m) => ({ default: m.AppShell })));
@@ -204,11 +204,15 @@ export function App() {
   const [websites, setWebsites] = useState<WebsiteItem[]>([]);
   const [activeSiteId, setActiveSiteId] = useState<string>("");
   const [datePreset, setDatePreset] = useState<DateRangePreset>("7d");
+  const [customDateRange, setCustomDateRange] = useState<CustomDateRange | null>(null);
   const [timezone, setTimezone] = useState<string>("Asia/Shanghai");
   const sessionRef = useRef<StoredSession | null>(session);
   sessionRef.current = session;
 
-  const windowBounds = useMemo(() => buildDateWindow(datePreset, timezone), [datePreset, timezone]);
+  const windowBounds = useMemo(
+    () => buildDateWindow(datePreset, timezone, new Date(), customDateRange),
+    [datePreset, timezone, customDateRange],
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -488,6 +492,8 @@ export function App() {
                 website={site}
                 datePreset={datePreset}
                 onDatePresetChange={setDatePreset}
+                customDateRange={customDateRange}
+                onCustomDateRangeChange={setCustomDateRange}
                 timezone={timezone}
               />
             );
@@ -498,6 +504,8 @@ export function App() {
                 website={site}
                 datePreset={datePreset}
                 onDatePresetChange={setDatePreset}
+                customDateRange={customDateRange}
+                onCustomDateRangeChange={setCustomDateRange}
                 timezone={timezone}
               />
             );
@@ -509,6 +517,8 @@ export function App() {
                 websiteName={site.Name}
                 datePreset={datePreset}
                 onDatePresetChange={setDatePreset}
+                customDateRange={customDateRange}
+                onCustomDateRangeChange={setCustomDateRange}
                 startAt={windowBounds.startAt}
                 endAt={windowBounds.endAt}
                 timezone={timezone}
@@ -535,6 +545,8 @@ export function App() {
                 website={site}
                 datePreset={datePreset}
                 onDatePresetChange={setDatePreset}
+                customDateRange={customDateRange}
+                onCustomDateRangeChange={setCustomDateRange}
                 timezone={timezone}
                 onTimezoneChange={setTimezone}
                 onOpenSettings={() =>

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   buildDateWindow,
+  buildPreviousDateWindow,
+  computeTrendDelta,
   formatBytes,
   formatChartAxisLabel,
   formatDate,
@@ -146,5 +148,25 @@ describe("dateRange & number formatting utilities", () => {
 
     expect(formatChartAxisLabel("2026-12-14")).toBe("12-14");
     expect(formatChartAxisLabel("2026-12-14T14:00:00Z")).toBe("14:00");
+  });
+
+  it("supports custom date ranges, equal-span previous period windows, and trend deltas", () => {
+    const win = buildDateWindow("custom", "Asia/Shanghai", new Date("2026-12-15T10:00:00Z"), {
+      startDate: "2026-12-01",
+      endDate: "2026-12-07",
+    });
+    expect(win.startAt).toBe("2026-11-30T16:00:00.000Z");
+    expect(win.endAt).toBe("2026-12-07T16:00:00.000Z");
+
+    const prev = buildPreviousDateWindow(win.startAt, win.endAt);
+    expect(prev.startAt).toBe("2026-11-23T16:00:00.000Z");
+    expect(prev.endAt).toBe("2026-11-30T16:00:00.000Z");
+
+    expect(computeTrendDelta(120, 100)).toEqual({ pct: 20, direction: "up", label: "+20%" });
+    expect(computeTrendDelta(80, 100)).toEqual({ pct: -20, direction: "down", label: "-20%" });
+    // 跳出率下降视为正向改善
+    expect(computeTrendDelta(40, 50, true)).toEqual({ pct: -20, direction: "up", label: "-20%" });
+    expect(computeTrendDelta(60, 50, true)).toEqual({ pct: 20, direction: "down", label: "+20%" });
+    expect(computeTrendDelta(0, 0)).toEqual({ pct: 0, direction: "neutral", label: "0%" });
   });
 });

@@ -254,7 +254,7 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
                   </Select.Trigger>
                   <Select.Popover>
                     <ListBox>
-                      {DATE_RANGE_OPTIONS.map((opt) => (
+                      {DATE_RANGE_OPTIONS.filter((opt) => opt.id !== "custom").map((opt) => (
                         <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
                           {opt.label}
                           <ListBox.ItemIndicator />

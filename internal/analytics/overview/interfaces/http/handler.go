@@ -137,11 +137,13 @@ func (h *Handler) Sessions(c *echo.Context) error {
 	if err != nil {
 		return response.FailErr(c, err)
 	}
-	items, err := h.sessions.Handle(c.Request().Context(), overviewquery.ListDetailsInput{
+	page, err := h.sessions.Handle(c.Request().Context(), overviewquery.ListDetailsInput{
 		PrincipalID: principal.ID,
 		WebsiteID:   siteID,
 		Start:       start,
 		End:         end,
+		Filters:     parseFilters(c),
+		Search:      strings.TrimSpace(c.QueryParam("q")),
 		Limit:       parseInt32Param(c.QueryParam("limit"), 25),
 		Offset:      parseInt32Param(c.QueryParam("offset"), 0),
 	})
@@ -150,7 +152,8 @@ func (h *Handler) Sessions(c *echo.Context) error {
 	}
 	return response.Success(c, map[string]any{
 		"website_id": siteID,
-		"items":      items,
+		"total":      page.Total,
+		"items":      page.Items,
 	})
 }
 
@@ -159,12 +162,34 @@ func (h *Handler) Events(c *echo.Context) error {
 	if err != nil {
 		return response.FailErr(c, err)
 	}
-	items, err := h.events.Handle(c.Request().Context(), overviewquery.ListDetailsInput{
+	var visitPtr *uuid.UUID
+	if rawVisit := strings.TrimSpace(c.QueryParam("visit_id")); rawVisit != "" {
+		parsed, parseErr := uuid.Parse(rawVisit)
+		if parseErr != nil {
+			return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, parseErr))
+		}
+		visitPtr = &parsed
+	}
+	eventType := int16(0)
+	if rawET := strings.TrimSpace(c.QueryParam("event_type")); rawET != "" {
+		switch rawET {
+		case "1":
+			eventType = 1
+		case "2":
+			eventType = 2
+		default:
+			return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, nil))
+		}
+	}
+	page, err := h.events.Handle(c.Request().Context(), overviewquery.ListDetailsInput{
 		PrincipalID: principal.ID,
 		WebsiteID:   siteID,
 		Start:       start,
 		End:         end,
 		Filters:     parseFilters(c),
+		Search:      strings.TrimSpace(c.QueryParam("q")),
+		EventType:   eventType,
+		VisitID:     visitPtr,
 		Limit:       parseInt32Param(c.QueryParam("limit"), 25),
 		Offset:      parseInt32Param(c.QueryParam("offset"), 0),
 	})
@@ -173,7 +198,8 @@ func (h *Handler) Events(c *echo.Context) error {
 	}
 	return response.Success(c, map[string]any{
 		"website_id": siteID,
-		"items":      items,
+		"total":      page.Total,
+		"items":      page.Items,
 	})
 }
 

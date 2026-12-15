@@ -283,12 +283,21 @@ export interface SessionSummaryItem {
   started_at: string;
   ended_at: string;
   pageviews: number;
+  events: number;
   entry_path: string;
   exit_path: string;
+  browser: string;
+  os: string;
+  device: string;
+  country: string;
+  region: string;
+  city: string;
+  referrer_domain: string;
 }
 
 export interface EventDetailItem {
   event_id: string;
+  visit_id: string;
   session_seq: number;
   event_type: number;
   url_path: string;
@@ -301,6 +310,7 @@ export interface EventDetailItem {
   city: string;
   utm_source: string;
   event_name: string;
+  props?: Record<string, unknown> | null;
   created_at: string;
 }
 
@@ -1395,14 +1405,26 @@ export function fetchOverviewMetrics(
 export function fetchOverviewSessions(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string; limit?: number },
-): Promise<{ items: SessionSummaryItem[] }> {
+  params: {
+    startAt: string;
+    endAt: string;
+    limit?: number;
+    offset?: number;
+    q?: string;
+    filters?: OverviewFilterParams;
+  },
+): Promise<{ total: number; items: SessionSummaryItem[] }> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
     end_at: params.endAt,
-    limit: String(params.limit ?? 50),
+    limit: String(params.limit ?? 25),
+    offset: String(params.offset ?? 0),
   });
-  return requestJson<{ items: SessionSummaryItem[] }>(
+  if (params.q && params.q.trim() !== "") {
+    qs.set("q", params.q.trim());
+  }
+  appendOverviewFilters(qs, params.filters);
+  return requestJson<{ total: number; items: SessionSummaryItem[] }>(
     `/v1/analytics/overview/me/${websiteId}/sessions?${qs}`,
     {},
     token,
@@ -1412,15 +1434,34 @@ export function fetchOverviewSessions(
 export function fetchOverviewEvents(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string; limit?: number; filters?: OverviewFilterParams },
-): Promise<{ items: EventDetailItem[] }> {
+  params: {
+    startAt: string;
+    endAt: string;
+    limit?: number;
+    offset?: number;
+    q?: string;
+    eventType?: 1 | 2;
+    visitId?: string;
+    filters?: OverviewFilterParams;
+  },
+): Promise<{ total: number; items: EventDetailItem[] }> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
     end_at: params.endAt,
-    limit: String(params.limit ?? 30),
+    limit: String(params.limit ?? 25),
+    offset: String(params.offset ?? 0),
   });
+  if (params.q && params.q.trim() !== "") {
+    qs.set("q", params.q.trim());
+  }
+  if (params.eventType === 1 || params.eventType === 2) {
+    qs.set("event_type", String(params.eventType));
+  }
+  if (params.visitId && params.visitId.trim() !== "") {
+    qs.set("visit_id", params.visitId.trim());
+  }
   appendOverviewFilters(qs, params.filters);
-  return requestJson<{ items: EventDetailItem[] }>(
+  return requestJson<{ total: number; items: EventDetailItem[] }>(
     `/v1/analytics/overview/me/${websiteId}/events?${qs}`,
     {},
     token,
