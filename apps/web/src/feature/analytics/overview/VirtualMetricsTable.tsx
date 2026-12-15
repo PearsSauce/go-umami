@@ -1,4 +1,4 @@
-import { Button, Card, Chip } from "@heroui/react";
+import { Button, Card, Chip, SearchField, Surface } from "@heroui/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useMemo, useRef, useState } from "react";
 
@@ -31,7 +31,7 @@ function generateRows(): PathMetricRow[] {
   return rows;
 }
 
-// Phase 0 原型 1：验证纯开源 HeroUI v3 样式语义 + @tanstack/react-virtual 承载 10,000 行指标明细。
+// Phase 0 原型：纯开源 HeroUI v3 组件语义 + @tanstack/react-virtual 承载 10,000 行指标明细。
 export function VirtualMetricsTable() {
   const allRows = useMemo(() => generateRows(), []);
   const [query, setQuery] = useState("");
@@ -53,12 +53,12 @@ export function VirtualMetricsTable() {
   const virtualItems = rowVirtualizer.getVirtualItems();
 
   return (
-    <Card className="w-full border border-border">
+    <Card className="w-full">
       <Card.Header className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <Card.Title>原型 1：HeroUI v3 + TanStack Virtual 万行指标明细表</Card.Title>
+          <Card.Title>HeroUI v3 + TanStack Virtual 万行指标明细表</Card.Title>
           <Card.Description>
-            针对 HeroUI v3 Table 无内置虚拟化的已识别短板，验证 10,000 行 URL 指标在浅色/暗黑 oklch 主题下的 DOM 节点锁定与滚动流畅度。
+            针对万行 URL 指标采用 TanStack Virtual 窗口化渲染，锁定实际 DOM 节点数并保持 HeroUI v3 语义层次。
           </Card.Description>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -73,13 +73,19 @@ export function VirtualMetricsTable() {
 
       <Card.Content className="flex flex-col gap-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <input
+          <SearchField
             aria-label="筛选路径"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="输入路径关键词实时过滤（例如 /pricing 或 00999）"
-            className="w-full max-w-md rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground outline-none focus:border-accent"
-          />
+            onChange={setQuery}
+            variant="secondary"
+            className="w-full max-w-md"
+          >
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input placeholder="输入路径关键词实时过滤（例如 /pricing 或 00999）" />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
           <div className="flex items-center gap-2">
             <Button
               size="sm"
@@ -94,7 +100,7 @@ export function VirtualMetricsTable() {
           </div>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-border bg-surface">
+        <Surface variant="default" className="overflow-hidden rounded-xl ring-1 ring-border/70">
           <div className="grid grid-cols-[72px_1fr_120px_120px_100px_110px] border-b border-border bg-default/40 px-4 py-2.5 text-xs font-semibold text-muted">
             <span>#</span>
             <span>URL 路径</span>
@@ -137,7 +143,7 @@ export function VirtualMetricsTable() {
               })}
             </div>
           </div>
-        </div>
+        </Surface>
       </Card.Content>
     </Card>
   );

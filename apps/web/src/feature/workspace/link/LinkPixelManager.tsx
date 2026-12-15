@@ -1,4 +1,20 @@
-import { Button, Chip } from "@heroui/react";
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Form,
+  Input,
+  Label,
+  Link,
+  ListBox,
+  Modal,
+  Select,
+  Spinner,
+  Surface,
+  TextField,
+} from "@heroui/react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import {
@@ -11,7 +27,7 @@ import {
   type WorkspaceLinkHitItem,
   type WorkspaceLinkItem,
 } from "../../../shared/apiClient";
-import { CloseIcon, CopyIcon, ExternalLinkIcon, PlusIcon } from "../../../shared/icons";
+import { CopyIcon, PlusIcon } from "../../../shared/icons";
 
 export interface LinkPixelManagerProps {
   token: string;
@@ -167,20 +183,30 @@ export function LinkPixelManager({
             {isLink ? "创建可追踪点击与来源的自定义短链接" : "创建无需脚本即可嵌入邮件或外站的 1×1 透明追踪像素"}
           </p>
         </div>
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
           {websites.length > 0 && (
-            <select
+            <Select
               aria-label="选择归属网站"
+              variant="secondary"
               value={selectedWebsiteId}
-              onChange={(e) => onSelectWebsite(e.target.value)}
-              className="umami-select"
+              onChange={(k) => k != null && onSelectWebsite(String(k))}
+              className="w-48"
             >
-              {websites.map((w) => (
-                <option key={w.ID} value={w.ID}>
-                  {w.Name}
-                </option>
-              ))}
-            </select>
+              <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  {websites.map((w) => (
+                    <ListBox.Item key={w.ID} id={w.ID} textValue={w.Name}>
+                      {w.Name}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
           )}
           <Button
             size="sm"
@@ -199,40 +225,51 @@ export function LinkPixelManager({
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-accent/35 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
-          {notice}
-        </div>
+        <Alert status="accent">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{notice}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
       {error && (
-        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
       {!selectedWebsiteId ? (
-        <div className="umami-card py-16 text-center text-sm text-muted">请先在「网站」中创建一个网站。</div>
+        <Card>
+          <Card.Content>
+            <EmptyState className="py-16 text-center text-sm text-muted">请先在「网站」中创建一个网站。</EmptyState>
+          </Card.Content>
+        </Card>
       ) : (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          <div className="umami-card overflow-hidden lg:col-span-2">
+          <Card className="overflow-hidden p-0 lg:col-span-2">
             {items.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 py-16 text-center">
-                <div className="text-sm font-medium text-foreground">
-                  {isLink ? "暂无短链" : "暂无追踪像素"}
-                </div>
-                <p className="text-xs text-muted">
-                  {isLink ? "点击右上角创建一条短链并追踪点击转化。" : "点击右上角创建一个透明像素并获取嵌入代码。"}
-                </p>
-              </div>
+              <Card.Content>
+                <EmptyState className="flex flex-col items-center gap-2 py-16 text-center">
+                  <div className="text-sm font-medium text-foreground">{isLink ? "暂无短链" : "暂无追踪像素"}</div>
+                  <p className="text-xs text-muted">
+                    {isLink ? "点击右上角创建一条短链并追踪点击转化。" : "点击右上角创建一个透明像素并获取嵌入代码。"}
+                  </p>
+                </EmptyState>
+              </Card.Content>
             ) : (
-              <div className="divide-y divide-border/70">
+              <Card.Content className="divide-y divide-border/70 p-0">
                 {items.map((item) => {
                   const active = item.id === selectedId;
                   const fullUrl = `${origin}${prefix}${item.slug}`;
                   return (
-                    <div
+                    <Surface
                       key={item.id}
+                      variant={active ? "secondary" : "default"}
                       onClick={() => setSelectedId(item.id)}
-                      className={`flex cursor-pointer flex-col gap-2.5 px-5 py-4 transition-colors ${
-                        active ? "bg-surface-secondary/80" : "hover:bg-surface-secondary/50"
-                      }`}
+                      className="flex cursor-pointer flex-col gap-2.5 px-5 py-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
@@ -249,18 +286,23 @@ export function LinkPixelManager({
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0 text-xs text-muted">
                           <div className="flex items-center gap-1.5 font-mono text-foreground">
-                            <span>{prefix}{item.slug}</span>
-                            {isLink && (
-                              <a
+                            {isLink ? (
+                              <Link
                                 href={fullUrl}
                                 target="_blank"
                                 rel="noreferrer"
                                 onClick={(e) => e.stopPropagation()}
-                                className="text-muted hover:text-accent"
-                                title="打开短链"
+                                className="font-mono text-xs text-foreground"
                               >
-                                <ExternalLinkIcon className="h-3.5 w-3.5" />
-                              </a>
+                                {prefix}
+                                {item.slug}
+                                <Link.Icon />
+                              </Link>
+                            ) : (
+                              <span>
+                                {prefix}
+                                {item.slug}
+                              </span>
                             )}
                           </div>
                           {isLink && <div className="mt-0.5 truncate">{item.target_url}</div>}
@@ -274,25 +316,30 @@ export function LinkPixelManager({
                           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleToggle(item)}>
                             {item.enabled ? "停用" : "启用"}
                           </Button>
-                          <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleDelete(item)}>
+                          <Button
+                            size="sm"
+                            variant="danger-soft"
+                            isDisabled={busy}
+                            onPress={() => void handleDelete(item)}
+                          >
                             删除
                           </Button>
                         </div>
                       </div>
-                    </div>
+                    </Surface>
                   );
                 })}
-              </div>
+              </Card.Content>
             )}
-          </div>
+          </Card>
 
-          <div className="umami-card flex flex-col overflow-hidden">
-            <div className="border-b border-border px-5 py-3.5">
-              <h2 className="text-sm font-semibold text-foreground">
+          <Card className="overflow-hidden p-0">
+            <Card.Header className="border-b border-border/70 px-5 py-3.5">
+              <Card.Title className="text-sm">
                 最近访问记录{selectedItem ? ` · ${selectedItem.name}` : ""}
-              </h2>
-            </div>
-            <div className="divide-y divide-border/70">
+              </Card.Title>
+            </Card.Header>
+            <Card.Content className="divide-y divide-border/70 p-0">
               {hits.map((h) => (
                 <div key={h.id} className="px-5 py-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
@@ -303,73 +350,52 @@ export function LinkPixelManager({
                 </div>
               ))}
               {hits.length === 0 && (
-                <div className="py-12 text-center text-xs text-muted">暂无访问记录</div>
+                <EmptyState className="py-12 text-center text-xs text-muted">暂无访问记录</EmptyState>
               )}
-            </div>
-          </div>
+            </Card.Content>
+          </Card>
         </div>
       )}
 
-      {/* 创建弹窗 */}
-      {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-          <div className="umami-card w-full max-w-md p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-foreground">{isLink ? "创建短链" : "创建追踪像素"}</h2>
-              <button
-                type="button"
-                aria-label="关闭弹窗"
-                onClick={() => setCreateOpen(false)}
-                className="cursor-pointer rounded-md p-1 text-muted hover:bg-surface-secondary hover:text-foreground"
-              >
-                <CloseIcon className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={(e) => void handleCreate(e)} className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-foreground">名称</label>
-                <input
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder={isLink ? "例如：春季推广短链" : "例如：Newsletter 打开追踪"}
-                  className="umami-input w-full"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-foreground">自定义短码（可选）</label>
-                <input
-                  value={slug}
-                  onChange={(e) => setSlug(e.target.value)}
-                  placeholder="留空自动生成随机短码"
-                  className="umami-input w-full font-mono text-xs"
-                />
-              </div>
-              {isLink && (
-                <div className="flex flex-col gap-1.5">
-                  <label className="text-xs font-medium text-foreground">目标跳转地址</label>
-                  <input
-                    required
-                    type="url"
-                    value={targetUrl}
-                    onChange={(e) => setTargetUrl(e.target.value)}
-                    placeholder="https://example.com/landing"
-                    className="umami-input w-full font-mono text-xs"
-                  />
-                </div>
-              )}
-              <div className="mt-2 flex justify-end gap-2">
+      <Modal.Backdrop isOpen={createOpen} onOpenChange={setCreateOpen}>
+        <Modal.Container size="md">
+          <Modal.Dialog>
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <Modal.Heading>{isLink ? "创建短链" : "创建追踪像素"}</Modal.Heading>
+            </Modal.Header>
+            <Form onSubmit={(e) => void handleCreate(e)}>
+              <Modal.Body className="flex flex-col gap-4">
+                <TextField fullWidth variant="secondary" value={name} onChange={setName} isRequired>
+                  <Label>名称</Label>
+                  <Input placeholder={isLink ? "例如：春季推广短链" : "例如：Newsletter 打开追踪"} />
+                </TextField>
+
+                <TextField fullWidth variant="secondary" value={slug} onChange={setSlug}>
+                  <Label>自定义短码（可选）</Label>
+                  <Input placeholder="留空自动生成随机短码" className="font-mono text-xs" />
+                </TextField>
+
+                {isLink && (
+                  <TextField fullWidth variant="secondary" type="url" value={targetUrl} onChange={setTargetUrl} isRequired>
+                    <Label>目标跳转地址</Label>
+                    <Input placeholder="https://example.com/landing" className="font-mono text-xs" />
+                  </TextField>
+                )}
+              </Modal.Body>
+              <Modal.Footer>
                 <Button type="button" size="sm" variant="secondary" onPress={() => setCreateOpen(false)}>
                   取消
                 </Button>
                 <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
-                  {busy ? "创建中..." : "创建"}
+                  {busy && <Spinner size="sm" color="current" />}
+                  <span>{busy ? "创建中..." : "创建"}</span>
                 </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+              </Modal.Footer>
+            </Form>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </div>
   );
 }

@@ -1,9 +1,28 @@
-import { Alert, Button, Card, Chip, Input, Label, TextField } from "@heroui/react";
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Form,
+  Input,
+  Label,
+  Link,
+  ListBox,
+  Modal,
+  SearchField,
+  Select,
+  Spinner,
+  Surface,
+  Table,
+  TextField,
+  Tooltip,
+} from "@heroui/react";
 import { type FormEvent, useMemo, useState } from "react";
 
 import { createWebsite, type SystemRole, type WebsiteItem } from "../../../shared/apiClient";
 import { TIMEZONE_OPTIONS } from "../../../shared/dateRange";
-import { CloseIcon, CodeIcon, CopyIcon, ExternalLinkIcon, GlobeIcon, PlusIcon, SettingsIcon } from "../../../shared/icons";
+import { CodeIcon, CopyIcon, GlobeIcon, PlusIcon, SettingsIcon } from "../../../shared/icons";
 
 export interface WebsitesPageProps {
   token: string;
@@ -79,16 +98,21 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">网站</h1>
         </div>
-        <div className="flex items-center gap-3">
-          <Input
-            variant="secondary"
-            type="search"
+        <div className="flex flex-wrap items-center gap-3">
+          <SearchField
             aria-label="搜索网站"
-            placeholder="搜索网站或域名..."
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="w-56"
-          />
+            onChange={setQuery}
+            variant="secondary"
+            className="w-60"
+          >
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input placeholder="搜索网站或域名..." />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
+
           {canWrite && (
             <Button
               variant="primary"
@@ -106,115 +130,125 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
         </div>
       </div>
 
-      <Card className="overflow-hidden p-0">
-        {filtered.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-surface-secondary text-muted">
-              <GlobeIcon className="h-5 w-5" />
-            </div>
-            <div className="text-sm font-semibold text-foreground">
-              {websites.length === 0 ? "还没有配置任何网站" : "未找到匹配的网站"}
-            </div>
-            <p className="max-w-sm text-xs text-muted">
-              {websites.length === 0
-                ? canWrite
-                  ? "添加一个网站并嵌入一行轻量级跟踪脚本，即可开始实时统计访问量与访客。"
-                  : "当前账号暂无可见网站，请等待管理员或团队将站点授权给您。"
-                : "尝试修改搜索关键词，或清空搜索查看全部网站。"}
-            </p>
-            {websites.length === 0 && canWrite && (
-              <Button variant="primary" size="sm" onPress={() => setCreateOpen(true)} className="mt-1">
-                添加第一个网站
-              </Button>
-            )}
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full border-collapse text-left text-[13.5px]">
-              <thead>
-                <tr className="border-b border-border/70 text-xs text-muted">
-                  <th className="px-6 py-3.5 font-medium">名称</th>
-                  <th className="px-5 py-3.5 font-medium">域名</th>
-                  <th className="px-5 py-3.5 font-medium">时区</th>
-                  <th className="px-5 py-3.5 font-medium">归属</th>
-                  <th className="px-6 py-3.5 text-right font-medium">操作</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border/60">
+      {filtered.length === 0 ? (
+        <Card>
+          <Card.Content>
+            <EmptyState className="flex flex-col items-center justify-center gap-3 px-6 py-16 text-center">
+              <Surface variant="secondary" className="flex h-12 w-12 items-center justify-center rounded-2xl text-muted">
+                <GlobeIcon className="h-5 w-5" />
+              </Surface>
+              <div className="text-sm font-semibold text-foreground">
+                {websites.length === 0 ? "还没有配置任何网站" : "未找到匹配的网站"}
+              </div>
+              <p className="max-w-sm text-xs text-muted">
+                {websites.length === 0
+                  ? canWrite
+                    ? "添加一个网站并嵌入一行轻量级跟踪脚本，即可开始实时统计访问量与访客。"
+                    : "当前账号暂无可见网站，请等待管理员或团队将站点授权给您。"
+                  : "尝试修改搜索关键词，或清空搜索查看全部网站。"}
+              </p>
+              {websites.length === 0 && canWrite && (
+                <Button variant="primary" size="sm" onPress={() => setCreateOpen(true)} className="mt-1">
+                  添加第一个网站
+                </Button>
+              )}
+            </EmptyState>
+          </Card.Content>
+        </Card>
+      ) : (
+        <Table>
+          <Table.ScrollContainer>
+            <Table.Content aria-label="网站列表">
+              <Table.Header>
+                <Table.Column isRowHeader>名称</Table.Column>
+                <Table.Column>域名</Table.Column>
+                <Table.Column>时区</Table.Column>
+                <Table.Column>归属</Table.Column>
+                <Table.Column className="text-right">操作</Table.Column>
+              </Table.Header>
+              <Table.Body>
                 {filtered.map((site) => (
-                  <tr key={site.ID} className="transition-colors hover:bg-surface-secondary/50">
-                    <td className="px-6 py-4">
-                      <button
-                        type="button"
-                        onClick={() => onOpenWebsite(site.ID, "overview")}
-                        className="flex cursor-pointer items-center gap-3 text-left font-medium text-foreground hover:text-accent"
+                  <Table.Row key={site.ID} id={site.ID}>
+                    <Table.Cell>
+                      <Button
+                        variant="ghost"
+                        onPress={() => onOpenWebsite(site.ID, "overview")}
+                        className="h-auto justify-start gap-3 px-1.5 py-1 text-left"
                       >
-                        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-surface-secondary text-muted">
+                        <Surface
+                          variant="secondary"
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted"
+                        >
                           <GlobeIcon className="h-4 w-4" />
-                        </span>
+                        </Surface>
                         <span className="flex flex-col">
-                          <span>{site.Name}</span>
+                          <span className="font-medium text-foreground">{site.Name}</span>
                           {site.ShareID && <span className="text-[11px] font-normal text-muted">已开启公开分享</span>}
                         </span>
-                      </button>
-                    </td>
-                    <td className="px-5 py-4 text-muted">
-                      <a
+                      </Button>
+                    </Table.Cell>
+                    <Table.Cell>
+                      <Link
                         href={`https://${site.Domain}`}
                         target="_blank"
                         rel="noreferrer"
-                        className="inline-flex items-center gap-1 hover:text-foreground"
+                        className="text-sm text-muted hover:text-foreground"
                       >
-                        <span>{site.Domain}</span>
-                        <ExternalLinkIcon className="h-3 w-3 opacity-60" />
-                      </a>
-                    </td>
-                    <td className="px-5 py-4 text-xs text-muted">{site.ReportTimezone || "UTC"}</td>
-                    <td className="px-5 py-4">
+                        {site.Domain}
+                        <Link.Icon />
+                      </Link>
+                    </Table.Cell>
+                    <Table.Cell>
+                      <span className="text-xs text-muted">{site.ReportTimezone || "UTC"}</span>
+                    </Table.Cell>
+                    <Table.Cell>
                       <Chip color={site.TeamID ? "accent" : "default"} variant="soft" size="sm">
                         <Chip.Label>{site.TeamID ? "团队" : "个人"}</Chip.Label>
                       </Chip>
-                    </td>
-                    <td className="px-6 py-4">
+                    </Table.Cell>
+                    <Table.Cell>
                       <div className="flex items-center justify-end gap-2">
                         <Button size="sm" variant="secondary" onPress={() => setCodeModalSite(site)}>
                           <CodeIcon className="h-3.5 w-3.5" />
                           <span>跟踪代码</span>
                         </Button>
-                        <Button
-                          isIconOnly
-                          size="sm"
-                          variant="secondary"
-                          onPress={() => onOpenWebsite(site.ID, "settings")}
-                          aria-label={`编辑 ${site.Name} 设置`}
-                        >
-                          <SettingsIcon className="h-3.5 w-3.5" />
-                        </Button>
+                        <Tooltip delay={0}>
+                          <Button
+                            isIconOnly
+                            size="sm"
+                            variant="secondary"
+                            onPress={() => onOpenWebsite(site.ID, "settings")}
+                            aria-label={`编辑 ${site.Name} 设置`}
+                          >
+                            <SettingsIcon className="h-3.5 w-3.5" />
+                          </Button>
+                          <Tooltip.Content>
+                            <p>网站设置</p>
+                          </Tooltip.Content>
+                        </Tooltip>
                         <Button size="sm" variant="primary" onPress={() => onOpenWebsite(site.ID, "overview")}>
                           查看
                         </Button>
                       </div>
-                    </td>
-                  </tr>
+                    </Table.Cell>
+                  </Table.Row>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
 
-      {/* 添加网站弹窗 */}
-      {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]">
-          <Card className="w-full max-w-md p-2 shadow-2xl">
-            <Card.Header className="flex flex-row items-center justify-between pb-2">
-              <Card.Title className="text-base">添加网站</Card.Title>
-              <Button isIconOnly size="sm" variant="ghost" aria-label="关闭弹窗" onPress={() => setCreateOpen(false)}>
-                <CloseIcon className="h-4 w-4" />
-              </Button>
-            </Card.Header>
-            <Card.Content>
-              <form onSubmit={(e) => void handleCreate(e)} className="flex flex-col gap-4">
+      {/* 添加网站弹窗（HeroUI Modal 原生入场/退场动效） */}
+      <Modal.Backdrop isOpen={createOpen} onOpenChange={setCreateOpen}>
+        <Modal.Container size="md">
+          <Modal.Dialog>
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <Modal.Heading>添加网站</Modal.Heading>
+            </Modal.Header>
+            <Form onSubmit={(e) => void handleCreate(e)}>
+              <Modal.Body className="flex flex-col gap-4">
                 <TextField fullWidth variant="secondary" value={name} onChange={setName} isRequired>
                   <Label>名称</Label>
                   <Input placeholder="例如：我的博客" />
@@ -225,23 +259,28 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
                   <Input placeholder="例如：example.com" />
                 </TextField>
 
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor="site-tz" className="text-xs font-medium text-foreground">
-                    报表时区
-                  </label>
-                  <select
-                    id="site-tz"
-                    value={timezone}
-                    onChange={(e) => setTimezone(e.target.value)}
-                    className="umami-select h-10 w-full"
-                  >
-                    {TIMEZONE_OPTIONS.map((tz) => (
-                      <option key={tz.id} value={tz.id}>
-                        {tz.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <Select
+                  fullWidth
+                  variant="secondary"
+                  value={timezone}
+                  onChange={(k) => k != null && setTimezone(String(k))}
+                >
+                  <Label>报表时区</Label>
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {TIMEZONE_OPTIONS.map((tz) => (
+                        <ListBox.Item key={tz.id} id={tz.id} textValue={tz.label}>
+                          {tz.label}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
 
                 {error && (
                   <Alert status="danger">
@@ -251,43 +290,48 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
                     </Alert.Content>
                   </Alert>
                 )}
-
-                <div className="mt-2 flex items-center justify-end gap-2">
-                  <Button type="button" size="sm" variant="secondary" onPress={() => setCreateOpen(false)}>
-                    取消
-                  </Button>
-                  <Button type="submit" size="sm" variant="primary" isDisabled={saving}>
-                    {saving ? "保存中..." : "保存"}
-                  </Button>
-                </div>
-              </form>
-            </Card.Content>
-          </Card>
-        </div>
-      )}
+              </Modal.Body>
+              <Modal.Footer>
+                <Button type="button" size="sm" variant="secondary" onPress={() => setCreateOpen(false)}>
+                  取消
+                </Button>
+                <Button type="submit" size="sm" variant="primary" isDisabled={saving}>
+                  {saving && <Spinner size="sm" color="current" />}
+                  <span>{saving ? "保存中..." : "保存"}</span>
+                </Button>
+              </Modal.Footer>
+            </Form>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
 
       {/* 跟踪代码弹窗 */}
-      {codeModalSite && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]">
-          <Card className="w-full max-w-lg p-2 shadow-2xl">
-            <Card.Header className="flex flex-row items-start justify-between pb-2">
-              <div>
-                <Card.Title className="text-base">跟踪代码 · {codeModalSite.Name}</Card.Title>
-                <Card.Description>
-                  将以下代码添加到网站的 <code className="font-mono">&lt;head&gt;</code> 标签中即可开始采集统计
-                </Card.Description>
-              </div>
-              <Button isIconOnly size="sm" variant="ghost" aria-label="关闭弹窗" onPress={() => setCodeModalSite(null)}>
-                <CloseIcon className="h-4 w-4" />
-              </Button>
-            </Card.Header>
-            <Card.Content className="flex flex-col gap-4">
-              <pre className="overflow-x-auto rounded-xl bg-surface-secondary p-4 font-mono text-xs leading-relaxed text-foreground">
-                {buildTrackingScript(codeModalSite)}
-              </pre>
-              <div className="flex items-center justify-between">
-                <span className="font-mono text-[11px] text-muted">ID: {codeModalSite.ID}</span>
-                <div className="flex items-center gap-2">
+      <Modal.Backdrop
+        isOpen={Boolean(codeModalSite)}
+        onOpenChange={(open) => {
+          if (!open) setCodeModalSite(null);
+        }}
+      >
+        <Modal.Container size="lg">
+          <Modal.Dialog>
+            <Modal.CloseTrigger />
+            {codeModalSite && (
+              <>
+                <Modal.Header>
+                  <Modal.Heading>跟踪代码 · {codeModalSite.Name}</Modal.Heading>
+                  <p className="mt-1 text-xs text-muted">
+                    将以下代码添加到网站的 <code className="font-mono">&lt;head&gt;</code> 标签中即可开始采集统计
+                  </p>
+                </Modal.Header>
+                <Modal.Body className="flex flex-col gap-3">
+                  <Surface variant="secondary" className="overflow-x-auto rounded-xl p-4">
+                    <pre className="font-mono text-xs leading-relaxed text-foreground">
+                      {buildTrackingScript(codeModalSite)}
+                    </pre>
+                  </Surface>
+                  <div className="font-mono text-[11px] text-muted">ID: {codeModalSite.ID}</div>
+                </Modal.Body>
+                <Modal.Footer>
                   <Button size="sm" variant="secondary" onPress={() => setCodeModalSite(null)}>
                     关闭
                   </Button>
@@ -295,12 +339,12 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
                     <CopyIcon className="h-3.5 w-3.5" />
                     <span>{copied ? "已复制" : "复制代码"}</span>
                   </Button>
-                </div>
-              </div>
-            </Card.Content>
-          </Card>
-        </div>
-      )}
+                </Modal.Footer>
+              </>
+            )}
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </div>
   );
 }

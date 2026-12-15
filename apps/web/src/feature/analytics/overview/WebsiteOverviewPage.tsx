@@ -1,4 +1,20 @@
-import { Alert, Button, Card, Chip } from "@heroui/react";
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Link,
+  ListBox,
+  ProgressBar,
+  Select,
+  Spinner,
+  Surface,
+  Tabs,
+  Tag,
+  TagGroup,
+  Tooltip,
+} from "@heroui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -25,7 +41,7 @@ import {
   formatShortNumber,
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
-import { CloseIcon, ExternalLinkIcon, GlobeIcon, RefreshIcon } from "../../../shared/icons";
+import { GlobeIcon, RefreshIcon } from "../../../shared/icons";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
 
 export interface WebsiteOverviewPageProps {
@@ -70,7 +86,7 @@ interface MetricBreakdownCardProps {
   onSelectValue: (key: FilterKey, value: string) => void;
 }
 
-// Umami 标志性比例横条明细卡片：按最大访客占比渲染底色条，点击任意行可下钻筛选整页。
+// 采用 HeroUI Tabs + Indicator 与 ProgressBar 构成的维度占比卡片，点击任意项可下钻筛选整页。
 function MetricBreakdownCard({
   tabs,
   activeTab,
@@ -84,80 +100,93 @@ function MetricBreakdownCard({
   const maxVal = Math.max(1, ...items.map((i) => i.visitors));
   const denom = Math.max(1, totalVisitors, maxVal);
 
-  return (
-    <Card className="flex flex-col overflow-hidden p-0">
-      <div className="flex items-center justify-between border-b border-border/70 px-5 pt-3.5">
-        <div className="flex items-center gap-4">
-          {tabs.map((tab) => {
-            const active = tab.key === activeTab;
-            return (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => onTabChange(tab.key)}
-                className={`cursor-pointer border-b-2 pb-2.5 text-[13.5px] font-medium transition-colors ${
-                  active
-                    ? "border-accent text-foreground"
-                    : "border-transparent text-muted hover:text-foreground"
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-        <span className="pb-2.5 text-xs font-medium text-muted">访客</span>
-      </div>
+  const renderRows = () => {
+    if (loading && items.length === 0) {
+      return (
+        <EmptyState className="flex h-48 flex-col items-center justify-center gap-2 text-xs text-muted">
+          <Spinner size="sm" color="accent" aria-label="加载维度数据" />
+          <span>加载中...</span>
+        </EmptyState>
+      );
+    }
+    if (items.length === 0) {
+      return (
+        <EmptyState className="flex h-48 items-center justify-center text-xs text-muted">
+          暂无数据
+        </EmptyState>
+      );
+    }
+    return (
+      <div className="flex flex-col gap-1.5">
+        {items.slice(0, 8).map((item) => {
+          const rawVal = item.value;
+          const isFallbackDirect = rawVal === "" || rawVal === "(direct)";
+          const displayLabel = isFallbackDirect
+            ? activeTab === "referrer_domain"
+              ? "(直接访问)"
+              : "(未知)"
+            : rawVal;
+          const barPct = Math.max(3, Math.round((item.visitors / maxVal) * 100));
+          const pct = Math.min(100, Math.round((item.visitors / denom) * 100));
+          const isFiltered = activeFilterValue !== undefined && activeFilterValue === rawVal;
+          const clickable = !isFallbackDirect;
 
-      <div className="flex flex-1 flex-col gap-1 p-3">
-        {loading && items.length === 0 ? (
-          <div className="flex h-48 items-center justify-center text-xs text-muted">加载中...</div>
-        ) : items.length === 0 ? (
-          <div className="flex h-48 items-center justify-center text-xs text-muted">暂无数据</div>
-        ) : (
-          items.slice(0, 8).map((item) => {
-            const rawVal = item.value;
-            const isFallbackDirect = rawVal === "" || rawVal === "(direct)";
-            const displayLabel = isFallbackDirect
-              ? activeTab === "referrer_domain"
-                ? "(直接访问)"
-                : "(未知)"
-              : rawVal;
-            const barWidth = Math.max(3, Math.round((item.visitors / maxVal) * 100));
-            const pct = Math.min(100, Math.round((item.visitors / denom) * 100));
-            const isFiltered = activeFilterValue !== undefined && activeFilterValue === rawVal;
-            const clickable = !isFallbackDirect;
-
-            return (
-              <button
-                key={`${activeTab}-${rawVal}`}
-                type="button"
-                disabled={!clickable}
-                onClick={() => clickable && onSelectValue(activeTab, rawVal)}
-                title={clickable ? `按 ${displayLabel} 筛选` : displayLabel}
-                className={`group relative flex h-8 w-full items-center justify-between overflow-hidden rounded-lg px-2.5 text-left text-[13px] ${
-                  clickable ? "cursor-pointer" : "cursor-default"
-                } ${isFiltered ? "ring-1 ring-accent" : ""}`}
-              >
-                <div
-                  className="pointer-events-none absolute inset-y-0 left-0 rounded-lg transition-all"
-                  style={{
-                    width: `${barWidth}%`,
-                    backgroundColor: isFiltered ? "var(--umami-bar-fill-hover)" : "var(--umami-bar-fill)",
-                  }}
-                />
-                <span className="relative z-10 max-w-[68%] truncate font-normal text-foreground group-hover:text-accent">
-                  {displayLabel}
-                </span>
-                <span className="relative z-10 flex shrink-0 items-center gap-2.5 tabular-nums">
+          return (
+            <Button
+              key={`${activeTab}-${rawVal}`}
+              fullWidth
+              variant={isFiltered ? "secondary" : "ghost"}
+              isDisabled={!clickable}
+              onPress={() => clickable && onSelectValue(activeTab, rawVal)}
+              className={`h-auto flex-col items-stretch gap-1.5 rounded-xl px-3 py-2 text-left ${
+                isFiltered ? "ring-1 ring-accent" : ""
+              }`}
+            >
+              <div className="flex w-full items-center justify-between gap-2 text-[13px]">
+                <span className="truncate font-normal text-foreground">{displayLabel}</span>
+                <span className="flex shrink-0 items-center gap-2.5 tabular-nums">
                   <span className="font-semibold text-foreground">{formatShortNumber(item.visitors)}</span>
                   <span className="w-9 text-right text-xs text-muted">{pct}%</span>
                 </span>
-              </button>
-            );
-          })
-        )}
+              </div>
+              <ProgressBar aria-label={`${displayLabel} 访客占比`} value={barPct} color="accent" size="sm">
+                <ProgressBar.Track className="h-1">
+                  <ProgressBar.Fill />
+                </ProgressBar.Track>
+              </ProgressBar>
+            </Button>
+          );
+        })}
       </div>
+    );
+  };
+
+  return (
+    <Card className="flex flex-col overflow-hidden p-0">
+      <Tabs
+        variant="secondary"
+        selectedKey={activeTab}
+        onSelectionChange={(k) => onTabChange(String(k) as FilterKey)}
+        className="flex flex-1 flex-col"
+      >
+        <div className="flex items-center justify-between gap-2 border-b border-border/70 px-4 py-2.5">
+          <Tabs.ListContainer className="w-fit">
+            <Tabs.List aria-label="维度切换" className="w-fit">
+              {tabs.map((tab) => (
+                <Tabs.Tab key={tab.key} id={tab.key} className="whitespace-nowrap px-3 text-[13px]">
+                  {tab.label}
+                  <Tabs.Indicator />
+                </Tabs.Tab>
+              ))}
+            </Tabs.List>
+          </Tabs.ListContainer>
+          <span className="shrink-0 text-xs font-medium text-muted">访客</span>
+        </div>
+
+        <Tabs.Panel id={activeTab} className="flex-1 p-3">
+          {renderRows()}
+        </Tabs.Panel>
+      </Tabs>
     </Card>
   );
 }
@@ -192,7 +221,6 @@ export function WebsiteOverviewPage({
 
   const windowBounds = useMemo(() => buildDateWindow(datePreset), [datePreset]);
 
-  // 切换站点时清空筛选条件。
   useEffect(() => {
     setFilters({});
   }, [website.ID]);
@@ -232,7 +260,6 @@ export function WebsiteOverviewPage({
     void loadOverview();
   }, [loadOverview]);
 
-  // 单独刷新单个维度卡片，切换卡片内 Tab 时无需整页重拉。
   const refreshCardMetric = useCallback(
     async (dim: FilterKey, setter: (items: MetricItem[]) => void) => {
       try {
@@ -265,7 +292,6 @@ export function WebsiteOverviewPage({
   const activeFilterEntries = Object.entries(filters).filter(([, v]) => Boolean(v)) as [FilterKey, string][];
   const hasFilters = activeFilterEntries.length > 0;
 
-  // 由实时会话汇总计算访问次数、跳出率与平均停留时长（对齐 Umami 五项核心 KPI）。
   const derivedSessionMetrics = useMemo(() => {
     const pv = stats?.pageviews ?? 0;
     const uv = stats?.visitors ?? 0;
@@ -298,12 +324,14 @@ export function WebsiteOverviewPage({
 
   return (
     <div className="flex flex-col gap-6">
-      {/* 顶部网站标题栏与筛选工具条 */}
       <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface shadow-sm ring-1 ring-border/60 text-foreground">
+          <Surface
+            variant="default"
+            className="flex h-11 w-11 items-center justify-center rounded-2xl text-foreground shadow-sm ring-1 ring-border/60"
+          >
             <GlobeIcon className="h-5 w-5" />
-          </div>
+          </Surface>
           <div>
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-tight text-foreground">{website.Name}</h1>
@@ -315,93 +343,117 @@ export function WebsiteOverviewPage({
             <div className="mt-0.5 flex items-center gap-3 text-xs text-muted">
               <span>{website.Domain}</span>
               {website.ShareID ? (
-                <a
+                <Link
                   href={`/share/${website.ShareID}`}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1 text-accent hover:underline"
+                  className="text-xs text-accent"
                 >
-                  <span>公开分享页</span>
-                  <ExternalLinkIcon className="h-3 w-3" />
-                </a>
+                  公开分享页
+                  <Link.Icon />
+                </Link>
               ) : (
-                <button
-                  type="button"
-                  onClick={onOpenSettings}
-                  className="cursor-pointer hover:text-foreground"
-                >
+                <Button size="sm" variant="ghost" onPress={onOpenSettings} className="h-6 min-w-0 px-1.5 text-xs text-muted">
                   开启公开分享
-                </button>
+                </Button>
               )}
             </div>
           </div>
         </div>
 
-        {/* 时间范围 + 时区 + 刷新 */}
         <div className="flex flex-wrap items-center gap-2">
-          <select
+          <Select
             aria-label="选择统计时间范围"
-            value={datePreset}
-            onChange={(e) => onDatePresetChange(e.target.value as DateRangePreset)}
-            className="umami-select"
-          >
-            {DATE_RANGE_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.id}>
-                {opt.label}
-              </option>
-            ))}
-          </select>
-
-          <select
-            aria-label="选择报表时区"
-            value={timezone}
-            onChange={(e) => onTimezoneChange(e.target.value)}
-            className="umami-select"
-          >
-            {TIMEZONE_OPTIONS.map((tz) => (
-              <option key={tz.id} value={tz.id}>
-                {tz.label}
-              </option>
-            ))}
-          </select>
-
-          <Button
-            isIconOnly
-            size="sm"
             variant="secondary"
-            isDisabled={loading}
-            onPress={() => void loadOverview()}
-            aria-label="刷新数据"
+            value={datePreset}
+            onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
+            className="w-36"
           >
-            <RefreshIcon className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          </Button>
+            <Select.Trigger>
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {DATE_RANGE_OPTIONS.map((opt) => (
+                  <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
+                    {opt.label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+
+          <Select
+            aria-label="选择报表时区"
+            variant="secondary"
+            value={timezone}
+            onChange={(k) => k != null && onTimezoneChange(String(k))}
+            className="w-52"
+          >
+            <Select.Trigger>
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {TIMEZONE_OPTIONS.map((tz) => (
+                  <ListBox.Item key={tz.id} id={tz.id} textValue={tz.label}>
+                    {tz.label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+
+          <Tooltip delay={0}>
+            <Button
+              isIconOnly
+              size="sm"
+              variant="secondary"
+              isDisabled={loading}
+              onPress={() => void loadOverview()}
+              aria-label="刷新数据"
+            >
+              {loading ? <Spinner size="sm" color="current" /> : <RefreshIcon className="h-4 w-4" />}
+            </Button>
+            <Tooltip.Content>
+              <p>刷新概览数据</p>
+            </Tooltip.Content>
+          </Tooltip>
         </div>
       </div>
 
-      {/* 交互下钻筛选标签条 */}
+      {/* HeroUI TagGroup 可移除交互下钻筛选标签 */}
       {activeFilterEntries.length > 0 && (
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs text-muted">筛选条件：</span>
-          {activeFilterEntries.map(([k, val]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => toggleFilter(k, val)}
-              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-accent/12 px-3 py-1 text-xs font-medium text-accent hover:bg-accent/20"
-            >
-              <span>
-                {FILTER_LABELS[k]}: {val}
-              </span>
-              <CloseIcon className="h-3 w-3" />
-            </button>
-          ))}
-          <button
-            type="button"
-            onClick={() => setFilters({})}
-            className="cursor-pointer text-xs text-muted underline-offset-4 hover:text-foreground hover:underline"
+          <TagGroup
+            aria-label="已选筛选条件"
+            size="sm"
+            onRemove={(keys) => {
+              setFilters((prev) => {
+                const next = { ...prev };
+                for (const key of keys) {
+                  delete next[String(key) as FilterKey];
+                }
+                return next;
+              });
+            }}
           >
+            <TagGroup.List>
+              {activeFilterEntries.map(([k, val]) => (
+                <Tag key={k} id={k} textValue={`${FILTER_LABELS[k]}: ${val}`}>
+                  {FILTER_LABELS[k]}: {val}
+                </Tag>
+              ))}
+            </TagGroup.List>
+          </TagGroup>
+          <Button size="sm" variant="ghost" onPress={() => setFilters({})} className="h-7 px-2 text-xs text-muted">
             清除全部
-          </button>
+          </Button>
         </div>
       )}
 
@@ -414,7 +466,6 @@ export function WebsiteOverviewPage({
         </Alert>
       )}
 
-      {/* Umami 五项核心 KPI 横向指标条（HeroUI Card 柔和投影表面） */}
       <Card className="p-0">
         <div className="grid grid-cols-2 divide-y divide-border/70 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
           <div className="flex flex-col gap-1 px-6 py-4">
@@ -450,10 +501,8 @@ export function WebsiteOverviewPage({
         </div>
       </Card>
 
-      {/* Umami 交互式堆叠柱状趋势图 */}
       <TrafficBarChart series={series} annotations={annotations} loading={loading} />
 
-      {/* Umami 经典 2×2 四象限多维明细卡片 */}
       <section className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <MetricBreakdownCard
           tabs={[

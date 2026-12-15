@@ -79,7 +79,10 @@ func (uc *Register) Handle(ctx context.Context, in RegisterInput) (LoginOutput, 
 		clientID = defaultClientID
 	}
 
-	userID := uuid.New()
+	userID, err := uuid.NewV7()
+	if err != nil {
+		return LoginOutput{}, fmt.Errorf("generate user uuid v7: %w", err)
+	}
 	var out LoginOutput
 	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		if err := uc.users.CreateStandardUser(txCtx, userID, username, hash, now); err != nil {

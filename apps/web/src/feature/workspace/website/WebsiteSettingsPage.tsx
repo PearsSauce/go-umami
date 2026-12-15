@@ -1,12 +1,8 @@
-import { Alert, Button, Card, Chip, Switch } from "@heroui/react";
+import { Alert, Button, Card, Chip, Link, Separator, Spinner, Surface, Switch } from "@heroui/react";
 import { useState } from "react";
 
-import {
-  sendLiveBeaconEvent,
-  updateWebsiteShare,
-  type WebsiteItem,
-} from "../../../shared/apiClient";
-import { CopyIcon, ExternalLinkIcon } from "../../../shared/icons";
+import { sendLiveBeaconEvent, updateWebsiteShare, type WebsiteItem } from "../../../shared/apiClient";
+import { CopyIcon } from "../../../shared/icons";
 
 export interface WebsiteSettingsPageProps {
   token: string;
@@ -91,7 +87,6 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
         </Alert>
       )}
 
-      {/* 基本信息 */}
       <Card>
         <Card.Header>
           <Card.Title className="text-base">基本信息</Card.Title>
@@ -111,7 +106,7 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
               <div className="mt-1 text-sm font-medium text-foreground">{website.ReportTimezone || "UTC"}</div>
             </div>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-secondary px-4 py-2.5">
+          <Surface variant="secondary" className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5">
             <div>
               <span className="text-xs text-muted">Website ID：</span>
               <code className="font-mono text-xs text-foreground">{website.ID}</code>
@@ -120,11 +115,10 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
               <CopyIcon className="h-3.5 w-3.5" />
               <span>{copiedId === "id" ? "已复制" : "复制"}</span>
             </Button>
-          </div>
+          </Surface>
         </Card.Content>
       </Card>
 
-      {/* 跟踪代码 */}
       <Card>
         <Card.Header>
           <Card.Title className="text-base">跟踪代码</Card.Title>
@@ -141,9 +135,9 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
                 <span>{copiedId === "base" ? "已复制" : "复制代码"}</span>
               </Button>
             </div>
-            <pre className="overflow-x-auto rounded-xl bg-surface-secondary p-4 font-mono text-xs text-foreground">
-              {baseScript}
-            </pre>
+            <Surface variant="secondary" className="overflow-x-auto rounded-xl p-4">
+              <pre className="font-mono text-xs text-foreground">{baseScript}</pre>
+            </Surface>
           </div>
 
           <div className="flex flex-col gap-2">
@@ -154,21 +148,23 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
                 <span>{copiedId === "exp" ? "已复制" : "复制代码"}</span>
               </Button>
             </div>
-            <pre className="overflow-x-auto rounded-xl bg-surface-secondary p-4 font-mono text-xs text-foreground">
-              {experienceScript}
-            </pre>
+            <Surface variant="secondary" className="overflow-x-auto rounded-xl p-4">
+              <pre className="font-mono text-xs text-foreground">{experienceScript}</pre>
+            </Surface>
           </div>
 
-          <div className="flex items-center justify-between border-t border-border/70 pt-4">
+          <Separator />
+
+          <div className="flex items-center justify-between">
             <span className="text-xs text-muted">想要验证采集链路是否正常？可发送一条测试页面访问。</span>
             <Button size="sm" variant="secondary" isDisabled={testBusy} onPress={() => void handleSendTestEvent()}>
-              {testBusy ? "发送中..." : "发送测试访问"}
+              {testBusy && <Spinner size="sm" color="current" />}
+              <span>{testBusy ? "发送中..." : "发送测试访问"}</span>
             </Button>
           </div>
         </Card.Content>
       </Card>
 
-      {/* 公开分享链接 */}
       <Card>
         <Card.Content className="flex flex-col gap-4 py-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -189,28 +185,25 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
               onChange={(selected) => void handleToggleShare(selected)}
               aria-label="公开分享开关"
             >
-              <Switch.Control>
-                <Switch.Thumb />
-              </Switch.Control>
+              <Switch.Content>
+                <Switch.Control>
+                  <Switch.Thumb />
+                </Switch.Control>
+              </Switch.Content>
             </Switch>
           </div>
 
           {shareUrl && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-surface-secondary px-4 py-2.5">
-              <a
-                href={shareUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex items-center gap-1.5 font-mono text-xs text-accent hover:underline"
-              >
-                <span>{shareUrl}</span>
-                <ExternalLinkIcon className="h-3.5 w-3.5" />
-              </a>
+            <Surface variant="secondary" className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5">
+              <Link href={shareUrl} target="_blank" rel="noreferrer" className="font-mono text-xs text-accent">
+                {shareUrl}
+                <Link.Icon />
+              </Link>
               <Button size="sm" variant="secondary" onPress={() => void copyText("share", shareUrl)}>
                 <CopyIcon className="h-3.5 w-3.5" />
                 <span>{copiedId === "share" ? "已复制" : "复制链接"}</span>
               </Button>
-            </div>
+            </Surface>
           )}
         </Card.Content>
       </Card>

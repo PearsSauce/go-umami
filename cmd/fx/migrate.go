@@ -101,7 +101,11 @@ func BootstrapAdminAndDemo(
 			return hErr
 		}
 		now := time.Now().UTC()
-		adminID = uuid.New()
+		newID, idErr := userdomain.NewUserID()
+		if idErr != nil {
+			return idErr
+		}
+		adminID = newID
 		createdAdmin = true
 		return users.Create(txCtx, userdomain.User{
 			ID:           adminID,
@@ -134,8 +138,12 @@ func BootstrapAdminAndDemo(
 			return hErr
 		}
 		now := time.Now().UTC()
+		analystID, idErr := userdomain.NewUserID()
+		if idErr != nil {
+			return idErr
+		}
 		return users.Create(txCtx, userdomain.User{
-			ID:           uuid.New(),
+			ID:           analystID,
 			Username:     "analyst",
 			PasswordHash: passHash,
 			Role:         "user",

@@ -1,4 +1,4 @@
-import { Alert, Avatar, Button, Card, Chip, Input, Label, TextField } from "@heroui/react";
+import { Alert, Avatar, Button, Card, Chip, Form, Input, Label, Spinner, TextField } from "@heroui/react";
 import { type FormEvent, useState } from "react";
 
 import { changeMyPassword, type SystemRole } from "../../../shared/apiClient";
@@ -77,7 +77,7 @@ export function ProfilePasswordCard({ token, username, role }: ProfilePasswordCa
         </div>
       </Card.Header>
       <Card.Content>
-        <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
+        <Form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
             <TextField
               fullWidth
@@ -89,13 +89,7 @@ export function ProfilePasswordCard({ token, username, role }: ProfilePasswordCa
               <Label>当前密码</Label>
               <Input autoComplete="current-password" placeholder="输入当前登录密码" />
             </TextField>
-            <TextField
-              fullWidth
-              variant="secondary"
-              type="password"
-              value={newPassword}
-              onChange={setNewPassword}
-            >
+            <TextField fullWidth variant="secondary" type="password" value={newPassword} onChange={setNewPassword}>
               <Label>新密码</Label>
               <Input autoComplete="new-password" placeholder="至少 8 位字符" />
             </TextField>
@@ -130,10 +124,11 @@ export function ProfilePasswordCard({ token, username, role }: ProfilePasswordCa
 
           <div className="flex justify-end">
             <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
-              {busy ? "更新中..." : "更新密码"}
+              {busy && <Spinner size="sm" color="current" />}
+              <span>{busy ? "更新中..." : "更新密码"}</span>
             </Button>
           </div>
-        </form>
+        </Form>
       </Card.Content>
     </Card>
   );

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -136,7 +135,10 @@ func TestPhase3MultiUserManagementAndSelfRegistrationEndToEndPG18(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	adminID := uuid.New()
+	adminID, err := userdomain.NewUserID()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := database.RunTx(ctx, txMgr, func(txCtx context.Context) error {
 		now := time.Now().UTC()
 		return uRepo.Create(txCtx, userdomain.User{
@@ -172,6 +174,9 @@ func TestPhase3MultiUserManagementAndSelfRegistrationEndToEndPG18(t *testing.T) 
 	}
 	var alice userdomain.UserView
 	_ = json.Unmarshal(createUserRec.Body.Bytes(), &alice)
+	if alice.ID.Version() != 7 {
+		t.Fatalf("expected created user ID to be UUID v7, got v%d (%s)", alice.ID.Version(), alice.ID)
+	}
 
 	dupRec := doJSON(e, http.MethodPost, "/v1/iam/user/admin", `{"username":"alice","password":"AlicePass2026!","role":"user"}`, adminTok.AccessToken)
 	if dupRec.Code != http.StatusConflict {
@@ -259,5 +264,10 @@ func TestPhase3MultiUserManagementAndSelfRegistrationEndToEndPG18(t *testing.T) 
 	regRec := doJSON(e, http.MethodPost, "/v1/iam/authn/me/register", `{"username":"selfreg","password":"SelfRegPass2026!"}`, "")
 	if regRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 on enabled public registration, got %d %s", regRec.Code, regRec.Body.String())
+	}
+	var regOut authncmd.LoginOutput
+	_ = json.Unmarshal(regRec.Body.Bytes(), &regOut)
+	if regOut.PrincipalID.Version() != 7 {
+		t.Fatalf("expected self-registered user ID to be UUID v7, got v%d (%s)", regOut.PrincipalID.Version(), regOut.PrincipalID)
 	}
 }

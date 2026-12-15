@@ -62,9 +62,13 @@ func (uc *ManageUsers) CreateUser(ctx context.Context, in CreateUserInput) (user
 		return userdomain.UserView{}, fmt.Errorf("hash password: %w", err)
 	}
 
+	userID, err := userdomain.NewUserID()
+	if err != nil {
+		return userdomain.UserView{}, fmt.Errorf("generate user uuid v7: %w", err)
+	}
 	now := time.Now().UTC()
 	u := userdomain.User{
-		ID:           uuid.New(),
+		ID:           userID,
 		Username:     username,
 		PasswordHash: hash,
 		Role:         role,

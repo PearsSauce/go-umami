@@ -1,4 +1,19 @@
-import { Button, Chip, Tabs } from "@heroui/react";
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  ListBox,
+  SearchField,
+  Select,
+  Spinner,
+  Surface,
+  Table,
+  Tabs,
+  ToggleButton,
+  ToggleButtonGroup,
+} from "@heroui/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import rrwebPlayer from "rrweb-player";
 import rrwebPlayerCss from "rrweb-player/dist/style.css?inline";
@@ -71,7 +86,6 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  // 1. 会话录屏状态
   const [sessions, setSessions] = useState<ReplaySessionItem[]>([]);
   const [selectedSessionId, setSelectedSessionId] = useState<string>("");
   const [sanitizedEvents, setSanitizedEvents] = useState<RrwebEventLike[]>([]);
@@ -79,18 +93,15 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   const [chunkCountLoaded, setChunkCountLoaded] = useState<number>(0);
   const playerHostRef = useRef<HTMLDivElement | null>(null);
 
-  // 2. 点击热图状态
   const [heatmapURL, setHeatmapURL] = useState<string>("/pricing");
   const [heatmapData, setHeatmapData] = useState<HeatmapQueryResponse | null>(null);
   const [cleanSnapshotHtml, setCleanSnapshotHtml] = useState<string>("");
 
-  // 3. 错误监控状态
   const [issueFilter, setIssueFilter] = useState<"all" | "open" | "resolved" | "ignored">("all");
   const [issues, setIssues] = useState<ErrorIssueItem[]>([]);
   const [selectedIssueId, setSelectedIssueId] = useState<string>("");
   const [issueEvents, setIssueEvents] = useState<ErrorEventItem[]>([]);
 
-  // 4. 性能指标状态
   const [vitalsReport, setVitalsReport] = useState<VitalsReportResponse | null>(null);
   const [vitalsPathFilter, setVitalsPathFilter] = useState<string>("");
 
@@ -322,9 +333,45 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         website: websiteId,
         kind: "heatmap",
         events: [
-          { ts: Date.now(), url: "/pricing", pageW: landing.pageW, pageH: landing.pageH, viewportW: 1280, viewportH: 720, rx: 0.16, ry: 0.18, selector: "#primary-cta", elRelX: 0.5, elRelY: 0.5 },
-          { ts: Date.now() + 20, url: "/pricing", pageW: landing.pageW, pageH: landing.pageH, viewportW: 1280, viewportH: 720, rx: 0.16, ry: 0.18, selector: "#primary-cta", elRelX: 0.52, elRelY: 0.48 },
-          { ts: Date.now() + 40, url: "/pricing", pageW: landing.pageW, pageH: landing.pageH, viewportW: 1280, viewportH: 720, rx: 0.5, ry: 0.37, selector: ".grid>div:nth-of-type(2)", elRelX: 0.5, elRelY: 0.45 },
+          {
+            ts: Date.now(),
+            url: "/pricing",
+            pageW: landing.pageW,
+            pageH: landing.pageH,
+            viewportW: 1280,
+            viewportH: 720,
+            rx: 0.16,
+            ry: 0.18,
+            selector: "#primary-cta",
+            elRelX: 0.5,
+            elRelY: 0.5,
+          },
+          {
+            ts: Date.now() + 20,
+            url: "/pricing",
+            pageW: landing.pageW,
+            pageH: landing.pageH,
+            viewportW: 1280,
+            viewportH: 720,
+            rx: 0.16,
+            ry: 0.18,
+            selector: "#primary-cta",
+            elRelX: 0.52,
+            elRelY: 0.48,
+          },
+          {
+            ts: Date.now() + 40,
+            url: "/pricing",
+            pageW: landing.pageW,
+            pageH: landing.pageH,
+            viewportW: 1280,
+            viewportH: 720,
+            rx: 0.5,
+            ry: 0.37,
+            selector: ".grid>div:nth-of-type(2)",
+            elRelX: 0.5,
+            elRelY: 0.45,
+          },
         ],
       });
       window.setTimeout(() => {
@@ -348,7 +395,8 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         url: "/checkout?order=901283",
         name: "TypeError",
         message: "Cannot read properties of undefined (reading 'amount')",
-        stack: "TypeError: Cannot read properties of undefined\n    at submitOrder (https://cdn.example.com/assets/checkout-a1b2c3d4.js?v=1:42:18)",
+        stack:
+          "TypeError: Cannot read properties of undefined\n    at submitOrder (https://cdn.example.com/assets/checkout-a1b2c3d4.js?v=1:42:18)",
         release: "web@3.5.1",
         environment: "production",
         browser: "Chrome 144",
@@ -360,7 +408,8 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         url: "/pricing",
         name: "RangeError",
         message: "Invalid currency code provided: XYZ",
-        stack: "RangeError: Invalid currency code\n    at formatPrice (https://cdn.example.com/assets/pricing-88aa99bb.js:18:11)",
+        stack:
+          "RangeError: Invalid currency code\n    at formatPrice (https://cdn.example.com/assets/pricing-88aa99bb.js:18:11)",
         release: "web@3.5.1",
         environment: "production",
         browser: "Firefox 136",
@@ -433,12 +482,20 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-accent/35 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
-          {notice}
-        </div>
+        <Alert status="accent">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{notice}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
       {error && (
-        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
       <Tabs defaultSelectedKey="replay" className="w-full">
@@ -466,24 +523,24 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         {/* 1. 会话录屏 */}
         <Tabs.Panel id="replay" className="pt-5">
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            <div className="umami-card flex flex-col overflow-hidden">
-              <div className="flex items-center justify-between border-b border-border px-4 py-3">
-                <span className="text-sm font-semibold text-foreground">录屏会话</span>
+            <Card className="overflow-hidden p-0">
+              <Card.Header className="flex flex-row items-center justify-between border-b border-border/70 px-4 py-3">
+                <Card.Title className="text-sm">录屏会话</Card.Title>
                 <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedReplay()}>
-                  载入样本
+                  {busy && <Spinner size="sm" color="current" />}
+                  <span>载入样本</span>
                 </Button>
-              </div>
-              <div className="flex flex-col gap-1 p-2.5">
+              </Card.Header>
+              <Card.Content className="flex flex-col gap-1 p-2.5">
                 {sessions.map((s) => {
                   const active = s.session_id === selectedSessionId;
                   return (
-                    <button
+                    <Button
                       key={s.session_id}
-                      type="button"
-                      onClick={() => setSelectedSessionId(s.session_id)}
-                      className={`flex cursor-pointer flex-col gap-1 rounded-lg px-3 py-2.5 text-left text-xs ${
-                        active ? "bg-[var(--umami-sidebar-active)]" : "hover:bg-surface-secondary/70"
-                      }`}
+                      fullWidth
+                      variant={active ? "secondary" : "ghost"}
+                      onPress={() => setSelectedSessionId(s.session_id)}
+                      className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-medium text-foreground">{s.entry_url}</span>
@@ -492,136 +549,155 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                       <span className="font-mono text-[11px] text-muted tabular-nums">
                         {s.session_id.slice(0, 8)} · {s.event_count} 事件 · {(s.total_bytes / 1024).toFixed(1)} KB
                       </span>
-                    </button>
+                    </Button>
                   );
                 })}
                 {sessions.length === 0 && (
-                  <div className="py-12 text-center text-xs text-muted">暂无录屏会话</div>
+                  <EmptyState className="py-12 text-center text-xs text-muted">暂无录屏会话</EmptyState>
                 )}
-              </div>
-            </div>
+              </Card.Content>
+            </Card>
 
-            <div className="umami-card flex flex-col gap-4 p-5 lg:col-span-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-semibold text-foreground">会话回放播放器</h2>
-                  <p className="mt-0.5 text-xs text-muted">
-                    已启用隔离沙箱渲染与脚本净化保护{sanitizeStats ? ` · ${chunkCountLoaded} 个分片已加载` : ""}
-                  </p>
-                </div>
-              </div>
-              {sanitizedEvents.length >= 2 ? (
-                <div
-                  ref={playerHostRef}
-                  className="flex min-h-[390px] w-full items-center justify-center overflow-x-auto rounded-xl border border-border bg-surface-secondary p-3"
-                />
-              ) : (
-                <div className="flex min-h-[300px] items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted">
-                  选择左侧录屏会话以启动回放
-                </div>
-              )}
-            </div>
+            <Card className="lg:col-span-2">
+              <Card.Header>
+                <Card.Title className="text-sm">会话回放播放器</Card.Title>
+                <Card.Description>
+                  已启用隔离沙箱渲染与脚本净化保护{sanitizeStats ? ` · ${chunkCountLoaded} 个分片已加载` : ""}
+                </Card.Description>
+              </Card.Header>
+              <Card.Content>
+                {sanitizedEvents.length >= 2 ? (
+                  <Surface
+                    variant="secondary"
+                    className="flex min-h-[390px] w-full items-center justify-center overflow-x-auto rounded-xl p-3"
+                  >
+                    <div ref={playerHostRef} className="w-full" />
+                  </Surface>
+                ) : (
+                  <EmptyState className="flex min-h-[300px] items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted">
+                    选择左侧录屏会话以启动回放
+                  </EmptyState>
+                )}
+              </Card.Content>
+            </Card>
           </div>
         </Tabs.Panel>
 
         {/* 2. 点击热图 */}
         <Tabs.Panel id="heatmap" className="pt-5">
-          <div className="umami-card flex flex-col gap-4 p-5">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold text-foreground">页面点击热图</h2>
+          <Card>
+            <Card.Header className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <Card.Title className="text-sm">页面点击热图</Card.Title>
                 {heatmapData && heatmapData.available_urls.length > 0 && (
-                  <select
+                  <Select
                     aria-label="选择热图页面路径"
+                    variant="secondary"
                     value={heatmapData.url_path}
-                    onChange={(e) => void loadHeatmap(e.target.value)}
-                    className="umami-select h-8 text-xs"
+                    onChange={(k) => k != null && void loadHeatmap(String(k))}
+                    className="w-48"
                   >
-                    {heatmapData.available_urls.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {heatmapData.available_urls.map((u) => (
+                          <ListBox.Item key={u} id={u} textValue={u}>
+                            {u}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
                 )}
               </div>
               <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedHeatmap()}>
-                载入样本
+                {busy && <Spinner size="sm" color="current" />}
+                <span>载入样本</span>
               </Button>
-            </div>
+            </Card.Header>
 
-            {cleanSnapshotHtml ? (
-              <div className="relative mx-auto w-full max-w-[820px] overflow-hidden rounded-xl border border-border bg-surface-secondary">
-                <div className="relative h-[440px] w-full">
-                  <iframe
-                    title="热图沙箱画布"
-                    sandbox=""
-                    srcDoc={cleanSnapshotHtml}
-                    className="h-full w-full border-0 bg-white"
-                  />
-                  <div className="pointer-events-none absolute inset-0">
-                    {heatmapData?.points.map((pt, idx) => (
-                      <div
-                        key={`${pt.rx}-${pt.ry}-${idx}`}
-                        title={`${pt.selector || "页面坐标"} · ${pt.clicks} 次点击`}
-                        style={{ left: `${pt.rx * 100}%`, top: `${pt.ry * 100}%` }}
-                        className="absolute -translate-x-1/2 -translate-y-1/2"
-                      >
-                        <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/60 font-mono text-[11px] font-bold text-white shadow-[0_0_22px_rgba(239,68,68,0.8)] ring-2 ring-red-400/70">
-                          {pt.clicks}
+            <Card.Content>
+              {cleanSnapshotHtml ? (
+                <Surface
+                  variant="secondary"
+                  className="relative mx-auto w-full max-w-[820px] overflow-hidden rounded-xl ring-1 ring-border/70"
+                >
+                  <div className="relative h-[440px] w-full">
+                    <iframe
+                      title="热图沙箱画布"
+                      sandbox=""
+                      srcDoc={cleanSnapshotHtml}
+                      className="h-full w-full border-0 bg-white"
+                    />
+                    <div className="pointer-events-none absolute inset-0">
+                      {heatmapData?.points.map((pt, idx) => (
+                        <div
+                          key={`${pt.rx}-${pt.ry}-${idx}`}
+                          title={`${pt.selector || "页面坐标"} · ${pt.clicks} 次点击`}
+                          style={{ left: `${pt.rx * 100}%`, top: `${pt.ry * 100}%` }}
+                          className="absolute -translate-x-1/2 -translate-y-1/2"
+                        >
+                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/60 font-mono text-[11px] font-bold text-white shadow-[0_0_22px_rgba(239,68,68,0.8)] ring-2 ring-red-400/70">
+                            {pt.clicks}
+                          </div>
                         </div>
-                      </div>
-                    ))}
+                      ))}
+                    </div>
                   </div>
-                </div>
-              </div>
-            ) : (
-              <div className="flex min-h-[260px] items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted">
-                当前页面暂无热图快照数据
-              </div>
-            )}
-          </div>
+                </Surface>
+              ) : (
+                <EmptyState className="flex min-h-[260px] items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted">
+                  当前页面暂无热图快照数据
+                </EmptyState>
+              )}
+            </Card.Content>
+          </Card>
         </Tabs.Panel>
 
         {/* 3. 错误监控 */}
         <Tabs.Panel id="errors" className="pt-5">
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            <div className="umami-card flex flex-col overflow-hidden">
-              <div className="flex flex-col gap-2.5 border-b border-border p-4">
+            <Card className="overflow-hidden p-0">
+              <Card.Header className="flex flex-col gap-3 border-b border-border/70 p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-foreground">错误聚合</span>
+                  <Card.Title className="text-sm">错误聚合</Card.Title>
                   <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedErrors()}>
-                    载入样本
+                    {busy && <Spinner size="sm" color="current" />}
+                    <span>载入样本</span>
                   </Button>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
+                <ToggleButtonGroup
+                  fullWidth
+                  size="sm"
+                  selectionMode="single"
+                  disallowEmptySelection
+                  selectedKeys={new Set([issueFilter])}
+                  onSelectionChange={(keys) => {
+                    const first = [...keys][0];
+                    if (first) setIssueFilter(String(first) as "all" | "open" | "resolved" | "ignored");
+                  }}
+                >
                   {(["all", "open", "resolved", "ignored"] as const).map((st) => (
-                    <button
-                      key={st}
-                      type="button"
-                      onClick={() => setIssueFilter(st)}
-                      className={`cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium ${
-                        issueFilter === st
-                          ? "bg-[var(--umami-sidebar-active)] text-foreground"
-                          : "text-muted hover:text-foreground"
-                      }`}
-                    >
+                    <ToggleButton key={st} id={st}>
                       {st === "all" ? "全部" : issueStatusLabel(st)}
-                    </button>
+                    </ToggleButton>
                   ))}
-                </div>
-              </div>
-              <div className="flex flex-col gap-1 p-2.5">
+                </ToggleButtonGroup>
+              </Card.Header>
+              <Card.Content className="flex flex-col gap-1 p-2.5">
                 {issues.map((issue) => {
                   const active = issue.id === selectedIssueId;
                   return (
-                    <button
+                    <Button
                       key={issue.id}
-                      type="button"
-                      onClick={() => setSelectedIssueId(issue.id)}
-                      className={`flex cursor-pointer flex-col gap-1 rounded-lg px-3 py-2.5 text-left text-xs ${
-                        active ? "bg-[var(--umami-sidebar-active)]" : "hover:bg-surface-secondary/70"
-                      }`}
+                      fullWidth
+                      variant={active ? "secondary" : "ghost"}
+                      onPress={() => setSelectedIssueId(issue.id)}
+                      className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono font-semibold text-foreground">{issue.name}</span>
@@ -629,27 +705,27 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                           <Chip.Label>{issueStatusLabel(issue.status)}</Chip.Label>
                         </Chip>
                       </div>
-                      <span className="line-clamp-2 text-[11px] text-muted">{issue.message}</span>
-                      <div className="flex items-center justify-between text-[11px] text-muted tabular-nums">
+                      <span className="line-clamp-2 text-[11px] font-normal text-muted">{issue.message}</span>
+                      <div className="flex items-center justify-between text-[11px] font-normal text-muted tabular-nums">
                         <span className="truncate">{issue.last_url_path}</span>
                         <span>{issue.occurrences} 次</span>
                       </div>
-                    </button>
+                    </Button>
                   );
                 })}
                 {issues.length === 0 && (
-                  <div className="py-12 text-center text-xs text-muted">暂无错误记录</div>
+                  <EmptyState className="py-12 text-center text-xs text-muted">暂无错误记录</EmptyState>
                 )}
-              </div>
-            </div>
+              </Card.Content>
+            </Card>
 
-            <div className="umami-card flex flex-col gap-4 p-5 lg:col-span-2">
+            <Card className="lg:col-span-2">
               {selectedIssue ? (
                 <>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
+                  <Card.Header className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <h2 className="font-mono text-sm font-semibold text-foreground">{selectedIssue.name}</h2>
-                      <p className="mt-1 text-xs text-muted">{selectedIssue.message}</p>
+                      <Card.Title className="font-mono text-sm">{selectedIssue.name}</Card.Title>
+                      <Card.Description>{selectedIssue.message}</Card.Description>
                     </div>
                     <div className="flex items-center gap-1.5">
                       {selectedIssue.status !== "resolved" && (
@@ -683,53 +759,59 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                         </Button>
                       )}
                     </div>
-                  </div>
+                  </Card.Header>
 
-                  <div className="grid grid-cols-3 gap-3 rounded-lg bg-surface-secondary p-3.5 text-xs tabular-nums">
-                    <div>
-                      <div className="text-muted">发生次数</div>
-                      <div className="mt-0.5 text-base font-bold text-foreground">{selectedIssue.occurrences}</div>
-                    </div>
-                    <div>
-                      <div className="text-muted">影响会话</div>
-                      <div className="mt-0.5 text-base font-bold text-foreground">{selectedIssue.affected_sessions}</div>
-                    </div>
-                    <div>
-                      <div className="text-muted">最近版本</div>
-                      <div className="mt-0.5 font-mono text-sm font-medium text-foreground">
-                        {selectedIssue.last_release || "—"}
+                  <Card.Content className="flex flex-col gap-4">
+                    <Surface variant="secondary" className="grid grid-cols-3 gap-3 rounded-xl p-3.5 text-xs tabular-nums">
+                      <div>
+                        <div className="text-muted">发生次数</div>
+                        <div className="mt-0.5 text-base font-bold text-foreground">{selectedIssue.occurrences}</div>
                       </div>
-                    </div>
-                  </div>
-
-                  <div>
-                    <div className="mb-1.5 text-xs font-medium text-muted">归一化堆栈</div>
-                    <pre className="overflow-x-auto rounded-lg border border-border bg-surface-secondary p-3.5 font-mono text-[11px] leading-relaxed text-foreground">
-                      {selectedIssue.normalized_stack || "(无堆栈信息)"}
-                    </pre>
-                  </div>
-
-                  <div>
-                    <div className="mb-2 text-xs font-medium text-muted">近期上报样本（{issueEvents.length}）</div>
-                    <div className="divide-y divide-border/70 rounded-lg border border-border">
-                      {issueEvents.slice(0, 6).map((ev) => (
-                        <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
-                          <span className="truncate font-mono text-foreground">{ev.url_path}</span>
-                          <span className="text-muted">
-                            {[ev.browser, ev.os, ev.release].filter(Boolean).join(" · ")} ·{" "}
-                            {new Date(ev.occurred_at).toLocaleString()}
-                          </span>
+                      <div>
+                        <div className="text-muted">影响会话</div>
+                        <div className="mt-0.5 text-base font-bold text-foreground">{selectedIssue.affected_sessions}</div>
+                      </div>
+                      <div>
+                        <div className="text-muted">最近版本</div>
+                        <div className="mt-0.5 font-mono text-sm font-medium text-foreground">
+                          {selectedIssue.last_release || "—"}
                         </div>
-                      ))}
+                      </div>
+                    </Surface>
+
+                    <div>
+                      <div className="mb-1.5 text-xs font-medium text-muted">归一化堆栈</div>
+                      <Surface variant="secondary" className="overflow-x-auto rounded-xl p-3.5">
+                        <pre className="font-mono text-[11px] leading-relaxed text-foreground">
+                          {selectedIssue.normalized_stack || "(无堆栈信息)"}
+                        </pre>
+                      </Surface>
                     </div>
-                  </div>
+
+                    <div>
+                      <div className="mb-2 text-xs font-medium text-muted">近期上报样本（{issueEvents.length}）</div>
+                      <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
+                        {issueEvents.slice(0, 6).map((ev) => (
+                          <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                            <span className="truncate font-mono text-foreground">{ev.url_path}</span>
+                            <span className="text-muted">
+                              {[ev.browser, ev.os, ev.release].filter(Boolean).join(" · ")} ·{" "}
+                              {new Date(ev.occurred_at).toLocaleString()}
+                            </span>
+                          </div>
+                        ))}
+                      </Surface>
+                    </div>
+                  </Card.Content>
                 </>
               ) : (
-                <div className="flex min-h-[260px] items-center justify-center text-xs text-muted">
-                  选择左侧错误问题查看堆栈与影响范围
-                </div>
+                <Card.Content>
+                  <EmptyState className="flex min-h-[260px] items-center justify-center text-xs text-muted">
+                    选择左侧错误问题查看堆栈与影响范围
+                  </EmptyState>
+                </Card.Content>
               )}
-            </div>
+            </Card>
           </div>
         </Tabs.Panel>
 
@@ -737,80 +819,98 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         <Tabs.Panel id="vitals" className="pt-5">
           <div className="flex flex-col gap-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <input
-                  aria-label="按页面路径筛选"
-                  value={vitalsPathFilter}
-                  onChange={(e) => setVitalsPathFilter(e.target.value)}
-                  placeholder="按路径筛选，如 /pricing"
-                  className="umami-input w-56 text-xs"
-                />
-              </div>
+              <SearchField
+                aria-label="按页面路径筛选"
+                variant="secondary"
+                value={vitalsPathFilter}
+                onChange={setVitalsPathFilter}
+                className="w-64"
+              >
+                <SearchField.Group>
+                  <SearchField.SearchIcon />
+                  <SearchField.Input placeholder="按路径筛选，如 /pricing" />
+                  <SearchField.ClearButton />
+                </SearchField.Group>
+              </SearchField>
               <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedVitals()}>
-                载入样本
+                {busy && <Spinner size="sm" color="current" />}
+                <span>载入样本</span>
               </Button>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
               {(vitalsReport?.metrics ?? []).map((m) => (
-                <div key={m.metric_name} className="umami-card flex flex-col gap-2 p-4 tabular-nums">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-muted">{m.metric_name}</span>
-                    <Chip color={ratingChipColor(m.p75_rating)} variant="soft" size="sm">
-                      <Chip.Label>{ratingLabel(m.p75_rating)}</Chip.Label>
-                    </Chip>
-                  </div>
-                  <div className="text-2xl font-bold tracking-tight text-foreground">
-                    {formatVitalValue(m.metric_name, m.p75)}
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-muted">
-                    <span>P50 {formatVitalValue(m.metric_name, m.p50)}</span>
-                    <span>P95 {formatVitalValue(m.metric_name, m.p95)}</span>
-                  </div>
-                  <div className="text-[11px] text-muted">达标率 {m.good_rate}% · {m.samples} 样本</div>
-                </div>
+                <Card key={m.metric_name} className="tabular-nums">
+                  <Card.Content className="flex flex-col gap-2 py-4">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-muted">{m.metric_name}</span>
+                      <Chip color={ratingChipColor(m.p75_rating)} variant="soft" size="sm">
+                        <Chip.Label>{ratingLabel(m.p75_rating)}</Chip.Label>
+                      </Chip>
+                    </div>
+                    <div className="text-2xl font-bold tracking-tight text-foreground">
+                      {formatVitalValue(m.metric_name, m.p75)}
+                    </div>
+                    <div className="flex items-center justify-between text-[11px] text-muted">
+                      <span>P50 {formatVitalValue(m.metric_name, m.p50)}</span>
+                      <span>P95 {formatVitalValue(m.metric_name, m.p95)}</span>
+                    </div>
+                    <div className="text-[11px] text-muted">
+                      达标率 {m.good_rate}% · {m.samples} 样本
+                    </div>
+                  </Card.Content>
+                </Card>
               ))}
               {(vitalsReport?.metrics.length ?? 0) === 0 && (
-                <div className="umami-card col-span-full py-12 text-center text-xs text-muted">
-                  暂无 Core Web Vitals 性能指标样本
-                </div>
+                <Card className="col-span-full">
+                  <Card.Content>
+                    <EmptyState className="py-12 text-center text-xs text-muted">
+                      暂无 Core Web Vitals 性能指标样本
+                    </EmptyState>
+                  </Card.Content>
+                </Card>
               )}
             </div>
 
             {vitalsReport && vitalsReport.paths.length > 0 && (
-              <div className="umami-card overflow-hidden">
-                <div className="border-b border-border px-5 py-3.5 text-sm font-semibold text-foreground">
-                  按页面性能分位（P75）
-                </div>
-                <div className="overflow-x-auto">
-                  <table className="w-full border-collapse text-left text-xs tabular-nums">
-                    <thead>
-                      <tr className="border-b border-border text-muted">
-                        <th className="px-5 py-3 font-medium">页面路径</th>
-                        <th className="px-4 py-3 text-right font-medium">样本数</th>
-                        <th className="px-4 py-3 text-right font-medium">LCP</th>
-                        <th className="px-4 py-3 text-right font-medium">INP</th>
-                        <th className="px-4 py-3 text-right font-medium">CLS</th>
-                        <th className="px-4 py-3 text-right font-medium">FCP</th>
-                        <th className="px-5 py-3 text-right font-medium">TTFB</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border/70">
+              <Table>
+                <Table.ScrollContainer>
+                  <Table.Content aria-label="按页面性能分位（P75）" className="text-xs tabular-nums">
+                    <Table.Header>
+                      <Table.Column isRowHeader>页面路径</Table.Column>
+                      <Table.Column className="text-right">样本数</Table.Column>
+                      <Table.Column className="text-right">LCP</Table.Column>
+                      <Table.Column className="text-right">INP</Table.Column>
+                      <Table.Column className="text-right">CLS</Table.Column>
+                      <Table.Column className="text-right">FCP</Table.Column>
+                      <Table.Column className="text-right">TTFB</Table.Column>
+                    </Table.Header>
+                    <Table.Body>
                       {vitalsReport.paths.map((row) => (
-                        <tr key={row.url_path} className="hover:bg-surface-secondary/60">
-                          <td className="px-5 py-3 font-mono text-foreground">{row.url_path}</td>
-                          <td className="px-4 py-3 text-right text-muted">{row.samples}</td>
-                          <td className="px-4 py-3 text-right text-foreground">{formatVitalValue("LCP", row.lcp_p75)}</td>
-                          <td className="px-4 py-3 text-right text-foreground">{formatVitalValue("INP", row.inp_p75)}</td>
-                          <td className="px-4 py-3 text-right text-foreground">{formatVitalValue("CLS", row.cls_p75)}</td>
-                          <td className="px-4 py-3 text-right text-foreground">{formatVitalValue("FCP", row.fcp_p75)}</td>
-                          <td className="px-5 py-3 text-right text-foreground">{formatVitalValue("TTFB", row.ttfb_p75)}</td>
-                        </tr>
+                        <Table.Row key={row.url_path} id={row.url_path}>
+                          <Table.Cell className="font-mono text-foreground">{row.url_path}</Table.Cell>
+                          <Table.Cell className="text-right text-muted">{row.samples}</Table.Cell>
+                          <Table.Cell className="text-right text-foreground">
+                            {formatVitalValue("LCP", row.lcp_p75)}
+                          </Table.Cell>
+                          <Table.Cell className="text-right text-foreground">
+                            {formatVitalValue("INP", row.inp_p75)}
+                          </Table.Cell>
+                          <Table.Cell className="text-right text-foreground">
+                            {formatVitalValue("CLS", row.cls_p75)}
+                          </Table.Cell>
+                          <Table.Cell className="text-right text-foreground">
+                            {formatVitalValue("FCP", row.fcp_p75)}
+                          </Table.Cell>
+                          <Table.Cell className="text-right text-foreground">
+                            {formatVitalValue("TTFB", row.ttfb_p75)}
+                          </Table.Cell>
+                        </Table.Row>
                       ))}
-                    </tbody>
-                  </table>
-                </div>
-              </div>
+                    </Table.Body>
+                  </Table.Content>
+                </Table.ScrollContainer>
+              </Table>
             )}
           </div>
         </Tabs.Panel>

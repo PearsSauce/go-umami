@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Label, TextField } from "@heroui/react";
+import { Alert, Button, Card, Form, Input, Label, Spinner, TextField, Tooltip } from "@heroui/react";
 import { type FormEvent, useState } from "react";
 
 import { loginWithPassword, type LoginResponse, registerWithPassword } from "../../../shared/apiClient";
@@ -10,7 +10,6 @@ export interface LoginPageProps {
   onSuccess: (username: string, session: LoginResponse) => void;
 }
 
-// Umami 极简居中登录/注册页，完整采用 HeroUI v3 Card / TextField / Input / Alert 触感规范。
 export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [username, setUsername] = useState("");
@@ -53,15 +52,20 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
   return (
     <div className="relative flex min-h-screen flex-col items-center justify-center bg-background px-4 py-12">
       <div className="absolute right-5 top-5">
-        <Button
-          isIconOnly
-          size="sm"
-          variant="secondary"
-          onPress={onToggleDark}
-          aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-        >
-          {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-        </Button>
+        <Tooltip delay={0}>
+          <Button
+            isIconOnly
+            size="sm"
+            variant="secondary"
+            onPress={onToggleDark}
+            aria-label={dark ? "切换浅色主题" : "切换深色主题"}
+          >
+            {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
+          </Button>
+          <Tooltip.Content>
+            <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
+          </Tooltip.Content>
+        </Tooltip>
       </div>
 
       <div className="w-full max-w-[384px]">
@@ -78,14 +82,8 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
             </Card.Description>
           </Card.Header>
           <Card.Content>
-            <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
-              <TextField
-                fullWidth
-                variant="secondary"
-                value={username}
-                onChange={setUsername}
-                isRequired
-              >
+            <Form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4">
+              <TextField fullWidth variant="secondary" value={username} onChange={setUsername} isRequired>
                 <Label>用户名</Label>
                 <Input autoComplete="username" autoFocus placeholder="输入用户名" />
               </TextField>
@@ -129,54 +127,59 @@ export function LoginPage({ dark, onToggleDark, onSuccess }: LoginPageProps) {
               )}
 
               <Button type="submit" variant="primary" fullWidth isDisabled={submitting} className="mt-1">
-                {submitting
-                  ? mode === "register"
-                    ? "正在注册..."
-                    : "正在登录..."
-                  : mode === "register"
-                    ? "创建账号并登录"
-                    : "登录"}
+                {submitting && <Spinner size="sm" color="current" />}
+                <span>
+                  {submitting
+                    ? mode === "register"
+                      ? "正在注册..."
+                      : "正在登录..."
+                    : mode === "register"
+                      ? "创建账号并登录"
+                      : "登录"}
+                </span>
               </Button>
-            </form>
+            </Form>
           </Card.Content>
-          <Card.Footer className="flex items-center justify-between pt-2 text-xs text-muted">
-            <button
-              type="button"
-              onClick={() => {
+          <Card.Footer className="flex items-center justify-between pt-1">
+            <Button
+              size="sm"
+              variant="ghost"
+              onPress={() => {
                 setMode(mode === "login" ? "register" : "login");
                 setError(null);
               }}
-              className="cursor-pointer font-medium text-accent hover:underline"
+              className="px-2 text-xs text-accent"
             >
               {mode === "login" ? "注册新账号" : "返回账号登录"}
-            </button>
+            </Button>
 
             {mode === "login" && (
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 text-xs text-muted">
                 <span>演示：</span>
-                <button
-                  type="button"
-                  onClick={() => {
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
                     setUsername("admin");
                     setPassword("UmamiDev2026!");
                     setError(null);
                   }}
-                  className="cursor-pointer font-medium text-foreground hover:underline"
+                  className="h-7 min-w-0 px-2 text-xs font-medium text-foreground"
                 >
                   admin
-                </button>
-                <span>·</span>
-                <button
-                  type="button"
-                  onClick={() => {
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onPress={() => {
                     setUsername("analyst");
                     setPassword("UmamiAnalyst2026!");
                     setError(null);
                   }}
-                  className="cursor-pointer font-medium text-foreground hover:underline"
+                  className="h-7 min-w-0 px-2 text-xs font-medium text-foreground"
                 >
                   analyst
-                </button>
+                </Button>
               </div>
             )}
           </Card.Footer>

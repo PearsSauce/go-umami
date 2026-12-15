@@ -1,3 +1,4 @@
+import { Card, EmptyState, Spinner } from "@heroui/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -8,10 +9,11 @@ import {
   type SystemRole,
   type WebsiteItem,
 } from "./shared/apiClient";
-import { type AppRoute, AppShell, type WebsiteSubTab } from "./shared/AppShell";
+import type { AppRoute, WebsiteSubTab } from "./shared/AppShell";
 import { buildDateWindow, type DateRangePreset } from "./shared/dateRange";
 
-// 所有页面模块按路由延迟拆包，确保 SPA 首屏主壳远低于 150 KB gz 门禁。
+// 壳层与所有业务页面按路由延迟拆包，确保首屏入口远低于 150 KB gz 门禁。
+const AppShell = lazy(() => import("./shared/AppShell").then((m) => ({ default: m.AppShell })));
 const LoginPage = lazy(() => import("./feature/iam/authn/LoginPage").then((m) => ({ default: m.LoginPage })));
 const SharePublicPage = lazy(() =>
   import("./feature/analytics/overview/SharePublicPage").then((m) => ({ default: m.SharePublicPage })),
@@ -143,7 +145,12 @@ function saveStoredSession(session: StoredSession) {
 }
 
 function PageFallback() {
-  return <div className="py-16 text-center text-sm text-muted">加载中...</div>;
+  return (
+    <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 py-16 text-sm text-muted">
+      <Spinner size="md" color="accent" aria-label="页面加载中" />
+      <span>正在加载视图...</span>
+    </div>
+  );
 }
 
 export function App() {
@@ -301,9 +308,20 @@ export function App() {
       const site = websites.find((w) => w.ID === route.websiteId);
       if (!site) {
         return (
-          <div className="umami-card py-16 text-center text-sm text-muted">
-            {websites.length === 0 ? "正在加载网站数据..." : "未找到该网站或暂无访问权限"}
-          </div>
+          <Card>
+            <Card.Content>
+              <EmptyState className="flex flex-col items-center justify-center gap-3 py-16 text-center text-sm text-muted">
+                {websites.length === 0 ? (
+                  <>
+                    <Spinner size="md" color="accent" aria-label="正在加载网站数据" />
+                    <span>正在加载网站数据...</span>
+                  </>
+                ) : (
+                  <span>未找到该网站或暂无访问权限</span>
+                )}
+              </EmptyState>
+            </Card.Content>
+          </Card>
         );
       }
       const tab = route.websiteTab ?? "overview";
@@ -439,17 +457,19 @@ export function App() {
   };
 
   return (
-    <AppShell
-      route={route}
-      websites={websites}
-      username={session.username}
-      userRole={session.role}
-      dark={dark}
-      onToggleDark={() => setDark((d) => !d)}
-      onLogout={() => void handleLogout()}
-      onNavigate={navigate}
-    >
-      <Suspense fallback={<PageFallback />}>{renderMainContent()}</Suspense>
-    </AppShell>
+    <Suspense fallback={<PageFallback />}>
+      <AppShell
+        route={route}
+        websites={websites}
+        username={session.username}
+        userRole={session.role}
+        dark={dark}
+        onToggleDark={() => setDark((d) => !d)}
+        onLogout={() => void handleLogout()}
+        onNavigate={navigate}
+      >
+        <Suspense fallback={<PageFallback />}>{renderMainContent()}</Suspense>
+      </AppShell>
+    </Suspense>
   );
 }

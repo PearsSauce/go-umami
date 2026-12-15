@@ -1,4 +1,16 @@
-import { Button } from "@heroui/react";
+import {
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Link,
+  ListBox,
+  ProgressBar,
+  Select,
+  Spinner,
+  Surface,
+  Tooltip,
+} from "@heroui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { fetchSharedOverview, type SharedOverviewResponse } from "../../../shared/apiClient";
@@ -60,164 +72,204 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      {/* 极简顶部导航条 */}
-      <header className="border-b border-border bg-[var(--umami-sidebar-bg)]">
+      <header className="border-b border-border/70 bg-surface">
         <div className="mx-auto flex h-14 max-w-[1200px] items-center justify-between px-5 sm:px-8">
-          <a href="/" className="flex items-center gap-2.5 text-foreground">
+          <Link href="/" className="flex items-center gap-2.5 text-foreground no-underline">
             <UmamiLogoIcon className="h-5 w-5" />
             <span className="text-[16px] font-bold tracking-tight">umami</span>
-          </a>
+          </Link>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onToggleDark}
-              aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-              className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-muted hover:bg-surface-secondary hover:text-foreground"
-            >
-              {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-            </button>
-            <a
-              href="/"
-              className="inline-flex h-8 items-center rounded-lg border border-border bg-surface px-3 text-xs font-medium text-foreground hover:bg-surface-secondary"
-            >
+            <Tooltip delay={0}>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                onPress={onToggleDark}
+                aria-label={dark ? "切换浅色主题" : "切换深色主题"}
+              >
+                {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
+              </Button>
+              <Tooltip.Content>
+                <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
+              </Tooltip.Content>
+            </Tooltip>
+
+            <Button size="sm" variant="secondary" onPress={() => { window.location.href = "/"; }}>
               登录控制台
-            </a>
+            </Button>
           </div>
         </div>
       </header>
 
       <main className="mx-auto flex max-w-[1200px] flex-col gap-6 px-5 py-8 sm:px-8">
         {error ? (
-          <div className="umami-card flex flex-col items-center gap-2 py-16 text-center">
-            <div className="text-base font-semibold text-foreground">分享页面不可访问</div>
-            <p className="text-xs text-muted">{error}</p>
-          </div>
+          <Card>
+            <Card.Content>
+              <EmptyState className="flex flex-col items-center gap-2 py-16 text-center">
+                <div className="text-base font-semibold text-foreground">分享页面不可访问</div>
+                <p className="text-xs text-muted">{error}</p>
+              </EmptyState>
+            </Card.Content>
+          </Card>
         ) : !data && loading ? (
-          <div className="umami-card py-16 text-center text-sm text-muted">正在加载公开统计视图...</div>
+          <Card>
+            <Card.Content>
+              <EmptyState className="flex flex-col items-center justify-center gap-3 py-16 text-sm text-muted">
+                <Spinner size="md" color="accent" aria-label="加载公开统计视图" />
+                <span>正在加载公开统计视图...</span>
+              </EmptyState>
+            </Card.Content>
+          </Card>
         ) : data ? (
           <>
-            {/* 站点标题与筛选 */}
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
               <div className="flex items-center gap-3">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-surface text-foreground">
+                <Surface
+                  variant="default"
+                  className="flex h-10 w-10 items-center justify-center rounded-xl text-foreground shadow-sm ring-1 ring-border/60"
+                >
                   <GlobeIcon className="h-5 w-5" />
-                </div>
+                </Surface>
                 <div>
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h1 className="text-xl font-semibold tracking-tight text-foreground">{data.website.name}</h1>
-                    <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface px-2.5 py-0.5 text-xs font-medium text-foreground tabular-nums">
-                      <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                      <span>{data.active_visitors} 人在线</span>
-                    </span>
+                    <Chip size="sm" variant="soft" color="success">
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      <Chip.Label className="tabular-nums">{data.active_visitors} 人在线</Chip.Label>
+                    </Chip>
                   </div>
                   <div className="mt-0.5 text-xs text-muted">{data.website.domain}</div>
                 </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <select
+                <Select
                   aria-label="选择统计时间范围"
-                  value={datePreset}
-                  onChange={(e) => setDatePreset(e.target.value as DateRangePreset)}
-                  className="umami-select"
-                >
-                  {DATE_RANGE_OPTIONS.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-
-                <select
-                  aria-label="选择报表时区"
-                  value={activeTZ}
-                  onChange={(e) => setTimezone(e.target.value)}
-                  className="umami-select"
-                >
-                  {TIMEZONE_OPTIONS.map((tz) => (
-                    <option key={tz.id} value={tz.id}>
-                      {tz.label}
-                    </option>
-                  ))}
-                </select>
-
-                <Button
-                  size="sm"
                   variant="secondary"
-                  isDisabled={loading}
-                  onPress={() => void loadShare(activeTZ)}
-                  aria-label="刷新公开数据"
-                  className="h-[34px] w-[34px] min-w-[34px] px-0"
+                  value={datePreset}
+                  onChange={(k) => k != null && setDatePreset(String(k) as DateRangePreset)}
+                  className="w-36"
                 >
-                  <RefreshIcon className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-                </Button>
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {DATE_RANGE_OPTIONS.map((opt) => (
+                        <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
+                          {opt.label}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+
+                <Select
+                  aria-label="选择报表时区"
+                  variant="secondary"
+                  value={activeTZ}
+                  onChange={(k) => k != null && setTimezone(String(k))}
+                  className="w-52"
+                >
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {TIMEZONE_OPTIONS.map((tz) => (
+                        <ListBox.Item key={tz.id} id={tz.id} textValue={tz.label}>
+                          {tz.label}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+
+                <Tooltip delay={0}>
+                  <Button
+                    isIconOnly
+                    size="sm"
+                    variant="secondary"
+                    isDisabled={loading}
+                    onPress={() => void loadShare(activeTZ)}
+                    aria-label="刷新公开数据"
+                  >
+                    {loading ? <Spinner size="sm" color="current" /> : <RefreshIcon className="h-4 w-4" />}
+                  </Button>
+                  <Tooltip.Content>
+                    <p>刷新公开统计</p>
+                  </Tooltip.Content>
+                </Tooltip>
               </div>
             </div>
 
-            {/* 核心指标条 */}
-            <section className="umami-card grid grid-cols-2 divide-y divide-border lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-              <div className="flex flex-col gap-1 px-6 py-4">
-                <span className="text-xs font-medium text-muted">浏览量</span>
-                <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
-                  {formatShortNumber(data.stats.pageviews)}
-                </span>
+            <Card className="p-0">
+              <div className="grid grid-cols-2 divide-y divide-border/70 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+                <div className="flex flex-col gap-1 px-6 py-4">
+                  <span className="text-xs font-medium text-muted">浏览量</span>
+                  <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
+                    {formatShortNumber(data.stats.pageviews)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1 px-6 py-4">
+                  <span className="text-xs font-medium text-muted">访客</span>
+                  <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
+                    {formatShortNumber(data.stats.visitors)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1 px-6 py-4">
+                  <span className="text-xs font-medium text-muted">事件</span>
+                  <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
+                    {formatShortNumber(data.stats.events)}
+                  </span>
+                </div>
+                <div className="flex flex-col gap-1 px-6 py-4">
+                  <span className="text-xs font-medium text-muted">当前在线</span>
+                  <span className="text-[28px] font-bold tracking-tight text-emerald-600 tabular-nums dark:text-emerald-400">
+                    {data.active_visitors}
+                  </span>
+                </div>
               </div>
-              <div className="flex flex-col gap-1 px-6 py-4">
-                <span className="text-xs font-medium text-muted">访客</span>
-                <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
-                  {formatShortNumber(data.stats.visitors)}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1 px-6 py-4">
-                <span className="text-xs font-medium text-muted">事件</span>
-                <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
-                  {formatShortNumber(data.stats.events)}
-                </span>
-              </div>
-              <div className="flex flex-col gap-1 px-6 py-4">
-                <span className="text-xs font-medium text-muted">当前在线</span>
-                <span className="text-[28px] font-bold tracking-tight text-emerald-600 tabular-nums dark:text-emerald-400">
-                  {data.active_visitors}
-                </span>
-              </div>
-            </section>
+            </Card>
 
-            {/* 趋势图 */}
             <TrafficBarChart series={data.series} loading={loading} />
 
-            {/* 热门页面卡片 */}
-            <section className="umami-card flex flex-col">
-              <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
-                <span className="text-sm font-semibold text-foreground">页面</span>
+            <Card className="overflow-hidden p-0">
+              <Card.Header className="flex flex-row items-center justify-between border-b border-border/70 px-5 py-3.5">
+                <Card.Title className="text-sm">页面</Card.Title>
                 <span className="text-xs font-medium text-muted">访客</span>
-              </div>
-              <div className="flex flex-col gap-1 p-3">
+              </Card.Header>
+              <Card.Content className="flex flex-col gap-3 p-4">
                 {data.top_pages.map((item) => {
                   const pct = Math.min(100, Math.round((item.visitors / totalVisitors) * 100));
                   const barW = Math.max(3, Math.round((item.visitors / maxPageVisitors) * 100));
                   return (
-                    <div
-                      key={item.value}
-                      className="relative flex h-8 items-center justify-between overflow-hidden rounded-md px-2.5 text-[13px]"
-                    >
-                      <div
-                        className="pointer-events-none absolute inset-y-0 left-0 rounded-md"
-                        style={{ width: `${barW}%`, backgroundColor: "var(--umami-bar-fill)" }}
-                      />
-                      <span className="relative z-10 truncate text-foreground">{item.value}</span>
-                      <span className="relative z-10 flex items-center gap-3 tabular-nums">
-                        <span className="font-semibold text-foreground">{formatShortNumber(item.visitors)}</span>
-                        <span className="w-9 text-right text-xs text-muted">{pct}%</span>
-                      </span>
+                    <div key={item.value} className="flex flex-col gap-1.5 text-[13px]">
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="truncate text-foreground">{item.value}</span>
+                        <span className="flex items-center gap-3 tabular-nums">
+                          <span className="font-semibold text-foreground">{formatShortNumber(item.visitors)}</span>
+                          <span className="w-9 text-right text-xs text-muted">{pct}%</span>
+                        </span>
+                      </div>
+                      <ProgressBar aria-label={`${item.value} 访客占比`} value={barW} color="accent" size="sm">
+                        <ProgressBar.Track className="h-1">
+                          <ProgressBar.Fill />
+                        </ProgressBar.Track>
+                      </ProgressBar>
                     </div>
                   );
                 })}
                 {data.top_pages.length === 0 && (
-                  <div className="py-10 text-center text-xs text-muted">当前统计窗口暂无页面记录</div>
+                  <EmptyState className="py-10 text-center text-xs text-muted">当前统计窗口暂无页面记录</EmptyState>
                 )}
-              </div>
-            </section>
+              </Card.Content>
+            </Card>
           </>
         ) : null}
       </main>

@@ -35,3 +35,20 @@ func TestValidateRoleAndPassword(t *testing.T) {
 		t.Fatalf("expected valid password accepted, got %v", err)
 	}
 }
+
+func TestNewUserIDUsesUUIDv7(t *testing.T) {
+	id1, err := NewUserID()
+	if err != nil {
+		t.Fatalf("NewUserID failed: %v", err)
+	}
+	id2, err := NewUserID()
+	if err != nil {
+		t.Fatalf("NewUserID failed: %v", err)
+	}
+	if id1.Version() != 7 || id2.Version() != 7 {
+		t.Fatalf("expected UUID version 7, got %d and %d", id1.Version(), id2.Version())
+	}
+	if id1 == id2 {
+		t.Fatalf("expected distinct UUID v7 values, got %s", id1)
+	}
+}

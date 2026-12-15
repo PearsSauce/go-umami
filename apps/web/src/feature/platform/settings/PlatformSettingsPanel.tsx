@@ -1,4 +1,4 @@
-import { Alert, Button, Card, Input, Label, Switch, TextField } from "@heroui/react";
+import { Alert, Button, Card, EmptyState, Input, Label, Spinner, Surface, Switch, TextField } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -138,7 +138,7 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
             </TextField>
 
             <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between rounded-xl bg-surface-secondary px-4 py-3">
+              <Surface variant="secondary" className="flex items-center justify-between rounded-xl px-4 py-3">
                 <div>
                   <div className="text-xs font-medium text-foreground">允许新用户自助注册</div>
                   <div className="text-[11px] text-muted">开启后，访问登录页的访客可直接创建标准成员账号</div>
@@ -148,13 +148,15 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
                   onChange={(selected) => setSettings({ ...settings, allow_public_registration: selected })}
                   aria-label="允许新用户自助注册"
                 >
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
+                  <Switch.Content>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                  </Switch.Content>
                 </Switch>
-              </div>
+              </Surface>
 
-              <div className="flex items-center justify-between rounded-xl bg-surface-secondary px-4 py-3">
+              <Surface variant="secondary" className="flex items-center justify-between rounded-xl px-4 py-3">
                 <div>
                   <div className="text-xs font-medium text-foreground">高危配置变更强制二次验证</div>
                   <div className="text-[11px] text-muted">启用 2FA 的管理员修改系统配置时需携带一次性验证凭证</div>
@@ -164,11 +166,13 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
                   onChange={(selected) => setSettings({ ...settings, require_step_up_for_admin_writes: selected })}
                   aria-label="高危配置变更强制二次验证"
                 >
-                  <Switch.Control>
-                    <Switch.Thumb />
-                  </Switch.Control>
+                  <Switch.Content>
+                    <Switch.Control>
+                      <Switch.Thumb />
+                    </Switch.Control>
+                  </Switch.Content>
                 </Switch>
-              </div>
+              </Surface>
             </div>
 
             <TextField fullWidth variant="secondary" value={stepUpTicket} onChange={setStepUpTicket}>
@@ -181,15 +185,18 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
                 上次更新：{settings.updated_at ? new Date(settings.updated_at).toLocaleString() : "默认配置"}
               </span>
               <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleSave()}>
-                {busy ? "保存中..." : "保存配置"}
+                {busy && <Spinner size="sm" color="current" />}
+                <span>{busy ? "保存中..." : "保存配置"}</span>
               </Button>
             </div>
           </Card.Content>
         </Card>
       ) : (
         <Card>
-          <Card.Content className="py-14 text-center text-xs text-muted">
-            当前账号无权修改实例系统配置，请使用管理员账号登录。
+          <Card.Content>
+            <EmptyState className="py-14 text-center text-xs text-muted">
+              当前账号无权修改实例系统配置，请使用管理员账号登录。
+            </EmptyState>
           </Card.Content>
         </Card>
       )}

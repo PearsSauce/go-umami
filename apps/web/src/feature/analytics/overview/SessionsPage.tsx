@@ -1,3 +1,4 @@
+import { Alert, Card, EmptyState, ListBox, Select, Spinner, Table } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { fetchOverviewSessions, type SessionSummaryItem, type WebsiteItem } from "../../../shared/apiClient";
@@ -46,69 +47,96 @@ export function SessionsPage({ token, website, datePreset, onDatePresetChange }:
           <h1 className="text-xl font-semibold tracking-tight text-foreground">会话</h1>
           <p className="mt-0.5 text-xs text-muted">{website.Name} · 按访问会话聚合入口、出口与浏览深度</p>
         </div>
-        <select
+        <Select
           aria-label="选择统计时间范围"
+          variant="secondary"
           value={datePreset}
-          onChange={(e) => onDatePresetChange(e.target.value as DateRangePreset)}
-          className="umami-select"
+          onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
+          className="w-36"
         >
-          {DATE_RANGE_OPTIONS.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+          <Select.Trigger>
+            <Select.Value />
+            <Select.Indicator />
+          </Select.Trigger>
+          <Select.Popover>
+            <ListBox>
+              {DATE_RANGE_OPTIONS.map((opt) => (
+                <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
+                  {opt.label}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </ListBox>
+          </Select.Popover>
+        </Select>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
-      <div className="umami-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-border text-xs text-muted">
-                <th className="px-5 py-3.5 font-medium">访客会话</th>
-                <th className="px-5 py-3.5 font-medium">入口页面</th>
-                <th className="px-5 py-3.5 font-medium">出口页面</th>
-                <th className="px-5 py-3.5 text-right font-medium">浏览量</th>
-                <th className="px-5 py-3.5 text-right font-medium">访问时长</th>
-                <th className="px-5 py-3.5 text-right font-medium">开始时间</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/70">
-              {sessions.map((s) => {
-                const durSec = Math.max(
-                  0,
-                  Math.round((new Date(s.ended_at).getTime() - new Date(s.started_at).getTime()) / 1000),
-                );
-                return (
-                  <tr key={s.visit_id} className="hover:bg-surface-secondary/60">
-                    <td className="px-5 py-3.5 font-mono text-xs text-foreground">
-                      #{s.session_seq} · {s.visit_id.slice(0, 8)}
-                    </td>
-                    <td className="max-w-[220px] truncate px-5 py-3.5 text-foreground">{s.entry_path}</td>
-                    <td className="max-w-[220px] truncate px-5 py-3.5 text-muted">{s.exit_path}</td>
-                    <td className="px-5 py-3.5 text-right font-medium text-foreground tabular-nums">{s.pageviews}</td>
-                    <td className="px-5 py-3.5 text-right text-muted tabular-nums">{formatDurationSeconds(durSec)}</td>
-                    <td className="px-5 py-3.5 text-right text-xs text-muted tabular-nums">
-                      {new Date(s.started_at).toLocaleString()}
-                    </td>
-                  </tr>
-                );
-              })}
-              {!loading && sessions.length === 0 && (
-                <tr>
-                  <td colSpan={6} className="py-14 text-center text-xs text-muted">
-                    当前时间范围内暂无会话记录
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {loading && sessions.length === 0 ? (
+        <Card>
+          <Card.Content>
+            <EmptyState className="flex flex-col items-center justify-center gap-2.5 py-14 text-xs text-muted">
+              <Spinner size="md" color="accent" aria-label="加载会话记录" />
+              <span>正在加载会话记录...</span>
+            </EmptyState>
+          </Card.Content>
+        </Card>
+      ) : sessions.length === 0 ? (
+        <Card>
+          <Card.Content>
+            <EmptyState className="py-14 text-center text-xs text-muted">当前时间范围内暂无会话记录</EmptyState>
+          </Card.Content>
+        </Card>
+      ) : (
+        <Table>
+          <Table.ScrollContainer>
+            <Table.Content aria-label="访客会话列表">
+              <Table.Header>
+                <Table.Column isRowHeader>访客会话</Table.Column>
+                <Table.Column>入口页面</Table.Column>
+                <Table.Column>出口页面</Table.Column>
+                <Table.Column className="text-right">浏览量</Table.Column>
+                <Table.Column className="text-right">访问时长</Table.Column>
+                <Table.Column className="text-right">开始时间</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {sessions.map((s) => {
+                  const durSec = Math.max(
+                    0,
+                    Math.round((new Date(s.ended_at).getTime() - new Date(s.started_at).getTime()) / 1000),
+                  );
+                  return (
+                    <Table.Row key={s.visit_id} id={s.visit_id}>
+                      <Table.Cell className="font-mono text-xs text-foreground">
+                        #{s.session_seq} · {s.visit_id.slice(0, 8)}
+                      </Table.Cell>
+                      <Table.Cell className="max-w-[220px] truncate text-foreground">{s.entry_path}</Table.Cell>
+                      <Table.Cell className="max-w-[220px] truncate text-muted">{s.exit_path}</Table.Cell>
+                      <Table.Cell className="text-right font-medium text-foreground tabular-nums">
+                        {s.pageviews}
+                      </Table.Cell>
+                      <Table.Cell className="text-right text-muted tabular-nums">
+                        {formatDurationSeconds(durSec)}
+                      </Table.Cell>
+                      <Table.Cell className="text-right text-xs text-muted tabular-nums">
+                        {new Date(s.started_at).toLocaleString()}
+                      </Table.Cell>
+                    </Table.Row>
+                  );
+                })}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
     </div>
   );
 }

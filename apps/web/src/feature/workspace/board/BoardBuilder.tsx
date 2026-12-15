@@ -1,4 +1,22 @@
-import { Button } from "@heroui/react";
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Form,
+  Input,
+  Label,
+  ListBox,
+  Modal,
+  Select,
+  Spinner,
+  Surface,
+  Tabs,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+} from "@heroui/react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
 import {
@@ -21,7 +39,7 @@ import {
   type WebsiteItem,
   type WorkspaceBoardItem,
 } from "../../../shared/apiClient";
-import { CloseIcon, PlusIcon } from "../../../shared/icons";
+import { PlusIcon } from "../../../shared/icons";
 
 export interface BoardBuilderProps {
   token: string;
@@ -224,89 +242,93 @@ export function BoardBuilder({
       case "kpi_stats":
         return (
           <div className="grid grid-cols-3 gap-3 tabular-nums">
-            <div className="rounded-lg bg-surface-secondary p-3">
+            <Surface variant="secondary" className="rounded-xl p-3">
               <div className="text-xs text-muted">访客</div>
               <div className="mt-1 text-xl font-bold text-foreground">{(stats?.visitors ?? 0).toLocaleString()}</div>
-            </div>
-            <div className="rounded-lg bg-surface-secondary p-3">
+            </Surface>
+            <Surface variant="secondary" className="rounded-xl p-3">
               <div className="text-xs text-muted">浏览量</div>
               <div className="mt-1 text-xl font-bold text-foreground">{(stats?.pageviews ?? 0).toLocaleString()}</div>
-            </div>
-            <div className="rounded-lg bg-surface-secondary p-3">
+            </Surface>
+            <Surface variant="secondary" className="rounded-xl p-3">
               <div className="text-xs text-muted">事件</div>
               <div className="mt-1 text-xl font-bold text-foreground">{(stats?.events ?? 0).toLocaleString()}</div>
-            </div>
+            </Surface>
           </div>
         );
       case "realtime_active":
         return (
-          <div className="flex items-center justify-between rounded-lg bg-surface-secondary p-4 tabular-nums">
-            <span className="inline-flex items-center gap-2 text-xs text-muted">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              近 {active?.window_minutes ?? 30} 分钟在线
-            </span>
+          <Surface variant="secondary" className="flex items-center justify-between rounded-xl p-4 tabular-nums">
+            <Chip size="sm" variant="soft" color="success">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <Chip.Label>近 {active?.window_minutes ?? 30} 分钟在线</Chip.Label>
+            </Chip>
             <span className="text-2xl font-bold text-foreground">{active?.visitors ?? 0}</span>
-          </div>
+          </Surface>
         );
       case "top_pages":
         return (
           <div className="flex flex-col gap-1.5 text-[13px] tabular-nums">
             {topPages.slice(0, 5).map((m) => (
-              <div key={m.value} className="flex items-center justify-between gap-2 rounded px-2 py-1 hover:bg-surface-secondary">
+              <div key={m.value} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1">
                 <span className="truncate text-foreground">{m.value}</span>
                 <span className="shrink-0 font-semibold text-foreground">{m.visitors}</span>
               </div>
             ))}
-            {topPages.length === 0 && <div className="py-4 text-center text-xs text-muted">暂无页面数据</div>}
+            {topPages.length === 0 && <EmptyState className="py-4 text-center text-xs text-muted">暂无页面数据</EmptyState>}
           </div>
         );
       case "top_referrers":
         return (
           <div className="flex flex-col gap-1.5 text-[13px] tabular-nums">
             {topReferrers.slice(0, 5).map((m) => (
-              <div key={m.value} className="flex items-center justify-between gap-2 rounded px-2 py-1 hover:bg-surface-secondary">
+              <div key={m.value} className="flex items-center justify-between gap-2 rounded-lg px-2 py-1">
                 <span className="truncate text-foreground">{m.value || "(直接访问)"}</span>
                 <span className="shrink-0 font-semibold text-foreground">{m.visitors}</span>
               </div>
             ))}
-            {topReferrers.length === 0 && <div className="py-4 text-center text-xs text-muted">暂无来源数据</div>}
+            {topReferrers.length === 0 && (
+              <EmptyState className="py-4 text-center text-xs text-muted">暂无来源数据</EmptyState>
+            )}
           </div>
         );
       case "error_issues":
         return (
           <div className="flex flex-col gap-1.5 text-xs">
             {issues.slice(0, 4).map((iss) => (
-              <div key={iss.id} className="flex items-center justify-between gap-2 rounded-lg bg-surface-secondary px-3 py-2">
+              <Surface key={iss.id} variant="secondary" className="flex items-center justify-between gap-2 rounded-xl px-3 py-2">
                 <span className="truncate font-mono text-foreground">
                   {iss.name}: {iss.message}
                 </span>
-                <span className="shrink-0 font-semibold text-danger tabular-nums">{iss.occurrences}</span>
-              </div>
+                <Chip size="sm" variant="soft" color="danger">
+                  <Chip.Label className="tabular-nums">{iss.occurrences}</Chip.Label>
+                </Chip>
+              </Surface>
             ))}
-            {issues.length === 0 && <div className="py-4 text-center text-xs text-muted">当前无待处理错误</div>}
+            {issues.length === 0 && <EmptyState className="py-4 text-center text-xs text-muted">当前无待处理错误</EmptyState>}
           </div>
         );
       case "web_vitals":
         return (
           <div className="grid grid-cols-3 gap-2.5 text-xs tabular-nums">
             {(vitals?.metrics ?? []).slice(0, 3).map((m) => (
-              <div key={m.metric_name} className="rounded-lg bg-surface-secondary p-3">
+              <Surface key={m.metric_name} variant="secondary" className="rounded-xl p-3">
                 <div className="text-[11px] text-muted">{m.metric_name} P75</div>
                 <div className="mt-1 text-base font-bold text-foreground">
                   {m.metric_name === "CLS" ? m.p75.toFixed(3) : `${Math.round(m.p75)} ms`}
                 </div>
-              </div>
+              </Surface>
             ))}
             {(vitals?.metrics.length ?? 0) === 0 && (
-              <div className="col-span-3 py-4 text-center text-xs text-muted">暂无性能指标样本</div>
+              <EmptyState className="col-span-3 py-4 text-center text-xs text-muted">暂无性能指标样本</EmptyState>
             )}
           </div>
         );
       default:
         return (
-          <div className="rounded-lg bg-surface-secondary px-3 py-4 text-center text-xs text-muted">
+          <Surface variant="secondary" className="rounded-xl px-3 py-4 text-center text-xs text-muted">
             组件已就绪（{w.title}）
-          </div>
+          </Surface>
         );
     }
   };
@@ -321,18 +343,28 @@ export function BoardBuilder({
 
         <div className="flex flex-wrap items-center gap-2">
           {websites.length > 0 && (
-            <select
+            <Select
               aria-label="选择网站"
+              variant="secondary"
               value={selectedWebsiteId}
-              onChange={(e) => onSelectWebsite(e.target.value)}
-              className="umami-select"
+              onChange={(k) => k != null && onSelectWebsite(String(k))}
+              className="w-48"
             >
-              {websites.map((w) => (
-                <option key={w.ID} value={w.ID}>
-                  {w.Name}
-                </option>
-              ))}
-            </select>
+              <Select.Trigger>
+                <Select.Value />
+                <Select.Indicator />
+              </Select.Trigger>
+              <Select.Popover>
+                <ListBox>
+                  {websites.map((w) => (
+                    <ListBox.Item key={w.ID} id={w.ID} textValue={w.Name}>
+                      {w.Name}
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
           )}
           {activeBoard && (
             <Button size="sm" variant={editMode ? "primary" : "secondary"} onPress={() => setEditMode((v) => !v)}>
@@ -353,43 +385,48 @@ export function BoardBuilder({
       </div>
 
       {error && (
-        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
       {boards.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {boards.map((b) => (
-              <button
-                key={b.id}
-                type="button"
-                onClick={() => setSelectedBoardId(b.id)}
-                className={`cursor-pointer rounded-lg px-3 py-1.5 text-[13px] font-medium ${
-                  b.id === selectedBoardId
-                    ? "bg-[var(--umami-sidebar-active)] text-foreground"
-                    : "text-muted hover:text-foreground"
-                }`}
-              >
-                {b.name}
-              </button>
-            ))}
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Tabs
+            variant="secondary"
+            selectedKey={selectedBoardId}
+            onSelectionChange={(k) => setSelectedBoardId(String(k))}
+          >
+            <Tabs.ListContainer className="w-fit">
+              <Tabs.List aria-label="选择看板" className="w-fit">
+                {boards.map((b) => (
+                  <Tabs.Tab key={b.id} id={b.id} className="whitespace-nowrap px-3">
+                    {b.name}
+                    <Tabs.Indicator />
+                  </Tabs.Tab>
+                ))}
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
+
           {activeBoard && editMode && (
-            <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleDeleteBoard(activeBoard)}>
+            <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => void handleDeleteBoard(activeBoard)}>
               删除此看板
             </Button>
           )}
         </div>
       )}
 
-      {/* 组件库选择器（仅编辑模式展开） */}
       {activeBoard && editMode && (
-        <div className="umami-card flex flex-col gap-3 p-4">
-          <div className="flex items-center justify-between text-xs">
-            <span className="font-medium text-foreground">添加组件（{activeBoard.widgets.length} / 18）</span>
-            <span className="text-muted">点击添加到看板底部</span>
-          </div>
-          <div className="flex flex-wrap gap-1.5">
+        <Card>
+          <Card.Header className="flex flex-row items-center justify-between">
+            <Card.Title className="text-xs">添加组件（{activeBoard.widgets.length} / 18）</Card.Title>
+            <span className="text-xs text-muted">点击添加到看板底部</span>
+          </Card.Header>
+          <Card.Content className="flex flex-wrap gap-2">
             {catalog.map((spec) => (
               <Button
                 key={spec.type}
@@ -397,128 +434,119 @@ export function BoardBuilder({
                 variant="secondary"
                 isDisabled={busy || activeBoard.widgets.length >= 18}
                 onPress={() => handleAddWidget(spec)}
-                className="h-7 px-2.5 text-xs"
               >
                 + {spec.label}
               </Button>
             ))}
-          </div>
-        </div>
+          </Card.Content>
+        </Card>
       )}
 
       {activeBoard ? (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {activeBoard.widgets.map((w, idx) => (
-            <div key={w.id} className={`umami-card flex flex-col p-5 ${COL_SPAN_CLASS[w.col_span] ?? "lg:col-span-6"}`}>
-              <div className="mb-3.5 flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-foreground">{w.title}</h3>
+            <Card key={w.id} className={COL_SPAN_CLASS[w.col_span] ?? "lg:col-span-6"}>
+              <Card.Header className="flex flex-row items-center justify-between gap-2">
+                <Card.Title className="text-sm">{w.title}</Card.Title>
                 {editMode && (
-                  <div className="flex items-center gap-1">
-                    {([4, 6, 12] as const).map((span) => (
-                      <Button
-                        key={span}
-                        size="sm"
-                        variant={w.col_span === span ? "primary" : "tertiary"}
-                        isDisabled={busy}
-                        onPress={() => handleResizeWidget(w.id, span)}
-                        className="h-6 min-w-0 px-1.5 text-[11px]"
-                      >
-                        {span}列
-                      </Button>
-                    ))}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <ToggleButtonGroup
+                      size="sm"
+                      selectionMode="single"
+                      disallowEmptySelection
+                      isDisabled={busy}
+                      selectedKeys={new Set([String(w.col_span)])}
+                      onSelectionChange={(keys) => {
+                        const first = [...keys][0];
+                        if (first) handleResizeWidget(w.id, Number(first));
+                      }}
+                    >
+                      <ToggleButton id="4">4列</ToggleButton>
+                      <ToggleButton id="6">6列</ToggleButton>
+                      <ToggleButton id="12">12列</ToggleButton>
+                    </ToggleButtonGroup>
                     <Button
                       size="sm"
-                      variant="tertiary"
+                      variant="ghost"
                       isDisabled={busy || idx === 0}
                       onPress={() => handleMoveWidget(idx, -1)}
-                      className="h-6 min-w-0 px-1.5 text-[11px]"
+                      className="min-w-0 px-2 text-xs"
                     >
                       ←
                     </Button>
                     <Button
                       size="sm"
-                      variant="tertiary"
+                      variant="ghost"
                       isDisabled={busy || idx === activeBoard.widgets.length - 1}
                       onPress={() => handleMoveWidget(idx, 1)}
-                      className="h-6 min-w-0 px-1.5 text-[11px]"
+                      className="min-w-0 px-2 text-xs"
                     >
                       →
                     </Button>
                     <Button
                       size="sm"
-                      variant="tertiary"
+                      variant="danger-soft"
                       isDisabled={busy}
                       onPress={() => handleRemoveWidget(w.id)}
-                      className="h-6 min-w-0 px-1.5 text-[11px]"
+                      className="min-w-0 px-2 text-xs"
                     >
                       移除
                     </Button>
                   </div>
                 )}
-              </div>
-              {renderWidgetBody(w)}
-            </div>
+              </Card.Header>
+              <Card.Content>{renderWidgetBody(w)}</Card.Content>
+            </Card>
           ))}
         </div>
       ) : (
-        <div className="umami-card flex flex-col items-center gap-2 py-16 text-center">
-          <div className="text-sm font-medium text-foreground">还没有自定义看板</div>
-          <p className="text-xs text-muted">新建看板以组合展示访客指标、热门页面、错误趋势与性能分位。</p>
-          {selectedWebsiteId && (
-            <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)} className="mt-2">
-              新建看板
-            </Button>
-          )}
-        </div>
+        <Card>
+          <Card.Content>
+            <EmptyState className="flex flex-col items-center gap-2 py-16 text-center">
+              <div className="text-sm font-medium text-foreground">还没有自定义看板</div>
+              <p className="text-xs text-muted">新建看板以组合展示访客指标、热门页面、错误趋势与性能分位。</p>
+              {selectedWebsiteId && (
+                <Button size="sm" variant="primary" onPress={() => setCreateOpen(true)} className="mt-2">
+                  新建看板
+                </Button>
+              )}
+            </EmptyState>
+          </Card.Content>
+        </Card>
       )}
 
-      {/* 新建看板弹窗 */}
-      {createOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4">
-          <div className="umami-card w-full max-w-md p-6 shadow-xl">
-            <div className="mb-4 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-foreground">新建看板</h2>
-              <button
-                type="button"
-                aria-label="关闭弹窗"
-                onClick={() => setCreateOpen(false)}
-                className="cursor-pointer rounded-md p-1 text-muted hover:bg-surface-secondary hover:text-foreground"
-              >
-                <CloseIcon className="h-4 w-4" />
-              </button>
-            </div>
-            <form onSubmit={(e) => void handleCreateBoard(e)} className="flex flex-col gap-4">
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-foreground">看板名称</label>
-                <input
-                  required
-                  value={newBoardName}
-                  onChange={(e) => setNewBoardName(e.target.value)}
-                  placeholder="例如：核心增长总览"
-                  className="umami-input w-full"
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-medium text-foreground">说明（可选）</label>
-                <input
-                  value={newBoardDesc}
-                  onChange={(e) => setNewBoardDesc(e.target.value)}
-                  placeholder="简要说明看板用途"
-                  className="umami-input w-full"
-                />
-              </div>
-              <div className="mt-2 flex justify-end gap-2">
+      <Modal.Backdrop isOpen={createOpen} onOpenChange={setCreateOpen}>
+        <Modal.Container size="md">
+          <Modal.Dialog>
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <Modal.Heading>新建看板</Modal.Heading>
+            </Modal.Header>
+            <Form onSubmit={(e) => void handleCreateBoard(e)}>
+              <Modal.Body className="flex flex-col gap-4">
+                <TextField fullWidth variant="secondary" value={newBoardName} onChange={setNewBoardName} isRequired>
+                  <Label>看板名称</Label>
+                  <Input placeholder="例如：核心增长总览" />
+                </TextField>
+
+                <TextField fullWidth variant="secondary" value={newBoardDesc} onChange={setNewBoardDesc}>
+                  <Label>说明（可选）</Label>
+                  <Input placeholder="简要说明看板用途" />
+                </TextField>
+              </Modal.Body>
+              <Modal.Footer>
                 <Button type="button" size="sm" variant="secondary" onPress={() => setCreateOpen(false)}>
                   取消
                 </Button>
                 <Button type="submit" size="sm" variant="primary" isDisabled={busy}>
-                  {busy ? "创建中..." : "创建"}
+                  {busy && <Spinner size="sm" color="current" />}
+                  <span>{busy ? "创建中..." : "创建"}</span>
                 </Button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+              </Modal.Footer>
+            </Form>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </div>
   );
 }

@@ -1,4 +1,18 @@
-import { Button, Chip } from "@heroui/react";
+import {
+  Alert,
+  Button,
+  Card,
+  Chip,
+  EmptyState,
+  Input,
+  ListBox,
+  Select,
+  Spinner,
+  Surface,
+  TextField,
+  ToggleButton,
+  ToggleButtonGroup,
+} from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -145,158 +159,215 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
       </div>
 
       {notice && (
-        <div className="rounded-xl border border-accent/35 bg-accent/10 px-4 py-2.5 text-xs text-foreground">
-          {notice}
-        </div>
+        <Alert status="accent">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{notice}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
       {error && (
-        <div className="rounded-xl border border-danger/35 bg-danger/10 px-4 py-2.5 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-        {/* 分段 / 分群 */}
-        <section className="umami-card flex flex-col gap-4 p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-foreground">分段与分群（{segments.length}）</h2>
-            <div className="flex items-center gap-1.5">
-              <Button size="sm" variant={kind === "segment" ? "primary" : "secondary"} onPress={() => setKind("segment")}>
-                筛选分段
-              </Button>
-              <Button size="sm" variant={kind === "cohort" ? "primary" : "secondary"} onPress={() => setKind("cohort")}>
-                访客分群
-              </Button>
-            </div>
-          </div>
+        <Card>
+          <Card.Header className="flex flex-row items-center justify-between gap-2">
+            <Card.Title className="text-sm">分段与分群（{segments.length}）</Card.Title>
+            <ToggleButtonGroup
+              size="sm"
+              selectionMode="single"
+              disallowEmptySelection
+              selectedKeys={new Set([kind])}
+              onSelectionChange={(keys) => {
+                const first = [...keys][0];
+                if (first) setKind(String(first) as "segment" | "cohort");
+              }}
+            >
+              <ToggleButton id="segment">筛选分段</ToggleButton>
+              <ToggleButton id="cohort">访客分群</ToggleButton>
+            </ToggleButtonGroup>
+          </Card.Header>
 
-          <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface-secondary/60 p-3.5">
-            <input
-              aria-label="分段名称"
-              value={segName}
-              onChange={(e) => setSegName(e.target.value)}
-              placeholder="例如：高意向定价页访客"
-              className="umami-input w-full"
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <select
-                aria-label="筛选字段"
-                value={col}
-                onChange={(e) => setCol(e.target.value)}
-                className="umami-select"
-              >
-                {FILTER_COLUMNS.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                aria-label="匹配操作符"
-                value={op}
-                onChange={(e) => setOp(e.target.value as "eq" | "neq" | "regex")}
-                className="umami-select"
-              >
-                <option value="eq">等于</option>
-                <option value="neq">不等于</option>
-                <option value="regex">正则匹配</option>
-              </select>
-              <input
-                aria-label="匹配值"
-                value={val}
-                onChange={(e) => setVal(e.target.value)}
-                placeholder="/pricing"
-                className="umami-input min-w-0 flex-1 font-mono text-xs"
-              />
-              <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateSegment()}>
-                保存
-              </Button>
-            </div>
-          </div>
+          <Card.Content className="flex flex-col gap-4">
+            <Surface variant="secondary" className="flex flex-col gap-3 rounded-xl p-3.5">
+              <TextField aria-label="分段名称" fullWidth variant="primary" value={segName} onChange={setSegName}>
+                <Input placeholder="例如：高意向定价页访客" />
+              </TextField>
 
-          <div className="divide-y divide-border/70 rounded-lg border border-border">
-            {segments.map((s) => (
-              <div key={s.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <Chip color={s.kind === "cohort" ? "accent" : "default"} variant="soft" size="sm">
-                      <Chip.Label>{s.kind === "cohort" ? "分群" : "分段"}</Chip.Label>
-                    </Chip>
-                    <span className="truncate font-medium text-foreground">{s.name}</span>
-                  </div>
-                  <div className="mt-1 truncate font-mono text-[11px] text-muted">
-                    {s.parameters.filters.map((f) => `${f.column} ${f.op} ${f.value}`).join(" AND ")}
-                  </div>
-                </div>
-                <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleDeleteSegment(s.id)}>
-                  删除
+              <div className="flex flex-wrap items-center gap-2">
+                <Select
+                  aria-label="筛选字段"
+                  variant="primary"
+                  value={col}
+                  onChange={(k) => k != null && setCol(String(k))}
+                  className="w-32"
+                >
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      {FILTER_COLUMNS.map((c) => (
+                        <ListBox.Item key={c.id} id={c.id} textValue={c.label}>
+                          {c.label}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      ))}
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+
+                <Select
+                  aria-label="匹配操作符"
+                  variant="primary"
+                  value={op}
+                  onChange={(k) => k != null && setOp(String(k) as "eq" | "neq" | "regex")}
+                  className="w-28"
+                >
+                  <Select.Trigger>
+                    <Select.Value />
+                    <Select.Indicator />
+                  </Select.Trigger>
+                  <Select.Popover>
+                    <ListBox>
+                      <ListBox.Item id="eq" textValue="等于">
+                        等于
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                      <ListBox.Item id="neq" textValue="不等于">
+                        不等于
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                      <ListBox.Item id="regex" textValue="正则匹配">
+                        正则匹配
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    </ListBox>
+                  </Select.Popover>
+                </Select>
+
+                <TextField aria-label="匹配值" variant="primary" value={val} onChange={setVal} className="min-w-0 flex-1">
+                  <Input placeholder="/pricing" className="font-mono text-xs" />
+                </TextField>
+
+                <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateSegment()}>
+                  {busy && <Spinner size="sm" color="current" />}
+                  <span>保存</span>
                 </Button>
               </div>
-            ))}
-            {segments.length === 0 && (
-              <div className="py-10 text-center text-xs text-muted">暂无保存的分段或分群</div>
-            )}
-          </div>
-        </section>
+            </Surface>
 
-        {/* 时间线标注 */}
-        <section className="umami-card flex flex-col gap-4 p-5">
-          <div>
-            <h2 className="text-sm font-semibold text-foreground">时间线标注（{annotations.length}）</h2>
-            <p className="mt-0.5 text-xs text-muted">记录版本发布、营销活动等关键日期，同步标记在趋势图上</p>
-          </div>
-
-          <div className="flex flex-col gap-2.5 rounded-lg border border-border bg-surface-secondary/60 p-3.5">
-            <div className="flex flex-wrap gap-2">
-              <input
-                aria-label="标注日期"
-                type="date"
-                value={eventDate}
-                onChange={(e) => setEventDate(e.target.value)}
-                className="umami-input font-mono text-xs"
-              />
-              <input
-                aria-label="标注标题"
-                value={annTitle}
-                onChange={(e) => setAnnTitle(e.target.value)}
-                placeholder="例如：v3.5 官网改版上线"
-                className="umami-input min-w-0 flex-1"
-              />
-            </div>
-            <div className="flex gap-2">
-              <input
-                aria-label="补充说明"
-                value={annNote}
-                onChange={(e) => setAnnNote(e.target.value)}
-                placeholder="补充说明（可选）"
-                className="umami-input min-w-0 flex-1"
-              />
-              <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateAnnotation()}>
-                添加标注
-              </Button>
-            </div>
-          </div>
-
-          <div className="divide-y divide-border/70 rounded-lg border border-border">
-            {annotations.map((a) => (
-              <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 font-mono text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                      {a.event_date}
-                    </span>
-                    <span className="truncate font-medium text-foreground">{a.title}</span>
+            <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
+              {segments.map((s) => (
+                <div key={s.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Chip color={s.kind === "cohort" ? "accent" : "default"} variant="soft" size="sm">
+                        <Chip.Label>{s.kind === "cohort" ? "分群" : "分段"}</Chip.Label>
+                      </Chip>
+                      <span className="truncate font-medium text-foreground">{s.name}</span>
+                    </div>
+                    <div className="mt-1 truncate font-mono text-[11px] text-muted">
+                      {s.parameters.filters.map((f) => `${f.column} ${f.op} ${f.value}`).join(" AND ")}
+                    </div>
                   </div>
-                  {a.note && <div className="mt-1 truncate text-muted">{a.note}</div>}
+                  <Button
+                    size="sm"
+                    variant="danger-soft"
+                    isDisabled={busy}
+                    onPress={() => void handleDeleteSegment(s.id)}
+                  >
+                    删除
+                  </Button>
                 </div>
-                <Button size="sm" variant="tertiary" isDisabled={busy} onPress={() => void handleDeleteAnnotation(a.id)}>
-                  删除
+              ))}
+              {segments.length === 0 && (
+                <EmptyState className="py-10 text-center text-xs text-muted">暂无保存的分段或分群</EmptyState>
+              )}
+            </Surface>
+          </Card.Content>
+        </Card>
+
+        <Card>
+          <Card.Header>
+            <Card.Title className="text-sm">时间线标注（{annotations.length}）</Card.Title>
+            <Card.Description>记录版本发布、营销活动等关键日期，同步标记在趋势图上</Card.Description>
+          </Card.Header>
+          <Card.Content className="flex flex-col gap-4">
+            <Surface variant="secondary" className="flex flex-col gap-3 rounded-xl p-3.5">
+              <div className="flex flex-wrap gap-2">
+                <TextField
+                  aria-label="标注日期"
+                  type="date"
+                  variant="primary"
+                  value={eventDate}
+                  onChange={setEventDate}
+                  className="w-40"
+                >
+                  <Input className="font-mono text-xs" />
+                </TextField>
+                <TextField
+                  aria-label="标注标题"
+                  variant="primary"
+                  value={annTitle}
+                  onChange={setAnnTitle}
+                  className="min-w-0 flex-1"
+                >
+                  <Input placeholder="例如：v3.5 官网改版上线" />
+                </TextField>
+              </div>
+              <div className="flex gap-2">
+                <TextField
+                  aria-label="补充说明"
+                  variant="primary"
+                  value={annNote}
+                  onChange={setAnnNote}
+                  className="min-w-0 flex-1"
+                >
+                  <Input placeholder="补充说明（可选）" />
+                </TextField>
+                <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleCreateAnnotation()}>
+                  {busy && <Spinner size="sm" color="current" />}
+                  <span>添加标注</span>
                 </Button>
               </div>
-            ))}
-            {annotations.length === 0 && (
-              <div className="py-10 text-center text-xs text-muted">暂无时间线标注</div>
-            )}
-          </div>
-        </section>
+            </Surface>
+
+            <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
+              {annotations.map((a) => (
+                <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <Chip size="sm" variant="soft" color="warning">
+                        <Chip.Label className="font-mono">{a.event_date}</Chip.Label>
+                      </Chip>
+                      <span className="truncate font-medium text-foreground">{a.title}</span>
+                    </div>
+                    {a.note && <div className="mt-1 truncate text-muted">{a.note}</div>}
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="danger-soft"
+                    isDisabled={busy}
+                    onPress={() => void handleDeleteAnnotation(a.id)}
+                  >
+                    删除
+                  </Button>
+                </div>
+              ))}
+              {annotations.length === 0 && (
+                <EmptyState className="py-10 text-center text-xs text-muted">暂无时间线标注</EmptyState>
+              )}
+            </Surface>
+          </Card.Content>
+        </Card>
       </div>
     </div>
   );

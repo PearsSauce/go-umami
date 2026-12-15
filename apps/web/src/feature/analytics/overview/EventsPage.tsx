@@ -1,4 +1,14 @@
-import { Chip } from "@heroui/react";
+import {
+  Alert,
+  Card,
+  Chip,
+  EmptyState,
+  ListBox,
+  ProgressBar,
+  Select,
+  Spinner,
+  Table,
+} from "@heroui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
@@ -55,97 +65,122 @@ export function EventsPage({ token, website, datePreset, onDatePresetChange }: E
           <h1 className="text-xl font-semibold tracking-tight text-foreground">事件</h1>
           <p className="mt-0.5 text-xs text-muted">{website.Name} · 页面访问与自定义埋点事件流水</p>
         </div>
-        <select
+        <Select
           aria-label="选择统计时间范围"
+          variant="secondary"
           value={datePreset}
-          onChange={(e) => onDatePresetChange(e.target.value as DateRangePreset)}
-          className="umami-select"
+          onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
+          className="w-36"
         >
-          {DATE_RANGE_OPTIONS.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
+          <Select.Trigger>
+            <Select.Value />
+            <Select.Indicator />
+          </Select.Trigger>
+          <Select.Popover>
+            <ListBox>
+              {DATE_RANGE_OPTIONS.map((opt) => (
+                <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
+                  {opt.label}
+                  <ListBox.ItemIndicator />
+                </ListBox.Item>
+              ))}
+            </ListBox>
+          </Select.Popover>
+        </Select>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-xs text-danger">{error}</div>
+        <Alert status="danger">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
       )}
 
       {topEvents.length > 0 && (
-        <div className="umami-card p-5">
-          <div className="mb-3 flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-foreground">自定义事件排行</h2>
+        <Card>
+          <Card.Header className="flex flex-row items-center justify-between">
+            <Card.Title className="text-sm">自定义事件排行</Card.Title>
             <span className="text-xs text-muted">触发次数 / 访客</span>
-          </div>
-          <div className="flex flex-col gap-1.5">
+          </Card.Header>
+          <Card.Content className="flex flex-col gap-3">
             {topEvents.map((item) => (
-              <div
-                key={item.value}
-                className="relative flex h-8 items-center justify-between overflow-hidden rounded-md px-3 text-[13px]"
-              >
-                <div
-                  className="pointer-events-none absolute inset-y-0 left-0 rounded-md"
-                  style={{
-                    width: `${Math.max(4, Math.round((item.pageviews / maxEventCount) * 100))}%`,
-                    backgroundColor: "var(--umami-bar-fill)",
-                  }}
-                />
-                <span className="relative z-10 font-mono text-xs font-medium text-foreground">{item.value}</span>
-                <span className="relative z-10 text-xs tabular-nums text-muted">
-                  <strong className="text-foreground">{item.pageviews}</strong> 次 · {item.visitors} 访客
-                </span>
+              <div key={item.value} className="flex flex-col gap-1.5 text-[13px]">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-mono text-xs font-medium text-foreground">{item.value}</span>
+                  <span className="text-xs text-muted tabular-nums">
+                    <strong className="text-foreground">{item.pageviews}</strong> 次 · {item.visitors} 访客
+                  </span>
+                </div>
+                <ProgressBar
+                  aria-label={`${item.value} 触发占比`}
+                  value={Math.max(4, Math.round((item.pageviews / maxEventCount) * 100))}
+                  color="accent"
+                  size="sm"
+                >
+                  <ProgressBar.Track className="h-1.5">
+                    <ProgressBar.Fill />
+                  </ProgressBar.Track>
+                </ProgressBar>
               </div>
             ))}
-          </div>
-        </div>
+          </Card.Content>
+        </Card>
       )}
 
-      <div className="umami-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-[13px]">
-            <thead>
-              <tr className="border-b border-border text-xs text-muted">
-                <th className="px-5 py-3.5 font-medium">类型</th>
-                <th className="px-5 py-3.5 font-medium">路径 / 事件名称</th>
-                <th className="px-5 py-3.5 font-medium">来源</th>
-                <th className="px-5 py-3.5 font-medium">环境</th>
-                <th className="px-5 py-3.5 text-right font-medium">时间</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-border/70">
-              {events.map((ev) => (
-                <tr key={ev.event_id} className="hover:bg-surface-secondary/60">
-                  <td className="px-5 py-3">
-                    <Chip color={ev.event_type === 2 ? "accent" : "default"} variant="soft" size="sm">
-                      <Chip.Label>{ev.event_type === 2 ? "事件" : "浏览"}</Chip.Label>
-                    </Chip>
-                  </td>
-                  <td className="px-5 py-3">
-                    <div className="font-medium text-foreground">{ev.event_name || ev.url_path}</div>
-                    {ev.event_name && <div className="text-xs text-muted">{ev.url_path}</div>}
-                  </td>
-                  <td className="px-5 py-3 text-xs text-muted">{ev.referrer_domain || "(直接访问)"}</td>
-                  <td className="px-5 py-3 text-xs text-muted">
-                    {[ev.browser, ev.os, ev.device].filter(Boolean).join(" · ") || "—"}
-                  </td>
-                  <td className="px-5 py-3 text-right text-xs text-muted tabular-nums">
-                    {new Date(ev.created_at).toLocaleString()}
-                  </td>
-                </tr>
-              ))}
-              {!loading && events.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="py-14 text-center text-xs text-muted">
-                    当前时间范围内暂无事件记录
-                  </td>
-                </tr>
-              )}
-            </tbody>
-          </table>
-        </div>
-      </div>
+      {loading && events.length === 0 ? (
+        <Card>
+          <Card.Content>
+            <EmptyState className="flex flex-col items-center justify-center gap-2.5 py-14 text-xs text-muted">
+              <Spinner size="md" color="accent" aria-label="加载事件流水" />
+              <span>正在加载事件流水...</span>
+            </EmptyState>
+          </Card.Content>
+        </Card>
+      ) : events.length === 0 ? (
+        <Card>
+          <Card.Content>
+            <EmptyState className="py-14 text-center text-xs text-muted">当前时间范围内暂无事件记录</EmptyState>
+          </Card.Content>
+        </Card>
+      ) : (
+        <Table>
+          <Table.ScrollContainer>
+            <Table.Content aria-label="事件明细流水">
+              <Table.Header>
+                <Table.Column>类型</Table.Column>
+                <Table.Column isRowHeader>路径 / 事件名称</Table.Column>
+                <Table.Column>来源</Table.Column>
+                <Table.Column>环境</Table.Column>
+                <Table.Column className="text-right">时间</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {events.map((ev) => (
+                  <Table.Row key={ev.event_id} id={ev.event_id}>
+                    <Table.Cell>
+                      <Chip color={ev.event_type === 2 ? "accent" : "default"} variant="soft" size="sm">
+                        <Chip.Label>{ev.event_type === 2 ? "事件" : "浏览"}</Chip.Label>
+                      </Chip>
+                    </Table.Cell>
+                    <Table.Cell>
+                      <div className="font-medium text-foreground">{ev.event_name || ev.url_path}</div>
+                      {ev.event_name && <div className="text-xs text-muted">{ev.url_path}</div>}
+                    </Table.Cell>
+                    <Table.Cell className="text-xs text-muted">{ev.referrer_domain || "(直接访问)"}</Table.Cell>
+                    <Table.Cell className="text-xs text-muted">
+                      {[ev.browser, ev.os, ev.device].filter(Boolean).join(" · ") || "—"}
+                    </Table.Cell>
+                    <Table.Cell className="text-right text-xs text-muted tabular-nums">
+                      {new Date(ev.created_at).toLocaleString()}
+                    </Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer>
+        </Table>
+      )}
     </div>
   );
 }
