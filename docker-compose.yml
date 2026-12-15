@@ -38,6 +38,28 @@ services:
       retries: 10
       start_period: 15s
 
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command:
+      - redis-server
+      - --maxmemory
+      - ${REDIS_MAXMEMORY:-256mb}
+      - --maxmemory-policy
+      - allkeys-lru
+      - --save
+      - ""
+      - --appendonly
+      - "no"
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
   umami:
     build:
       context: .
@@ -46,10 +68,14 @@ services:
     depends_on:
       timescaledb:
         condition: service_healthy
+      redis:
+        condition: service_healthy
     environment:
       LISTEN_ADDR: ":8080"
       DATABASE_URL: "postgres://${POSTGRES_USER:-umami}:${POSTGRES_PASSWORD:-umami_change_me}@timescaledb:5432/${POSTGRES_DB:-umami}?sslmode=disable"
       DATABASE_REPLICA_URL: "${DATABASE_REPLICA_URL:-}"
+      REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
+      REDIS_KEY_PREFIX: "${REDIS_KEY_PREFIX:-umami}"
       BLOB_STORE_DIR: "/data/blobs"
       INGEST_WAL_PATH: "/data/lane1.wal"
       INGEST_SALT: "${INGEST_SALT:-replace-with-random-ingest-salt}"

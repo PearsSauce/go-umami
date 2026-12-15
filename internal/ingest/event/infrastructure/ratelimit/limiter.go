@@ -1,6 +1,7 @@
 package ratelimit
 
 import (
+	"context"
 	"math"
 	"sync"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	eventdomain "umami-go/internal/ingest/event/domain"
+	"umami-go/shared/infrastructure/cache"
 )
 
 const (
@@ -27,17 +29,24 @@ type siteBucket struct {
 // 限流阈值经 RateLimitSource 实时读取，修改运行期配置后无需重启进程即刻生效。
 type TokenBucketLimiter struct {
 	source    eventdomain.RateLimitSource
+	store     cache.Store
 	mu        sync.Mutex
 	buckets   map[uuid.UUID]*siteBucket
 	lastSweep time.Time
 }
 
-// NewTokenBucketLimiter 构造单站点内存令牌桶限流器。
+// NewTokenBucketLimiter 构造单站点令牌桶限流器（默认进程内内存；挂载 Redis 后自动升级为跨节点原子限流）。
 func NewTokenBucketLimiter(source eventdomain.RateLimitSource) *TokenBucketLimiter {
 	return &TokenBucketLimiter{
 		source:  source,
 		buckets: make(map[uuid.UUID]*siteBucket),
 	}
+}
+
+// WithCacheStore 挂载共享 Redis 缓存层；Redis 短暂异常时自动回落本地内存令牌桶，避免阻断采集。
+func (l *TokenBucketLimiter) WithCacheStore(store cache.Store) *TokenBucketLimiter {
+	l.store = store
+	return l
 }
 
 // Allow 判定指定站点在当前时刻是否可消耗 cost 个事件配额；不足时返回建议重试秒数且不扣减余量。
@@ -59,6 +68,22 @@ func (l *TokenBucketLimiter) Allow(websiteID uuid.UUID, cost int, now time.Time)
 	capacity := float64(limitPerMin)
 	ratePerSec := capacity / 60.0
 	need := float64(cost)
+
+	if l.store != nil && l.store.Enabled() {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		allowed, retrySec, err := l.store.AllowTokenBucket(
+			ctx,
+			"rl:ingest:site:"+websiteID.String(),
+			capacity,
+			ratePerSec,
+			cost,
+			now,
+		)
+		cancel()
+		if err == nil {
+			return allowed, retrySec
+		}
+	}
 
 	l.mu.Lock()
 	defer l.mu.Unlock()

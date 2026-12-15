@@ -2,6 +2,8 @@ package geoip
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	eventdomain "umami-go/internal/ingest/event/domain"
+	"umami-go/shared/infrastructure/cache"
 )
 
 const (
@@ -65,6 +68,7 @@ type IPLocationResolver struct {
 	positiveTTL time.Duration
 	negativeTTL time.Duration
 	sem         chan struct{}
+	store       cache.Store
 
 	mu       sync.RWMutex
 	cache    map[string]cacheEntry
@@ -89,6 +93,12 @@ func NewIPLocationResolver(endpoint string, timeout time.Duration) *IPLocationRe
 	}
 }
 
+// WithCacheStore 挂载共享 Redis 缓存（键经 SHA-256 脱敏散列，严禁在 Redis 中出现明文客户端 IP）。
+func (r *IPLocationResolver) WithCacheStore(store cache.Store) *IPLocationResolver {
+	r.store = store
+	return r
+}
+
 // Lookup 解析公网客户端 IP 的国家、省/州、城市与城市级经纬度。
 // 内网 IP、超时、上游故障或并发槽位已满时均立即返回空结果，不阻断采集入口。
 func (r *IPLocationResolver) Lookup(ctx context.Context, rawIP string) eventdomain.GeoLocation {
@@ -107,6 +117,27 @@ func (r *IPLocationResolver) Lookup(ctx context.Context, rawIP string) eventdoma
 		return entry.loc
 	}
 	r.mu.RUnlock()
+
+	// L2 共享 Redis 缓存（脱敏哈希键），多实例共享归属地结果并降低外部接口请求频次。
+	redisKey := hashGeoIPKey(ip)
+	if r.store != nil && r.store.Enabled() {
+		rCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		cached, hit, err := cache.GetJSON[eventdomain.GeoLocation](rCtx, r.store, redisKey)
+		cancel()
+		if err == nil && hit {
+			localTTL := 5 * time.Minute
+			if cached.Country == "" {
+				localTTL = r.negativeTTL
+			}
+			r.mu.Lock()
+			if len(r.cache) >= maxCacheEntries {
+				r.evictCacheLocked(now)
+			}
+			r.cache[ip] = cacheEntry{loc: cached, expiresAt: now.Add(localTTL)}
+			r.mu.Unlock()
+			return cached
+		}
+	}
 
 	r.mu.Lock()
 	if entry, hit := r.cache[ip]; hit && now.Before(entry.expiresAt) {
@@ -133,6 +164,12 @@ func (r *IPLocationResolver) Lookup(ctx context.Context, rawIP string) eventdoma
 		ttl = r.positiveTTL
 	}
 	call.loc = loc
+
+	if r.store != nil && r.store.Enabled() {
+		wCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		_ = cache.SetJSON(wCtx, r.store, redisKey, loc, ttl)
+		cancel()
+	}
 
 	r.mu.Lock()
 	if len(r.cache) >= maxCacheEntries {
@@ -229,6 +266,11 @@ func (r *IPLocationResolver) evictCacheLocked(now time.Time) {
 			break
 		}
 	}
+}
+
+func hashGeoIPKey(normalizedIP string) string {
+	sum := sha256.Sum256([]byte(normalizedIP))
+	return "geo:ip:" + hex.EncodeToString(sum[:16])
 }
 
 func normalizePublicIP(raw string) (string, bool) {

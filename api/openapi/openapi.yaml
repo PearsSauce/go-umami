@@ -17,7 +17,7 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status, database]
+                required: [status, database, redis]
                 properties:
                   status:
                     type: string
@@ -25,6 +25,9 @@ paths:
                   database:
                     type: string
                     enum: [up, down]
+                  redis:
+                    type: string
+                    enum: [up, down, disabled]
   /v1/iam/authn/me/login:
     post:
       operationId: loginMe

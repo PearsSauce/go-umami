@@ -1,6 +1,7 @@
 package http
 
 import (
+	"context"
 	"strings"
 	"sync"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"umami-go/shared/common/apperr"
+	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/http/response"
 )
 
@@ -44,9 +46,10 @@ type bucket struct {
 	lastSeen time.Time
 }
 
-// AuthThrottle 对命中 authSurfacePrefixes 的请求按来源 IP 执行内存令牌桶限流。
+// AuthThrottle 对命中 authSurfacePrefixes 的请求按来源 IP 执行内存/Redis 令牌桶限流。
 // 超限固定返回 429 + RATE_LIMITED，与"凭据错误"和"账号锁定"保持三条独立文案（通则 §6.6）。
 type AuthThrottle struct {
+	store    cache.Store
 	mu       sync.Mutex
 	buckets  map[string]*bucket
 	capacity float64
@@ -70,8 +73,23 @@ func NewAuthThrottle(capacity float64, refillPerSecond float64) *AuthThrottle {
 	}
 }
 
+// WithCacheStore 挂载共享 Redis 缓存层，在多实例部署下统一认证面防爆破配额；异常时自动回落本地内存。
+func (t *AuthThrottle) WithCacheStore(store cache.Store) *AuthThrottle {
+	t.store = store
+	return t
+}
+
 func (t *AuthThrottle) Allow(key string) bool {
 	now := t.nowFn()
+	if t.store != nil && t.store.Enabled() {
+		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+		allowed, _, err := t.store.AllowTokenBucket(ctx, "rl:auth:"+key, t.capacity, t.refillPS, 1, now)
+		cancel()
+		if err == nil {
+			return allowed
+		}
+	}
+
 	t.mu.Lock()
 	defer t.mu.Unlock()
 

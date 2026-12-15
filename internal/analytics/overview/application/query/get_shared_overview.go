@@ -2,14 +2,20 @@ package query
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	overviewdomain "umami-go/internal/analytics/overview/domain"
 	"umami-go/internal/analytics/overview/infrastructure/repository/builder"
+	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/database"
 )
+
+const sharedOverviewCacheTTL = 30 * time.Second
 
 // GetSharedOverviewInput 为公开只读分享页数据查询入参。
 type GetSharedOverviewInput struct {
@@ -28,6 +34,7 @@ type GetSharedOverview struct {
 	replicaMgr database.ReplicaTransactionManager
 	shares     overviewdomain.ShareSiteAccessReader
 	repo       overviewdomain.Repository
+	cacheStore cache.Store
 }
 
 func NewGetSharedOverview(
@@ -42,6 +49,12 @@ func NewGetSharedOverview(
 		shares:     shares,
 		repo:       repo,
 	}
+}
+
+// WithCacheStore 挂载公开只读分享页 30 秒短缓存（严格在数据库事务外读写，分享关闭或站点重置后主动失效）。
+func (uc *GetSharedOverview) WithCacheStore(store cache.Store) *GetSharedOverview {
+	uc.cacheStore = store
+	return uc
 }
 
 func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInput) (overviewdomain.SharedOverviewResult, error) {
@@ -74,6 +87,16 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	sessDims, eventEqDims, hasFuzzyOrNeg, err := builder.ClassifyFilters(filters)
 	if err != nil {
 		return overviewdomain.SharedOverviewResult{}, err
+	}
+
+	cacheKey := buildSharedOverviewCacheKey(shareID, strings.TrimSpace(in.ViewerTimezone), in.Start, in.End, filters)
+	if uc.cacheStore != nil && uc.cacheStore.Enabled() {
+		cCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		cached, hit, cErr := cache.GetJSON[overviewdomain.SharedOverviewResult](cCtx, uc.cacheStore, cacheKey)
+		cancel()
+		if cErr == nil && hit {
+			return cached, nil
+		}
 	}
 
 	var scope overviewdomain.ShareScope
@@ -173,7 +196,7 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	overviewRes.Stats.Bounces = visitStats.Bounces
 	overviewRes.Stats.TotalDurationSec = visitStats.TotalDurationSec
 
-	return overviewdomain.SharedOverviewResult{
+	res := overviewdomain.SharedOverviewResult{
 		Website:   scope,
 		Stats:     overviewRes.Stats,
 		Series:    overviewRes.Series,
@@ -182,5 +205,26 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		Countries: countries,
 		Regions:   regions,
 		Cities:    cities,
-	}, nil
+	}
+	if uc.cacheStore != nil && uc.cacheStore.Enabled() {
+		wCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		_ = cache.SetJSON(wCtx, uc.cacheStore, cacheKey, res, sharedOverviewCacheTTL)
+		cancel()
+	}
+	return res, nil
+}
+
+func buildSharedOverviewCacheKey(shareID, viewerTZ string, start, end time.Time, filters []overviewdomain.FilterClause) string {
+	parts := make([]string, 0, len(filters)+3)
+	parts = append(parts, viewerTZ, start.UTC().Truncate(time.Minute).Format(time.RFC3339), end.UTC().Truncate(time.Minute).Format(time.RFC3339))
+	if len(filters) > 0 {
+		fStrs := make([]string, 0, len(filters))
+		for _, f := range filters {
+			fStrs = append(fStrs, f.Column+"="+f.Value)
+		}
+		sort.Strings(fStrs)
+		parts = append(parts, fStrs...)
+	}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "|")))
+	return "share:overview:" + shareID + ":" + hex.EncodeToString(sum[:12])
 }

@@ -5,7 +5,10 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/labstack/echo/v5"
+
+	"umami-go/shared/infrastructure/cache"
 )
 
 func TestAuthThrottleLimitsOnlyAuthSurfaceAndReturns429(t *testing.T) {
@@ -43,5 +46,28 @@ func TestAuthThrottleLimitsOnlyAuthSurfaceAndReturns429(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Fatalf("logout attempt %d should not be throttled, got %d", i, rec.Code)
 		}
+	}
+}
+
+func TestAuthThrottle_RedisSharedAcrossInstances(t *testing.T) {
+	mr := miniredis.RunT(t)
+	store, err := cache.NewRedisStore("redis://"+mr.Addr()+"/0", "umami-auth")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	nodeA := NewAuthThrottle(2, 0.001).WithCacheStore(store)
+	nodeB := NewAuthThrottle(2, 0.001).WithCacheStore(store)
+
+	key := "203.0.113.50|/v1/iam/authn/me/login"
+	if !nodeA.Allow(key) {
+		t.Fatalf("attempt 1 on nodeA expected allowed")
+	}
+	if !nodeB.Allow(key) {
+		t.Fatalf("attempt 2 on nodeB expected allowed")
+	}
+	if nodeA.Allow(key) {
+		t.Fatalf("attempt 3 on nodeA expected denied by shared redis bucket")
 	}
 }

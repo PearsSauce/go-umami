@@ -10,14 +10,15 @@ import (
 	seccrypto "umami-go/internal/iam/security/infrastructure/crypto"
 	secrepo "umami-go/internal/iam/security/infrastructure/repository"
 	sechttp "umami-go/internal/iam/security/interfaces/http"
+	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/config"
 )
 
 // Module 暴露 iam.security 座装配入口，挂载认证面限流中间件并注册 2FA 与 Step-Up 路由（规范 §2.3）。
 var Module = fx.Module("iam.security",
 	fx.Provide(
-		func() *sechttp.AuthThrottle {
-			return sechttp.NewAuthThrottle(10, 20.0/60.0)
+		func(cacheStore cache.Store) *sechttp.AuthThrottle {
+			return sechttp.NewAuthThrottle(10, 20.0/60.0).WithCacheStore(cacheStore)
 		},
 		secrepo.NewSecurityRepo,
 		func(r *secrepo.SecurityRepo) secdomain.Repository { return r },

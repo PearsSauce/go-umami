@@ -14,6 +14,7 @@ import (
 	eventwal "umami-go/internal/ingest/event/infrastructure/wal"
 	eventhttp "umami-go/internal/ingest/event/interfaces/http"
 	eventworker "umami-go/internal/ingest/event/interfaces/worker"
+	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/config"
 )
 
@@ -38,11 +39,11 @@ var Module = fx.Module("ingest.event",
 		func(buf eventdomain.EventBuffer, flushUC *eventcmd.FlushEvents) *eventworker.Flusher {
 			return eventworker.NewFlusher(buf, flushUC, 1000, 500*time.Millisecond)
 		},
-		func(env config.EnvConfig) eventdomain.GeoLocator {
-			return eventgeoip.NewIPLocationResolver(env.IPLocationURL, env.IPLocationTimeout)
+		func(env config.EnvConfig, cacheStore cache.Store) eventdomain.GeoLocator {
+			return eventgeoip.NewIPLocationResolver(env.IPLocationURL, env.IPLocationTimeout).WithCacheStore(cacheStore)
 		},
-		func(src eventdomain.RateLimitSource) eventdomain.SiteRateLimiter {
-			return eventratelimit.NewTokenBucketLimiter(src)
+		func(src eventdomain.RateLimitSource, cacheStore cache.Store) eventdomain.SiteRateLimiter {
+			return eventratelimit.NewTokenBucketLimiter(src).WithCacheStore(cacheStore)
 		},
 		func(
 			websites eventdomain.WebsiteLookup,

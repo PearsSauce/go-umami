@@ -3,12 +3,14 @@ package fxapp
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
+	"go.uber.org/fx"
 
 	expdomain "umami-go/internal/analytics/experience/domain"
 	overviewdomain "umami-go/internal/analytics/overview/domain"
@@ -33,6 +35,7 @@ import (
 	segmentdomain "umami-go/internal/workspace/segment/domain"
 	websitedomain "umami-go/internal/workspace/website/domain"
 	"umami-go/shared/infrastructure/blobstore"
+	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
 	"umami-go/shared/infrastructure/http/auth"
@@ -119,20 +122,38 @@ type cachedSiteEntry struct {
 type websiteLookupAdapter struct {
 	txMgr database.TransactionManager
 	sites websitedomain.Repository
+	store cache.Store
 	mu    sync.RWMutex
 	cache map[uuid.UUID]cachedSiteEntry
 	ttl   time.Duration
 }
 
-// NewWebsiteLookupAdapter 将 workspace.website 绑定至 ingest.event 窄口，
-// 以 60 秒短缓存隔离采集热路径，避免 /api/send 每次请求同步开数据库事务（规范 §4.3）。
+// NewWebsiteLookupAdapter 将 workspace.website 绑定至 ingest.event 窄口（纯内存 60s 短缓存，供离线单测兼容）。
 func NewWebsiteLookupAdapter(txMgr database.TransactionManager, sites websitedomain.Repository) eventdomain.WebsiteLookup {
+	return NewCachedWebsiteLookupAdapter(txMgr, sites, nil)
+}
+
+// NewCachedWebsiteLookupAdapter 将 workspace.website 绑定至 ingest.event 窄口，
+// 以本地短缓存 + 可选 Redis 共享缓存隔离采集热路径，避免 /api/send 每次请求同步开库事务（规范 §4.3）。
+func NewCachedWebsiteLookupAdapter(txMgr database.TransactionManager, sites websitedomain.Repository, store cache.Store) eventdomain.WebsiteLookup {
+	localTTL := 60 * time.Second
+	if store != nil && store.Enabled() {
+		// 启用共享 Redis 时缩短本地 L1 缓存至 5 秒，平衡低延迟与跨实例删除生效时效。
+		localTTL = 5 * time.Second
+	}
 	return &websiteLookupAdapter{
 		txMgr: txMgr,
 		sites: sites,
+		store: store,
 		cache: make(map[uuid.UUID]cachedSiteEntry),
-		ttl:   60 * time.Second,
+		ttl:   localTTL,
 	}
+}
+
+func (a *websiteLookupAdapter) EvictLocal(websiteID uuid.UUID) {
+	a.mu.Lock()
+	delete(a.cache, websiteID)
+	a.mu.Unlock()
 }
 
 func (a *websiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.UUID) (bool, error) {
@@ -143,6 +164,20 @@ func (a *websiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.
 		return entry.exists, nil
 	}
 	a.mu.RUnlock()
+
+	redisKey := "site:active:" + websiteID.String()
+	if a.store != nil && a.store.Enabled() {
+		rCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		raw, hit, rErr := a.store.Get(rCtx, redisKey)
+		cancel()
+		if rErr == nil && hit {
+			exists := string(raw) == "1"
+			a.mu.Lock()
+			a.cache[websiteID] = cachedSiteEntry{exists: exists, expiresAt: now.Add(a.ttl)}
+			a.mu.Unlock()
+			return exists, nil
+		}
+	}
 
 	var exists bool
 	err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
@@ -161,6 +196,16 @@ func (a *websiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.
 		return false, err
 	}
 
+	if a.store != nil && a.store.Enabled() {
+		val := []byte("0")
+		if exists {
+			val = []byte("1")
+		}
+		wCtx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		_ = a.store.Set(wCtx, redisKey, val, 60*time.Second)
+		cancel()
+	}
+
 	a.mu.Lock()
 	a.cache[websiteID] = cachedSiteEntry{
 		exists:    exists,
@@ -168,6 +213,67 @@ func (a *websiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.
 	}
 	a.mu.Unlock()
 	return exists, nil
+}
+
+// NewCacheStore 按 REDIS_URL 初始化共享缓存；未配置时返回零开销 NoopStore，不阻断单机无 Redis 启动。
+func NewCacheStore(lc fx.Lifecycle, env config.EnvConfig) (cache.Store, error) {
+	if env.RedisURL == "" {
+		return cache.NewNoopStore(), nil
+	}
+	store, err := cache.NewRedisStore(env.RedisURL, env.RedisKeyPrefix)
+	if err != nil {
+		return nil, err
+	}
+	pingCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	if pingErr := store.Ping(pingCtx); pingErr != nil {
+		// 启动时 Redis 瞬时不可达仅记告警，运行期各组件自动按本地降级，不阻断主流程启动。
+		slog.Warn("redis ping failed during startup; runtime fallback active", "error", pingErr)
+	}
+	cancel()
+	lc.Append(fx.Hook{
+		OnStop: func(context.Context) error {
+			return store.Close()
+		},
+	})
+	return store, nil
+}
+
+type localSiteEvicter interface {
+	EvictLocal(websiteID uuid.UUID)
+}
+
+type websiteCacheInvalidatorAdapter struct {
+	store  cache.Store
+	lookup eventdomain.WebsiteLookup
+}
+
+// NewWebsiteCacheInvalidatorAdapter 在站点写事务提交后于事务外同步清理本地短缓存与 Redis 共享缓存（规范 §4.4）。
+func NewWebsiteCacheInvalidatorAdapter(store cache.Store, lookup eventdomain.WebsiteLookup) websitedomain.WebsiteCacheInvalidator {
+	return &websiteCacheInvalidatorAdapter{store: store, lookup: lookup}
+}
+
+func (a *websiteCacheInvalidatorAdapter) InvalidateWebsite(ctx context.Context, websiteID uuid.UUID, shareSlugs ...string) {
+	if evicter, ok := a.lookup.(localSiteEvicter); ok {
+		evicter.EvictLocal(websiteID)
+	}
+	if a.store == nil || !a.store.Enabled() {
+		return
+	}
+	cCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+	defer cancel()
+	_ = a.store.Delete(cCtx, "site:active:"+websiteID.String())
+	seen := make(map[string]struct{}, len(shareSlugs))
+	for _, slug := range shareSlugs {
+		s := strings.TrimSpace(slug)
+		if s == "" {
+			continue
+		}
+		if _, dup := seen[s]; dup {
+			continue
+		}
+		seen[s] = struct{}{}
+		_ = a.store.DeleteByPrefix(cCtx, "share:overview:"+s+":")
+	}
 }
 
 type ingestBatchSourceAdapter struct {

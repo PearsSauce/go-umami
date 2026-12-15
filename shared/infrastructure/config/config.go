@@ -13,15 +13,17 @@ type Source[T any] func() T
 
 // EnvConfig 仅存放需要重启生效的部署期只读配置（规范 §11.1）。
 type EnvConfig struct {
-	ListenAddr          string
-	DatabaseURL         string
-	DatabaseReplicaURL  string
-	BlobStoreDir        string
-	IngestWALPath       string
-	IngestSalt          string
-	FieldEncryptionKey  string
-	ReplaySandboxOrigin string
-	CORSAllowedOrigins  []string
+	ListenAddr            string
+	DatabaseURL           string
+	DatabaseReplicaURL    string
+	RedisURL              string
+	RedisKeyPrefix        string
+	BlobStoreDir          string
+	IngestWALPath         string
+	IngestSalt            string
+	FieldEncryptionKey    string
+	ReplaySandboxOrigin   string
+	CORSAllowedOrigins    []string
 	IPLocationURL         string
 	IPLocationTimeout     time.Duration
 	UmamiCompatAPIEnabled bool
@@ -76,10 +78,16 @@ func LoadEnv() EnvConfig {
 			compatAPIEnabled = false
 		}
 	}
+	redisKeyPrefix := strings.TrimSpace(os.Getenv("REDIS_KEY_PREFIX"))
+	if redisKeyPrefix == "" {
+		redisKeyPrefix = "umami"
+	}
 	return EnvConfig{
 		ListenAddr:            listen,
 		DatabaseURL:           os.Getenv("DATABASE_URL"),
 		DatabaseReplicaURL:    os.Getenv("DATABASE_REPLICA_URL"),
+		RedisURL:              strings.TrimSpace(os.Getenv("REDIS_URL")),
+		RedisKeyPrefix:        redisKeyPrefix,
 		BlobStoreDir:          blobDir,
 		IngestWALPath:         walPath,
 		IngestSalt:            ingestSalt,

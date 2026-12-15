@@ -8,7 +8,9 @@ import (
 	overviewdomain "umami-go/internal/analytics/overview/domain"
 	overviewrepo "umami-go/internal/analytics/overview/infrastructure/repository"
 	overviewhttp "umami-go/internal/analytics/overview/interfaces/http"
+	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/config"
+	"umami-go/shared/infrastructure/database"
 )
 
 // Module 暴露 analytics.overview 座唯一装配出口（规范 §2.3）。
@@ -22,7 +24,15 @@ var Module = fx.Module("analytics.overview",
 		overviewquery.NewListSessions,
 		overviewquery.NewListEvents,
 		overviewquery.NewGetEventData,
-		overviewquery.NewGetSharedOverview,
+		func(
+			txMgr database.TransactionManager,
+			replicaMgr database.ReplicaTransactionManager,
+			shares overviewdomain.ShareSiteAccessReader,
+			repo overviewdomain.Repository,
+			cacheStore cache.Store,
+		) *overviewquery.GetSharedOverview {
+			return overviewquery.NewGetSharedOverview(txMgr, replicaMgr, shares, repo).WithCacheStore(cacheStore)
+		},
 		func(
 			overview *overviewquery.GetOverview,
 			active *overviewquery.GetActive,

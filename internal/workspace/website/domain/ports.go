@@ -28,3 +28,8 @@ type WebsiteDataPurger interface {
 	PurgeWebsiteDataTx(txCtx context.Context, websiteID uuid.UUID) (orphanBlobKeys []string, err error)
 	DeleteWebsiteBlobs(ctx context.Context, objectKeys []string) error
 }
+
+// WebsiteCacheInvalidator 定义站点更新、删除、重置与分享开关提交后的事务外缓存失效窄口（规范 §4.4）。
+type WebsiteCacheInvalidator interface {
+	InvalidateWebsite(ctx context.Context, websiteID uuid.UUID, shareSlugs ...string)
+}

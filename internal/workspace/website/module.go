@@ -9,6 +9,7 @@ import (
 	websitedomain "umami-go/internal/workspace/website/domain"
 	websiterepo "umami-go/internal/workspace/website/infrastructure/repository"
 	websitehttp "umami-go/internal/workspace/website/interfaces/http"
+	"umami-go/shared/infrastructure/database"
 )
 
 // Module 暴露 workspace.website 座唯一装配出口（规范 §2.3）。
@@ -17,10 +18,39 @@ var Module = fx.Module("workspace.website",
 		websiterepo.NewWebsiteRepo,
 		func(r *websiterepo.WebsiteRepo) websitedomain.Repository { return r },
 		websitecmd.NewCreateWebsite,
-		websitecmd.NewUpdateWebsite,
-		websitecmd.NewDeleteWebsite,
-		websitecmd.NewResetWebsite,
-		websitecmd.NewUpdateShare,
+		func(
+			txMgr database.TransactionManager,
+			repo websitedomain.Repository,
+			teamPerm websitedomain.TeamPermissionReader,
+			inv websitedomain.WebsiteCacheInvalidator,
+		) *websitecmd.UpdateWebsite {
+			return websitecmd.NewUpdateWebsite(txMgr, repo, teamPerm).WithCacheInvalidator(inv)
+		},
+		func(
+			txMgr database.TransactionManager,
+			repo websitedomain.Repository,
+			teamPerm websitedomain.TeamPermissionReader,
+			inv websitedomain.WebsiteCacheInvalidator,
+		) *websitecmd.DeleteWebsite {
+			return websitecmd.NewDeleteWebsite(txMgr, repo, teamPerm).WithCacheInvalidator(inv)
+		},
+		func(
+			txMgr database.TransactionManager,
+			repo websitedomain.Repository,
+			teamPerm websitedomain.TeamPermissionReader,
+			purger websitedomain.WebsiteDataPurger,
+			inv websitedomain.WebsiteCacheInvalidator,
+		) *websitecmd.ResetWebsite {
+			return websitecmd.NewResetWebsite(txMgr, repo, teamPerm, purger).WithCacheInvalidator(inv)
+		},
+		func(
+			txMgr database.TransactionManager,
+			repo websitedomain.Repository,
+			teamPerm websitedomain.TeamPermissionReader,
+			inv websitedomain.WebsiteCacheInvalidator,
+		) *websitecmd.UpdateShare {
+			return websitecmd.NewUpdateShare(txMgr, repo, teamPerm).WithCacheInvalidator(inv)
+		},
 		websitecmd.NewAssignTeam,
 		websitequery.NewListWebsites,
 		func(

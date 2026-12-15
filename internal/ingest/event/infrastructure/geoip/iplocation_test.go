@@ -5,10 +5,15 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/alicebob/miniredis/v2"
+
+	"umami-go/shared/infrastructure/cache"
 )
 
 func TestIPLocationResolverLookupCacheAndSingleflight(t *testing.T) {
@@ -124,5 +129,51 @@ func TestIPLocationResolverSkipsNonPublicAndDegradesGracefully(t *testing.T) {
 	disabled := NewIPLocationResolver("", time.Second)
 	if got := disabled.Lookup(context.Background(), "8.8.8.8"); got.Country != "" {
 		t.Fatalf("disabled resolver must return empty geo, got %+v", got)
+	}
+}
+
+func TestIPLocationResolver_RedisSharedCacheHashedKey(t *testing.T) {
+	mr := miniredis.RunT(t)
+	store, err := cache.NewRedisStore("redis://"+mr.Addr()+"/0", "umami-geo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code": 200,
+			"data": map[string]any{
+				"alpha2_code": "CN",
+				"province":    "上海",
+				"city":        "上海",
+				"longitude":   "121.4737",
+				"latitude":    "31.2304",
+			},
+		})
+	}))
+	defer srv.Close()
+
+	nodeA := NewIPLocationResolver(srv.URL, time.Second).WithCacheStore(store)
+	nodeB := NewIPLocationResolver(srv.URL, time.Second).WithCacheStore(store)
+
+	locA := nodeA.Lookup(context.Background(), "114.114.114.114")
+	if locA.Country != "CN" || locA.City != "上海" {
+		t.Fatalf("unexpected nodeA geo result: %+v", locA)
+	}
+	// 节点 B 必须直接命中 Redis 共享缓存，上游总调用次数保持为 1。
+	locB := nodeB.Lookup(context.Background(), "114.114.114.114")
+	if locB.Country != "CN" || locB.City != "上海" || hits.Load() != 1 {
+		t.Fatalf("expected nodeB redis cache hit with 1 upstream call, got loc=%+v hits=%d", locB, hits.Load())
+	}
+
+	// 核验 Redis 中所有键名均不含明文客户端 IP（隐私红线）。
+	for _, k := range mr.Keys() {
+		if strings.Contains(k, "114.114.114.114") {
+			t.Fatalf("redis key must not contain plaintext client IP: %q", k)
+		}
 	}
 }

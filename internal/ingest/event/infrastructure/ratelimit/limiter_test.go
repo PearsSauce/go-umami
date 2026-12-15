@@ -5,7 +5,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/google/uuid"
+
+	"umami-go/shared/infrastructure/cache"
 )
 
 type atomicLimitSource struct {
@@ -71,5 +74,39 @@ func TestTokenBucketLimiter_QuotaRefillIsolationAndDynamicUpdate(t *testing.T) {
 	}
 	if ok, _ := limiter.Allow(siteB, 1, t2); ok {
 		t.Fatalf("expected 21st event after +20 raise denied")
+	}
+}
+
+func TestTokenBucketLimiter_RedisSharedAcrossInstancesAndFallback(t *testing.T) {
+	mr := miniredis.RunT(t)
+	store, err := cache.NewRedisStore("redis://"+mr.Addr()+"/0", "umami-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	src := &atomicLimitSource{}
+	src.limit.Store(3)
+
+	// 两个独立实例共享同一 Redis 配额。
+	nodeA := NewTokenBucketLimiter(src).WithCacheStore(store)
+	nodeB := NewTokenBucketLimiter(src).WithCacheStore(store)
+	siteID := uuid.New()
+	now := time.Date(2026, 4, 15, 14, 0, 0, 0, time.UTC)
+
+	if ok, _ := nodeA.Allow(siteID, 2, now); !ok {
+		t.Fatalf("nodeA expected 2 events allowed")
+	}
+	if ok, _ := nodeB.Allow(siteID, 1, now); !ok {
+		t.Fatalf("nodeB expected remaining 1 event allowed")
+	}
+	if ok, retry := nodeA.Allow(siteID, 1, now); ok || retry < 1 {
+		t.Fatalf("nodeA expected 4th cross-instance event denied, got ok=%v retry=%d", ok, retry)
+	}
+
+	// Redis 断开后自动平滑回落本地内存限流器，不阻断采集入口。
+	mr.Close()
+	if ok, _ := nodeA.Allow(siteID, 1, now); !ok {
+		t.Fatalf("nodeA expected transparent local fallback after redis outage")
 	}
 }

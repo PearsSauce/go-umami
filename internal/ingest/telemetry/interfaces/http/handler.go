@@ -16,16 +16,16 @@ import (
 	"umami-go/shared/infrastructure/http/response"
 )
 
-// Handler 注册泳道 3 公开错误采集端点 POST /api/error（64 KiB 硬限、内存令牌桶防风暴、无同步库写事务）。
+// Handler 注册泳道 3 公开错误采集端点 POST /api/error（64 KiB 硬限、内存/Redis 令牌桶防风暴、无同步库写事务）。
 type Handler struct {
 	sites   teledomain.WebsiteLookup
-	limiter *teledomain.TokenBucketLimiter
+	limiter teledomain.ErrorRateLimiter
 	spool   *teleworker.Spool
 }
 
 func NewHandler(
 	sites teledomain.WebsiteLookup,
-	limiter *teledomain.TokenBucketLimiter,
+	limiter teledomain.ErrorRateLimiter,
 	spool *teleworker.Spool,
 ) *Handler {
 	return &Handler{

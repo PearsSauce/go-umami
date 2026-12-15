@@ -472,6 +472,10 @@ async function main() {
     await waitFor("团队页加载完成", () =>
       client!.eval<boolean>(`document.body.innerText.includes("增长分析团队")`),
     );
+    await client.eval(`Array.from(document.querySelectorAll("button")).find((b) => (b.textContent || "").includes("增长分析团队"))?.click()`);
+    await waitFor("演示团队详情卡片头渲染完成", () =>
+      client!.eval<boolean>(`Array.from(document.querySelectorAll("h3")).some((h) => (h.textContent || "").includes("增长分析团队"))`),
+    );
     const teamHeaderFlexDir = await client.eval<string>(`(() => {
       const heading = Array.from(document.querySelectorAll("h3")).find((h) => (h.textContent || "").includes("增长分析团队"));
       const header = heading?.closest("[data-slot='card-header'], header, .card__header") || heading?.parentElement?.parentElement;

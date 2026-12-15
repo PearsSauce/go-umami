@@ -24,9 +24,10 @@ type UpdateWebsiteInput struct {
 
 // UpdateWebsite 在单条事务内校验写权限与领域判据并更新站点基础配置（规范 §4.3）。
 type UpdateWebsite struct {
-	txMgr    database.TransactionManager
-	repo     websitedomain.Repository
-	teamPerm websitedomain.TeamPermissionReader
+	txMgr       database.TransactionManager
+	repo        websitedomain.Repository
+	teamPerm    websitedomain.TeamPermissionReader
+	invalidator websitedomain.WebsiteCacheInvalidator
 }
 
 func NewUpdateWebsite(
@@ -35,6 +36,11 @@ func NewUpdateWebsite(
 	teamPerm websitedomain.TeamPermissionReader,
 ) *UpdateWebsite {
 	return &UpdateWebsite{txMgr: txMgr, repo: repo, teamPerm: teamPerm}
+}
+
+func (uc *UpdateWebsite) WithCacheInvalidator(inv websitedomain.WebsiteCacheInvalidator) *UpdateWebsite {
+	uc.invalidator = inv
+	return uc
 }
 
 func (uc *UpdateWebsite) Handle(ctx context.Context, in UpdateWebsiteInput) (websitedomain.Website, error) {
@@ -70,6 +76,9 @@ func (uc *UpdateWebsite) Handle(ctx context.Context, in UpdateWebsiteInput) (web
 	if err != nil {
 		return websitedomain.Website{}, fmt.Errorf("update website: %w", err)
 	}
+	if uc.invalidator != nil {
+		uc.invalidator.InvalidateWebsite(ctx, updated.ID, updated.ShareID)
+	}
 	return updated, nil
 }
 
@@ -81,9 +90,10 @@ type DeleteWebsiteInput struct {
 
 // DeleteWebsite 在单条事务内校验写权限并软删除站点，同时即时清空公开分享标识。
 type DeleteWebsite struct {
-	txMgr    database.TransactionManager
-	repo     websitedomain.Repository
-	teamPerm websitedomain.TeamPermissionReader
+	txMgr       database.TransactionManager
+	repo        websitedomain.Repository
+	teamPerm    websitedomain.TeamPermissionReader
+	invalidator websitedomain.WebsiteCacheInvalidator
 }
 
 func NewDeleteWebsite(
@@ -94,8 +104,14 @@ func NewDeleteWebsite(
 	return &DeleteWebsite{txMgr: txMgr, repo: repo, teamPerm: teamPerm}
 }
 
+func (uc *DeleteWebsite) WithCacheInvalidator(inv websitedomain.WebsiteCacheInvalidator) *DeleteWebsite {
+	uc.invalidator = inv
+	return uc
+}
+
 func (uc *DeleteWebsite) Handle(ctx context.Context, in DeleteWebsiteInput) error {
 	now := time.Now().UTC()
+	var prevShareID string
 	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		cur, err := uc.repo.FindByID(txCtx, in.WebsiteID)
 		if err != nil {
@@ -104,9 +120,13 @@ func (uc *DeleteWebsite) Handle(ctx context.Context, in DeleteWebsiteInput) erro
 		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, uc.teamPerm); err != nil {
 			return err
 		}
+		prevShareID = cur.ShareID
 		return uc.repo.SoftDelete(txCtx, in.WebsiteID, now)
 	}); err != nil {
 		return fmt.Errorf("delete website: %w", err)
+	}
+	if uc.invalidator != nil {
+		uc.invalidator.InvalidateWebsite(ctx, in.WebsiteID, prevShareID)
 	}
 	return nil
 }
@@ -119,10 +139,11 @@ type ResetWebsiteInput struct {
 
 // ResetWebsite 在事务内清空全部统计与遥测表并写入 reset_at，在事务提交后于事务外删除已失联的 BlobStore 大对象（规范 §4.3）。
 type ResetWebsite struct {
-	txMgr    database.TransactionManager
-	repo     websitedomain.Repository
-	teamPerm websitedomain.TeamPermissionReader
-	purger   websitedomain.WebsiteDataPurger
+	txMgr       database.TransactionManager
+	repo        websitedomain.Repository
+	teamPerm    websitedomain.TeamPermissionReader
+	purger      websitedomain.WebsiteDataPurger
+	invalidator websitedomain.WebsiteCacheInvalidator
 }
 
 func NewResetWebsite(
@@ -137,6 +158,11 @@ func NewResetWebsite(
 		teamPerm: teamPerm,
 		purger:   purger,
 	}
+}
+
+func (uc *ResetWebsite) WithCacheInvalidator(inv websitedomain.WebsiteCacheInvalidator) *ResetWebsite {
+	uc.invalidator = inv
+	return uc
 }
 
 func (uc *ResetWebsite) Handle(ctx context.Context, in ResetWebsiteInput) (websitedomain.Website, error) {
@@ -165,11 +191,14 @@ func (uc *ResetWebsite) Handle(ctx context.Context, in ResetWebsiteInput) (websi
 		return websitedomain.Website{}, fmt.Errorf("reset website: %w", err)
 	}
 
-	// BlobStore 物理删除严格在数据库事务提交后执行，避免长事务与不可回滚的外部 I/O 混写。
+	// BlobStore 物理删除与共享缓存失效均严格在数据库事务提交后执行（规范 §4.3 & §4.4）。
 	if uc.purger != nil && len(orphanBlobs) > 0 {
 		if err := uc.purger.DeleteWebsiteBlobs(ctx, orphanBlobs); err != nil {
 			slog.Warn("delete website blobs after reset failed", "website_id", in.WebsiteID.String(), "count", len(orphanBlobs), "error", err)
 		}
+	}
+	if uc.invalidator != nil {
+		uc.invalidator.InvalidateWebsite(ctx, updated.ID, updated.ShareID)
 	}
 	return updated, nil
 }

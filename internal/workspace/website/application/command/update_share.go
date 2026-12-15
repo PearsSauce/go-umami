@@ -22,9 +22,10 @@ type UpdateShareInput struct {
 
 // UpdateShare 在单条事务内开启（生成随机 share_id）或关闭（清空 share_id）站点公开分享。
 type UpdateShare struct {
-	txMgr    database.TransactionManager
-	repo     websitedomain.Repository
-	teamPerm websitedomain.TeamPermissionReader
+	txMgr       database.TransactionManager
+	repo        websitedomain.Repository
+	teamPerm    websitedomain.TeamPermissionReader
+	invalidator websitedomain.WebsiteCacheInvalidator
 }
 
 func NewUpdateShare(
@@ -35,9 +36,15 @@ func NewUpdateShare(
 	return &UpdateShare{txMgr: txMgr, repo: repo, teamPerm: teamPerm}
 }
 
+func (uc *UpdateShare) WithCacheInvalidator(inv websitedomain.WebsiteCacheInvalidator) *UpdateShare {
+	uc.invalidator = inv
+	return uc
+}
+
 func (uc *UpdateShare) Handle(ctx context.Context, in UpdateShareInput) (websitedomain.Website, error) {
 	now := time.Now().UTC()
 	var updated websitedomain.Website
+	var prevShareID string
 	err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		cur, err := uc.repo.FindByID(txCtx, in.WebsiteID)
 		if err != nil {
@@ -46,6 +53,7 @@ func (uc *UpdateShare) Handle(ctx context.Context, in UpdateShareInput) (website
 		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, uc.teamPerm); err != nil {
 			return err
 		}
+		prevShareID = cur.ShareID
 		nextShare := ""
 		if in.Enabled {
 			if cur.ShareID != "" {
@@ -63,6 +71,9 @@ func (uc *UpdateShare) Handle(ctx context.Context, in UpdateShareInput) (website
 	})
 	if err != nil {
 		return websitedomain.Website{}, fmt.Errorf("update website share: %w", err)
+	}
+	if uc.invalidator != nil {
+		uc.invalidator.InvalidateWebsite(ctx, updated.ID, prevShareID, updated.ShareID)
 	}
 	return updated, nil
 }
