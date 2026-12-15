@@ -56,6 +56,7 @@ export interface VisitorGeoMapProps {
   defaultMode?: GeoMapMode;
   storageKey?: string;
   titlePrefix?: string;
+  embedded?: boolean;
   onSelectCountry: (countryCode: string) => void;
   onSelectRegion?: (region: string) => void;
   onSelectCity?: (city: string) => void;
@@ -1050,6 +1051,7 @@ export function VisitorGeoMap({
   defaultMode = "world-2d",
   storageKey = MAP_MODE_STORAGE_KEY,
   titlePrefix = "",
+  embedded = false,
   onSelectCountry,
   onSelectRegion,
   onSelectCity,
@@ -1435,126 +1437,14 @@ export function VisitorGeoMap({
   const chinaSharePct = totalVisitors > 0 ? (chinaVisitors / totalVisitors) * 100 : 0;
   const activeCountryName = activeUpper ? (lookupCountryByAlpha2(activeUpper)?.name ?? activeUpper) : "";
 
-  return (
-    <Widget>
-      <Widget.Header className="flex-wrap gap-2 py-2.5">
-        <div className="flex flex-wrap items-center gap-2">
-          {mapMode === "china-2d" ? (
-            <>
-              <Widget.Title>{titlePrefix ? `中国${titlePrefix}访客分布` : "中国访客分布"}</Widget.Title>
-              <Chip size="sm" variant="soft" color={chinaVisitors > 0 ? "accent" : "default"}>
-                <Chip.Label className="tabular-nums">
-                  {formatExactNumber(chinaVisitors)} 访客
-                  {chinaVisitors > 0 ? ` · ${formatPercent(chinaSharePct, 1)}` : ""}
-                </Chip.Label>
-              </Chip>
-              <Chip size="sm" variant="soft" color={activeProvinceCount > 0 ? "success" : "default"}>
-                <Chip.Label className="tabular-nums">
-                  {activeProvinceCount > 0
-                    ? `${activeProvinceCount} 个省/直辖市有访客`
-                    : `${chinaBundle?.regionCount ?? 34} 个省级行政区`}
-                </Chip.Label>
-              </Chip>
-              {chinaLoading && <Spinner size="sm" color="accent" aria-label="加载中国省级地图" />}
-              {activeRegion && (
-                <Chip size="sm" variant="soft" color="warning">
-                  <Chip.Label>已筛选：{activeRegion}</Chip.Label>
-                </Chip>
-              )}
-            </>
-          ) : (
-            <>
-              <Widget.Title>
-                {mapMode === "world-3d"
-                  ? titlePrefix
-                    ? `${titlePrefix}访客 3D 航线地球`
-                    : "全球访客 3D 地球"
-                  : titlePrefix
-                    ? `${titlePrefix}访客分布`
-                    : "全球访客分布"}
-              </Widget.Title>
-              <Chip size="sm" variant="soft" color={countryPoints.length > 0 ? "accent" : "default"}>
-                <Chip.Label className="tabular-nums">
-                  {countryPoints.length > 0
-                    ? `${countryPoints.length} 个国家/地区有访客`
-                    : "暂无定位访客"}
-                </Chip.Label>
-              </Chip>
-              {renderFlightArcs && (
-                <Chip size="sm" variant="soft" color="warning">
-                  <Chip.Label className="tabular-nums">{flightArcs.length} 条流量飞线</Chip.Label>
-                </Chip>
-              )}
-              {activeUpper && (
-                <Chip size="sm" variant="soft" color="warning">
-                  <Chip.Label>已筛选：{activeCountryName}</Chip.Label>
-                </Chip>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Widget.Legend className="hidden lg:flex">
-            <Widget.LegendItem color="#c7d9fd">低</Widget.LegendItem>
-            <Widget.LegendItem color="#6b9cf8">中</Widget.LegendItem>
-            <Widget.LegendItem color="#2563eb">高</Widget.LegendItem>
-            {renderFlightArcs && <Widget.LegendItem color="#ea580c">流量飞线</Widget.LegendItem>}
-          </Widget.Legend>
-
-          {mapMode === "china-2d" && (
-            <ToggleButton
-              size="sm"
-              aria-label="开关省级名称标注"
-              isSelected={showProvinceLabels}
-              onChange={setShowProvinceLabels}
-            >
-              省名
-            </ToggleButton>
-          )}
-
-          {mapMode === "world-3d" && flightArcs.length > 0 && (
-            <ToggleButton
-              size="sm"
-              aria-label="开关 3D 访客飞线"
-              isSelected={showFlightPaths}
-              onChange={(selected) => {
-                setShowFlightPaths(selected);
-                if (!selected) setHoveredArc(null);
-              }}
-            >
-              飞线
-            </ToggleButton>
-          )}
-
-          <ToggleButtonGroup
-            aria-label="切换地图视图模式"
-            size="sm"
-            selectionMode="single"
-            disallowEmptySelection
-            selectedKeys={new Set([mapMode])}
-            onSelectionChange={(keys) => {
-              const next = [...keys][0];
-              if (next === "world-2d" || next === "china-2d" || next === "world-3d") {
-                handleChangeMapMode(next);
-              }
-            }}
-          >
-            <ToggleButton id="world-2d">2D 世界</ToggleButton>
-            <ToggleButton id="china-2d">2D 中国</ToggleButton>
-            <ToggleButton id="world-3d">3D 地球</ToggleButton>
-          </ToggleButtonGroup>
-        </div>
-      </Widget.Header>
-
-      <Widget.Content style={{ padding: 0 }}>
-        <div
-          className={`relative h-[440px] w-full sm:h-[470px] ${
-            mapMode === "world-3d"
-              ? "bg-[radial-gradient(ellipse_at_center,#ffffff_0%,#f1f5f9_70%,#e2e8f0_100%)] dark:bg-[radial-gradient(ellipse_at_center,#101d35_0%,#090f1d_65%,#050811_100%)]"
-              : ""
-          }`}
-        >
+  const mapCanvas = (
+    <div
+      className={`relative w-full ${embedded ? "h-[330px] overflow-hidden rounded-xl" : "h-[440px] sm:h-[470px]"} ${
+        mapMode === "world-3d"
+          ? "bg-[radial-gradient(ellipse_at_center,#ffffff_0%,#f1f5f9_70%,#e2e8f0_100%)] dark:bg-[radial-gradient(ellipse_at_center,#101d35_0%,#090f1d_65%,#050811_100%)]"
+          : ""
+      }`}
+    >
           <GeoMap
             aria-label={
               mapMode === "china-2d"
@@ -1773,7 +1663,143 @@ export function VisitorGeoMap({
             </Surface>
           </div>
         </div>
-      </Widget.Content>
+  );
+
+  const controlsBar = (
+    <div className="flex flex-wrap items-center gap-2">
+      {!embedded && (
+        <Widget.Legend className="hidden lg:flex">
+          <Widget.LegendItem color="#c7d9fd">低</Widget.LegendItem>
+          <Widget.LegendItem color="#6b9cf8">中</Widget.LegendItem>
+          <Widget.LegendItem color="#2563eb">高</Widget.LegendItem>
+          {renderFlightArcs && <Widget.LegendItem color="#ea580c">流量飞线</Widget.LegendItem>}
+        </Widget.Legend>
+      )}
+
+      {mapMode === "china-2d" && (
+        <ToggleButton
+          size="sm"
+          aria-label="开关省级名称标注"
+          isSelected={showProvinceLabels}
+          onChange={setShowProvinceLabels}
+        >
+          省名
+        </ToggleButton>
+      )}
+
+      {mapMode === "world-3d" && flightArcs.length > 0 && (
+        <ToggleButton
+          size="sm"
+          aria-label="开关 3D 访客飞线"
+          isSelected={showFlightPaths}
+          onChange={(selected) => {
+            setShowFlightPaths(selected);
+            if (!selected) setHoveredArc(null);
+          }}
+        >
+          飞线
+        </ToggleButton>
+      )}
+
+      <ToggleButtonGroup
+        aria-label="切换地图视图模式"
+        size="sm"
+        selectionMode="single"
+        disallowEmptySelection
+        selectedKeys={new Set([mapMode])}
+        onSelectionChange={(keys) => {
+          const next = [...keys][0];
+          if (next === "world-2d" || next === "china-2d" || next === "world-3d") {
+            handleChangeMapMode(next);
+          }
+        }}
+      >
+        <ToggleButton id="world-2d">2D 世界</ToggleButton>
+        <ToggleButton id="china-2d">2D 中国</ToggleButton>
+        <ToggleButton id="world-3d">3D 地球</ToggleButton>
+      </ToggleButtonGroup>
+    </div>
+  );
+
+  const summaryChips = (
+    <div className="flex flex-wrap items-center gap-2">
+      {mapMode === "china-2d" ? (
+        <>
+          {!embedded && <Widget.Title>{titlePrefix ? `中国${titlePrefix}访客分布` : "中国访客分布"}</Widget.Title>}
+          <Chip size="sm" variant="soft" color={chinaVisitors > 0 ? "accent" : "default"}>
+            <Chip.Label className="tabular-nums">
+              {formatExactNumber(chinaVisitors)} 访客
+              {chinaVisitors > 0 ? ` · ${formatPercent(chinaSharePct, 1)}` : ""}
+            </Chip.Label>
+          </Chip>
+          <Chip size="sm" variant="soft" color={activeProvinceCount > 0 ? "success" : "default"}>
+            <Chip.Label className="tabular-nums">
+              {activeProvinceCount > 0
+                ? `${activeProvinceCount} 个省/直辖市有访客`
+                : `${chinaBundle?.regionCount ?? 34} 个省级行政区`}
+            </Chip.Label>
+          </Chip>
+          {chinaLoading && <Spinner size="sm" color="accent" aria-label="加载中国省级地图" />}
+          {activeRegion && (
+            <Chip size="sm" variant="soft" color="warning">
+              <Chip.Label>已筛选：{activeRegion}</Chip.Label>
+            </Chip>
+          )}
+        </>
+      ) : (
+        <>
+          {!embedded && (
+            <Widget.Title>
+              {mapMode === "world-3d"
+                ? titlePrefix
+                  ? `${titlePrefix}访客 3D 航线地球`
+                  : "全球访客 3D 地球"
+                : titlePrefix
+                  ? `${titlePrefix}访客分布`
+                  : "全球访客分布"}
+            </Widget.Title>
+          )}
+          <Chip size="sm" variant="soft" color={countryPoints.length > 0 ? "accent" : "default"}>
+            <Chip.Label className="tabular-nums">
+              {countryPoints.length > 0
+                ? `${countryPoints.length} 个国家/地区有访客`
+                : "暂无定位访客"}
+            </Chip.Label>
+          </Chip>
+          {renderFlightArcs && (
+            <Chip size="sm" variant="soft" color="warning">
+              <Chip.Label className="tabular-nums">{flightArcs.length} 条流量飞线</Chip.Label>
+            </Chip>
+          )}
+          {activeUpper && (
+            <Chip size="sm" variant="soft" color="warning">
+              <Chip.Label>已筛选：{activeCountryName}</Chip.Label>
+            </Chip>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  if (embedded) {
+    return (
+      <div className="flex flex-col gap-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {summaryChips}
+          {controlsBar}
+        </div>
+        {mapCanvas}
+      </div>
+    );
+  }
+
+  return (
+    <Widget>
+      <Widget.Header className="flex-wrap gap-2 py-2.5">
+        {summaryChips}
+        {controlsBar}
+      </Widget.Header>
+      <Widget.Content style={{ padding: 0 }}>{mapCanvas}</Widget.Content>
     </Widget>
   );
 }

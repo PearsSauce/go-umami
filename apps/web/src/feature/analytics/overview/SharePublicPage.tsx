@@ -29,6 +29,7 @@ import {
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
 import { CloseIcon, GlobeIcon, MoonIcon, RefreshIcon, SunIcon, UmamiLogoIcon } from "../../../shared/icons";
+import { MapSkeleton, PageViewSkeleton } from "../../../shared/PageSkeletons";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
 
 const VisitorGeoMap = lazy(() =>
@@ -206,14 +207,7 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
             </Card.Content>
           </Card>
         ) : !data && loading ? (
-          <Card>
-            <Card.Content>
-              <EmptyState className="flex flex-col items-center justify-center gap-3 py-16 text-sm text-muted">
-                <Spinner size="md" color="accent" aria-label="加载公开统计视图" />
-                <span>正在加载公开统计视图...</span>
-              </EmptyState>
-            </Card.Content>
-          </Card>
+          <PageViewSkeleton />
         ) : data ? (
           <>
             <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -489,18 +483,7 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
               </Card>
             </div>
 
-            <Suspense
-              fallback={
-                <Card>
-                  <Card.Content>
-                    <EmptyState className="flex h-[340px] flex-col items-center justify-center gap-2.5 text-xs text-muted">
-                      <Spinner size="md" color="accent" aria-label="加载全球访客地图" />
-                      <span>正在加载访客地理分布地图...</span>
-                    </EmptyState>
-                  </Card.Content>
-                </Card>
-              }
-            >
+            <Suspense fallback={<MapSkeleton />}>
               <VisitorGeoMap
                 items={countries}
                 regionItems={regions}

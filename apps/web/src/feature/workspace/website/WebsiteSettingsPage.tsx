@@ -1,22 +1,88 @@
 import { CodeBlock } from "@heroui-pro/react/code-block";
-import { Alert, Button, Card, Chip, Link, Separator, Spinner, Surface, Switch, toast } from "@heroui/react";
-import { useState } from "react";
+import {
+  Alert,
+  AlertDialog,
+  Button,
+  Card,
+  Chip,
+  Form,
+  Input,
+  Label,
+  Link,
+  ListBox,
+  Select,
+  Separator,
+  Spinner,
+  Surface,
+  Switch,
+  TextField,
+  toast,
+} from "@heroui/react";
+import { type FormEvent, useEffect, useMemo, useState } from "react";
 
-import { sendLiveBeaconEvent, updateWebsiteShare, type WebsiteItem } from "../../../shared/apiClient";
+import {
+  deleteWebsite,
+  sendLiveBeaconEvent,
+  type SystemRole,
+  updateWebsite,
+  updateWebsiteShare,
+  type WebsiteItem,
+} from "../../../shared/apiClient";
 import { copyToClipboard } from "../../../shared/clipboard";
-import { CopyIcon } from "../../../shared/icons";
+import { TIMEZONE_OPTIONS } from "../../../shared/dateRange";
+import { CopyIcon, TrashIcon } from "../../../shared/icons";
 
 export interface WebsiteSettingsPageProps {
   token: string;
+  userRole: SystemRole;
   website: WebsiteItem;
   onWebsiteUpdated: (updated: WebsiteItem) => void;
+  onWebsiteDeleted: (websiteId: string) => void;
 }
 
-export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: WebsiteSettingsPageProps) {
+export function WebsiteSettingsPage({
+  token,
+  userRole,
+  website,
+  onWebsiteUpdated,
+  onWebsiteDeleted,
+}: WebsiteSettingsPageProps) {
+  const [name, setName] = useState(website.Name);
+  const [domain, setDomain] = useState(website.Domain);
+  const [reportTimezone, setReportTimezone] = useState(website.ReportTimezone || "UTC");
+  const [savingInfo, setSavingInfo] = useState(false);
+
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const canWrite = userRole !== "view-only";
+
+  useEffect(() => {
+    setName(website.Name);
+    setDomain(website.Domain);
+    setReportTimezone(website.ReportTimezone || "UTC");
+    setDeleteConfirmText("");
+    setError(null);
+  }, [website.ID, website.Name, website.Domain, website.ReportTimezone]);
+
+  const timezoneChoices = useMemo(() => {
+    const current = website.ReportTimezone || "UTC";
+    if (TIMEZONE_OPTIONS.some((tz) => tz.id === current)) {
+      return TIMEZONE_OPTIONS;
+    }
+    return [{ id: current, label: current }, ...TIMEZONE_OPTIONS];
+  }, [website.ReportTimezone]);
+
+  const normalizedDomain = domain.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  const hasInfoChanges =
+    name.trim() !== website.Name ||
+    normalizedDomain !== website.Domain ||
+    reportTimezone !== (website.ReportTimezone || "UTC");
 
   const origin = window.location.origin;
   const baseScript = `<script defer src="${origin}/script.js" data-website-id="${website.ID}"></script>`;
@@ -31,7 +97,32 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
     }
   };
 
+  const handleSaveInfo = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!canWrite) return;
+    if (!name.trim() || !normalizedDomain) {
+      setError("请填写有效的网站名称与域名");
+      return;
+    }
+    setSavingInfo(true);
+    setError(null);
+    try {
+      const updated = await updateWebsite(token, website.ID, {
+        name: name.trim(),
+        domain: normalizedDomain,
+        report_timezone: reportTimezone,
+      });
+      onWebsiteUpdated(updated);
+      toast.success("网站基本信息已保存");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存网站基本信息失败");
+    } finally {
+      setSavingInfo(false);
+    }
+  };
+
   const handleToggleShare = async (nextEnabled: boolean) => {
+    if (!canWrite) return;
     setShareBusy(true);
     setError(null);
     try {
@@ -60,6 +151,22 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!canWrite || deleteConfirmText.trim() !== website.Name) return;
+    setDeleteBusy(true);
+    setError(null);
+    try {
+      await deleteWebsite(token, website.ID);
+      setDeleteOpen(false);
+      toast.success(`已删除网站「${website.Name}」`);
+      onWebsiteDeleted(website.ID);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "删除网站失败");
+    } finally {
+      setDeleteBusy(false);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -81,22 +188,89 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
       <Card>
         <Card.Header>
           <Card.Title className="text-base">基本信息</Card.Title>
+          <Card.Description>
+            修改网站名称、主域名或主报表时区；主报表时区决定自然日精确 UV 位图边界
+          </Card.Description>
         </Card.Header>
         <Card.Content className="flex flex-col gap-4">
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <div className="text-xs text-muted">网站名称</div>
-              <div className="mt-1 text-sm font-medium text-foreground">{website.Name}</div>
+          <Form onSubmit={(e) => void handleSaveInfo(e)} className="flex flex-col gap-4">
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+              <TextField
+                fullWidth
+                variant="secondary"
+                value={name}
+                onChange={setName}
+                isRequired
+                isDisabled={!canWrite || savingInfo}
+              >
+                <Label>网站名称</Label>
+                <Input placeholder="例如：官方网站" />
+              </TextField>
+
+              <TextField
+                fullWidth
+                variant="secondary"
+                value={domain}
+                onChange={setDomain}
+                isRequired
+                isDisabled={!canWrite || savingInfo}
+              >
+                <Label>主域名</Label>
+                <Input placeholder="例如：example.com" />
+              </TextField>
+
+              <Select
+                fullWidth
+                variant="secondary"
+                value={reportTimezone}
+                onChange={(k) => k != null && setReportTimezone(String(k))}
+                isDisabled={!canWrite || savingInfo}
+              >
+                <Label>主报表时区</Label>
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    {timezoneChoices.map((tz) => (
+                      <ListBox.Item key={tz.id} id={tz.id} textValue={tz.label}>
+                        {tz.label}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
             </div>
-            <div>
-              <div className="text-xs text-muted">主域名</div>
-              <div className="mt-1 text-sm font-medium text-foreground">{website.Domain}</div>
-            </div>
-            <div>
-              <div className="text-xs text-muted">报表时区</div>
-              <div className="mt-1 text-sm font-medium text-foreground">{website.ReportTimezone || "UTC"}</div>
-            </div>
-          </div>
+
+            {canWrite && (
+              <div className="flex items-center justify-end gap-2">
+                {hasInfoChanges && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={savingInfo}
+                    onPress={() => {
+                      setName(website.Name);
+                      setDomain(website.Domain);
+                      setReportTimezone(website.ReportTimezone || "UTC");
+                    }}
+                  >
+                    还原
+                  </Button>
+                )}
+                <Button type="submit" size="sm" variant="primary" isDisabled={!hasInfoChanges || savingInfo}>
+                  {savingInfo && <Spinner size="sm" color="current" />}
+                  <span>{savingInfo ? "保存中..." : "保存修改"}</span>
+                </Button>
+              </div>
+            )}
+          </Form>
+
+          <Separator />
+
           <Surface variant="secondary" className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-4 py-2.5">
             <div>
               <span className="text-xs text-muted">Website ID：</span>
@@ -162,7 +336,7 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
             </div>
             <Switch
               isSelected={Boolean(website.ShareID)}
-              isDisabled={shareBusy}
+              isDisabled={!canWrite || shareBusy}
               onChange={(selected) => void handleToggleShare(selected)}
               aria-label="公开分享开关"
             >
@@ -188,6 +362,90 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
           )}
         </Card.Content>
       </Card>
+
+      {canWrite && (
+        <Card className="border border-danger/25">
+          <Card.Header>
+            <Card.Title className="text-base text-danger">危险操作</Card.Title>
+            <Card.Description>此区域操作不可逆，执行前请仔细核对目标网站信息</Card.Description>
+          </Card.Header>
+          <Card.Content>
+            <Surface
+              variant="secondary"
+              className="flex flex-col gap-3 rounded-xl px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="min-w-0">
+                <div className="text-sm font-medium text-foreground">删除当前网站</div>
+                <p className="mt-0.5 text-xs leading-relaxed text-muted">
+                  删除后将立即撤销公开分享链接、停止在控制台展示并拒绝后续新事件写入，无法通过界面直接恢复。
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="danger-soft"
+                className="shrink-0 self-start sm:self-center"
+                onPress={() => {
+                  setDeleteConfirmText("");
+                  setDeleteOpen(true);
+                }}
+              >
+                <TrashIcon className="h-3.5 w-3.5" />
+                <span>删除网站</span>
+              </Button>
+            </Surface>
+          </Card.Content>
+        </Card>
+      )}
+
+      <AlertDialog.Backdrop
+        isOpen={deleteOpen}
+        onOpenChange={(open) => {
+          if (!open && !deleteBusy) {
+            setDeleteOpen(false);
+          }
+        }}
+        isDismissable={!deleteBusy}
+        isKeyboardDismissDisabled={deleteBusy}
+      >
+        <AlertDialog.Container size="sm">
+          <AlertDialog.Dialog>
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="danger" />
+              <AlertDialog.Heading>确认删除网站</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body className="flex flex-col gap-3">
+              <p className="text-xs leading-relaxed text-muted">
+                即将删除网站 <strong className="text-foreground">{website.Name}</strong>（{website.Domain}
+                ）。请输入完整网站名称以确认操作。
+              </p>
+              <TextField
+                fullWidth
+                variant="secondary"
+                value={deleteConfirmText}
+                onChange={setDeleteConfirmText}
+                isDisabled={deleteBusy}
+              >
+                <Label>输入网站名称：{website.Name}</Label>
+                <Input placeholder={website.Name} />
+              </TextField>
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button size="sm" variant="tertiary" isDisabled={deleteBusy} onPress={() => setDeleteOpen(false)}>
+                取消
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                isDisabled={deleteBusy || deleteConfirmText.trim() !== website.Name}
+                onPress={() => void handleConfirmDelete()}
+              >
+                {deleteBusy && <Spinner size="sm" color="current" />}
+                <span>{deleteBusy ? "删除中..." : "确认删除"}</span>
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
     </div>
   );
 }

@@ -6,7 +6,6 @@ import {
   EmptyState,
   ProgressBar,
   SearchField,
-  Spinner,
   Table,
   ToggleButton,
   ToggleButtonGroup,
@@ -33,6 +32,7 @@ import {
 } from "../../../shared/dateRange";
 import { DateRangeSelector } from "../../../shared/DateRangeSelector";
 import { CloseIcon, DownloadIcon } from "../../../shared/icons";
+import { TableRowsSkeleton } from "../../../shared/PageSkeletons";
 import { PaginationBar } from "../../../shared/PaginationBar";
 import { formatGeoLocation, SessionJourneyDrawer } from "./SessionJourneyDrawer";
 
@@ -296,14 +296,7 @@ export function EventsPage({
       </div>
 
       {loading && events.length === 0 ? (
-        <Card>
-          <Card.Content>
-            <EmptyState className="flex flex-col items-center justify-center gap-2.5 py-14 text-xs text-muted">
-              <Spinner size="md" color="accent" aria-label="加载事件流水" />
-              <span>正在加载事件流水...</span>
-            </EmptyState>
-          </Card.Content>
-        </Card>
+        <TableRowsSkeleton rows={7} columns={7} />
       ) : events.length === 0 ? (
         <Card>
           <Card.Content>

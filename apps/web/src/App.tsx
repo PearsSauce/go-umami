@@ -1,4 +1,4 @@
-import { Card, EmptyState, Spinner, Toast, toast } from "@heroui/react";
+import { Card, EmptyState, Toast, toast } from "@heroui/react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -16,6 +16,7 @@ import {
 } from "./shared/apiClient";
 import type { AppRoute, WebsiteSubTab } from "./shared/AppShell";
 import { buildDateWindow, type CustomDateRange, type DateRangePreset } from "./shared/dateRange";
+import { PageViewSkeleton } from "./shared/PageSkeletons";
 
 // 壳层与所有业务页面按路由延迟拆包，确保首屏入口远低于 150 KB gz 门禁。
 const AppShell = lazy(() => import("./shared/AppShell").then((m) => ({ default: m.AppShell })));
@@ -176,9 +177,8 @@ function hasDeepLinkTarget(route: AppRoute): boolean {
 
 function PageFallback() {
   return (
-    <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 py-16 text-sm text-muted">
-      <Spinner size="md" color="accent" aria-label="页面加载中" />
-      <span>正在加载视图...</span>
+    <div className="mx-auto w-full max-w-[1200px] py-2">
+      <PageViewSkeleton />
     </div>
   );
 }
@@ -440,7 +440,7 @@ export function App() {
 
     if (bootstrapping) {
       return (
-        <div className="flex min-h-screen items-center justify-center bg-background text-foreground">
+        <div className="min-h-screen bg-background px-6 py-10 text-foreground">
           <PageFallback />
         </div>
       );
@@ -464,18 +464,14 @@ export function App() {
       if (route.section === "websites" && route.websiteId) {
         const site = websites.find((w) => w.ID === route.websiteId);
         if (!site) {
+          if (websites.length === 0) {
+            return <PageViewSkeleton />;
+          }
           return (
             <Card>
               <Card.Content>
                 <EmptyState className="flex flex-col items-center justify-center gap-3 py-16 text-center text-sm text-muted">
-                  {websites.length === 0 ? (
-                    <>
-                      <Spinner size="md" color="accent" aria-label="正在加载网站数据" />
-                      <span>正在加载网站数据...</span>
-                    </>
-                  ) : (
-                    <span>未找到该网站或暂无访问权限</span>
-                  )}
+                  <span>未找到该网站或暂无访问权限</span>
                 </EmptyState>
               </Card.Content>
             </Card>
@@ -532,10 +528,19 @@ export function App() {
             return (
               <WebsiteSettingsPage
                 token={session.token}
+                userRole={session.role}
                 website={site}
                 onWebsiteUpdated={(updated) =>
                   setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)))
                 }
+                onWebsiteDeleted={(deletedId) => {
+                  setWebsites((prev) => {
+                    const remaining = prev.filter((w) => w.ID !== deletedId);
+                    setActiveSiteId((cur) => (cur === deletedId ? (remaining[0]?.ID ?? "") : cur));
+                    return remaining;
+                  });
+                  navigate({ section: "websites" });
+                }}
               />
             );
           default:
@@ -585,9 +590,14 @@ export function App() {
               websites={websites}
               selectedWebsiteId={currentWebsite?.ID ?? ""}
               onSelectWebsite={setActiveSiteId}
+              datePreset={datePreset}
+              onDatePresetChange={setDatePreset}
+              customDateRange={customDateRange}
+              onCustomDateRangeChange={setCustomDateRange}
               startAt={windowBounds.startAt}
               endAt={windowBounds.endAt}
               timezone={timezone}
+              onOpenReports={(websiteId) => navigate({ section: "websites", websiteId, websiteTab: "reports" })}
             />
           );
         case "teams":
@@ -616,6 +626,9 @@ export function App() {
               userRole={session.role}
               websites={websites}
               onRefresh={refreshWebsitesOnly}
+              onWebsiteUpdated={(updated) =>
+                setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)))
+              }
               onOpenWebsite={(websiteId, tab = "overview") =>
                 navigate({ section: "websites", websiteId, websiteTab: tab })
               }

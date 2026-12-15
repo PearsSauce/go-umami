@@ -1,4 +1,7 @@
+import { AreaChart } from "@heroui-pro/react/area-chart";
 import { CodeBlock } from "@heroui-pro/react/code-block";
+import { KPI } from "@heroui-pro/react/kpi";
+import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
   Alert,
   Button,
@@ -13,29 +16,96 @@ import {
   Modal,
   SearchField,
   Select,
+  Skeleton,
   Spinner,
   Surface,
   Table,
   TextField,
   Tooltip,
+  toast,
 } from "@heroui/react";
-import { type FormEvent, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 
-import { createWebsite, type SystemRole, type WebsiteItem } from "../../../shared/apiClient";
-import { TIMEZONE_OPTIONS } from "../../../shared/dateRange";
-import { CodeIcon, GlobeIcon, PlusIcon, SettingsIcon } from "../../../shared/icons";
+import {
+  createWebsite,
+  fetchActiveVisitors,
+  fetchOverviewStats,
+  fetchOverviewTimeSeries,
+  type SystemRole,
+  updateWebsite,
+  type WebsiteItem,
+} from "../../../shared/apiClient";
+import {
+  buildDateWindow,
+  formatExactNumber,
+  formatShortNumber,
+  TIMEZONE_OPTIONS,
+} from "../../../shared/dateRange";
+import { CodeIcon, EditIcon, GlobeIcon, PlusIcon, SettingsIcon } from "../../../shared/icons";
 
 export interface WebsitesPageProps {
   token: string;
   userRole: SystemRole;
   websites: WebsiteItem[];
   onRefresh: () => Promise<void>;
+  onWebsiteUpdated: (updated: WebsiteItem) => void;
   onOpenWebsite: (websiteId: string, tab?: "overview" | "settings") => void;
 }
 
-export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsite }: WebsitesPageProps) {
+interface WebsiteMicroStat {
+  loading: boolean;
+  visitors: number;
+  pageviews: number;
+  active: number;
+  series: Record<string, string | number>[];
+}
+
+function SiteSparkline({ data, siteId }: { data: Record<string, string | number>[]; siteId: string }) {
+  const uid = useId().replace(/:/g, "");
+  const gradId = `spark-${uid}-${siteId.slice(0, 6)}`;
+  const hasTraffic = data.some((pt) => Number(pt.visitors ?? 0) > 0);
+  if (data.length === 0 || !hasTraffic) {
+    return <span className="text-[11px] text-muted">近 7 天无趋势</span>;
+  }
+  return (
+    <div className="w-[116px]">
+      <AreaChart
+        aria-label="近 7 天访客趋势迷你图"
+        data={data}
+        width={116}
+        height={34}
+        margin={{ top: 4, right: 2, bottom: 2, left: 2 }}
+      >
+        <defs>
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--umami-chart-uv)" stopOpacity={0.35} />
+            <stop offset="100%" stopColor="var(--umami-chart-uv)" stopOpacity={0.02} />
+          </linearGradient>
+        </defs>
+        <AreaChart.Area
+          type="monotone"
+          dataKey="visitors"
+          stroke="var(--umami-chart-uv)"
+          fill={`url(#${gradId})`}
+          strokeWidth={1.75}
+          isAnimationActive={false}
+        />
+      </AreaChart>
+    </div>
+  );
+}
+
+export function WebsitesPage({
+  token,
+  userRole,
+  websites,
+  onRefresh,
+  onWebsiteUpdated,
+  onOpenWebsite,
+}: WebsitesPageProps) {
   const [query, setQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
+  const [editingSite, setEditingSite] = useState<WebsiteItem | null>(null);
   const [codeModalSite, setCodeModalSite] = useState<WebsiteItem | null>(null);
 
   const [name, setName] = useState("");
@@ -43,6 +113,8 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
   const [timezone, setTimezone] = useState("Asia/Shanghai");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [microStats, setMicroStats] = useState<Record<string, WebsiteMicroStat>>({});
 
   const canWrite = userRole !== "view-only";
 
@@ -54,26 +126,148 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
     );
   }, [websites, query]);
 
-  const handleCreate = async (e: FormEvent) => {
+  // 并发受控拉取各站点近 7 天访客/浏览量微统计、实时在线与迷你趋势，列表首屏立即渲染骨架占位。
+  const siteSignature = useMemo(
+    () => websites.slice(0, 24).map((w) => `${w.ID}:${w.ReportTimezone || "UTC"}`).join("|"),
+    [websites],
+  );
+
+  useEffect(() => {
+    const targets = websites.slice(0, 24);
+    if (targets.length === 0) {
+      setMicroStats({});
+      return;
+    }
+
+    let cancelled = false;
+    setMicroStats((prev) => {
+      const next: Record<string, WebsiteMicroStat> = {};
+      for (const site of targets) {
+        next[site.ID] = prev[site.ID] ?? {
+          loading: true,
+          visitors: 0,
+          pageviews: 0,
+          active: 0,
+          series: [],
+        };
+      }
+      return next;
+    });
+
+    const loadBatch = async () => {
+      const concurrency = 4;
+      let cursor = 0;
+      const runWorker = async () => {
+        while (cursor < targets.length && !cancelled) {
+          const site = targets[cursor++];
+          const tz = site.ReportTimezone || "Asia/Shanghai";
+          const win = buildDateWindow("7d", tz);
+          const [stRes, actRes, tsRes] = await Promise.allSettled([
+            fetchOverviewStats(token, site.ID, { ...win, tz }),
+            fetchActiveVisitors(token, site.ID),
+            fetchOverviewTimeSeries(token, site.ID, { ...win, tz }),
+          ]);
+          if (cancelled) return;
+          setMicroStats((prev) => ({
+            ...prev,
+            [site.ID]: {
+              loading: false,
+              visitors: stRes.status === "fulfilled" ? stRes.value.visitors : 0,
+              pageviews: stRes.status === "fulfilled" ? stRes.value.pageviews : 0,
+              active: actRes.status === "fulfilled" ? actRes.value.visitors : 0,
+              series:
+                tsRes.status === "fulfilled"
+                  ? tsRes.value.series.map((pt) => ({ date: pt.date, visitors: pt.visitors }))
+                  : [],
+            },
+          }));
+        }
+      };
+      await Promise.all(Array.from({ length: Math.min(concurrency, targets.length) }, () => runWorker()));
+    };
+
+    void loadBatch();
+    return () => {
+      cancelled = true;
+    };
+  }, [token, siteSignature, websites]);
+
+  const aggregateSummary = useMemo(() => {
+    let totalVisitors = 0;
+    let totalPageviews = 0;
+    let totalActive = 0;
+    let anyLoading = false;
+    for (const site of websites.slice(0, 24)) {
+      const st = microStats[site.ID];
+      if (!st || st.loading) {
+        anyLoading = true;
+        continue;
+      }
+      totalVisitors += st.visitors;
+      totalPageviews += st.pageviews;
+      totalActive += st.active;
+    }
+    return { totalVisitors, totalPageviews, totalActive, anyLoading };
+  }, [websites, microStats]);
+
+  const openCreateModal = () => {
+    setEditingSite(null);
+    setName("");
+    setDomain("");
+    setTimezone("Asia/Shanghai");
+    setError(null);
+    setCreateOpen(true);
+  };
+
+  const openEditModal = (site: WebsiteItem) => {
+    setEditingSite(site);
+    setName(site.Name);
+    setDomain(site.Domain);
+    setTimezone(site.ReportTimezone || "Asia/Shanghai");
+    setError(null);
+    setCreateOpen(true);
+  };
+
+  const timezoneChoices = useMemo(() => {
+    if (TIMEZONE_OPTIONS.some((tz) => tz.id === timezone)) {
+      return TIMEZONE_OPTIONS;
+    }
+    return [{ id: timezone, label: timezone }, ...TIMEZONE_OPTIONS];
+  }, [timezone]);
+
+  const handleSubmitForm = async (e: FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !domain.trim()) {
+    const cleanDomain = domain.trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    if (!name.trim() || !cleanDomain) {
       setError("请填写网站名称与域名");
       return;
     }
     setSaving(true);
     setError(null);
     try {
-      await createWebsite(token, {
-        name: name.trim(),
-        domain: domain.trim().replace(/^https?:\/\//, "").replace(/\/+$/, ""),
-        report_timezone: timezone,
-      });
+      if (editingSite) {
+        const updated = await updateWebsite(token, editingSite.ID, {
+          name: name.trim(),
+          domain: cleanDomain,
+          report_timezone: timezone,
+        });
+        onWebsiteUpdated(updated);
+        toast.success(`已更新网站「${updated.Name}」`);
+      } else {
+        await createWebsite(token, {
+          name: name.trim(),
+          domain: cleanDomain,
+          report_timezone: timezone,
+        });
+        await onRefresh();
+        toast.success(`已添加网站「${name.trim()}」`);
+      }
       setName("");
       setDomain("");
+      setEditingSite(null);
       setCreateOpen(false);
-      await onRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "添加网站失败");
+      setError(err instanceof Error ? err.message : editingSite ? "更新网站失败" : "添加网站失败");
     } finally {
       setSaving(false);
     }
@@ -87,6 +281,7 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">网站</h1>
+          <p className="mt-0.5 text-xs text-muted">集中查看各站点近 7 天访问热度、实时在线人数与快速配置入口</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <SearchField
@@ -104,21 +299,88 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
           </SearchField>
 
           {canWrite && (
-            <Button
-              variant="primary"
-              size="sm"
-              onPress={() => {
-                setError(null);
-                setCreateOpen(true);
-              }}
-              className="h-9 px-4"
-            >
+            <Button variant="primary" size="sm" onPress={openCreateModal} className="h-9 px-4">
               <PlusIcon className="h-4 w-4" />
               <span>添加网站</span>
             </Button>
           )}
         </div>
       </div>
+
+      {websites.length > 0 && (
+        <KPIGroup aria-label="工作区站点汇总指标">
+          <KPI>
+            <KPI.Header>
+              <KPI.Title>站点总数</KPI.Title>
+            </KPI.Header>
+            <KPI.Content>
+              <KPI.Value value={websites.length} className="tabular-nums">
+                {() => formatExactNumber(websites.length)}
+              </KPI.Value>
+            </KPI.Content>
+          </KPI>
+          <KPIGroup.Separator />
+          <KPI>
+            <KPI.Header>
+              <KPI.Title>当前在线访客</KPI.Title>
+            </KPI.Header>
+            <KPI.Content className="flex items-center gap-2">
+              {aggregateSummary.anyLoading && aggregateSummary.totalActive === 0 ? (
+                <Skeleton className="h-7 w-16 rounded-lg" />
+              ) : (
+                <>
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      aggregateSummary.totalActive > 0 ? "bg-emerald-500" : "bg-default-400"
+                    }`}
+                  />
+                  <KPI.Value value={aggregateSummary.totalActive} className="tabular-nums">
+                    {() => formatExactNumber(aggregateSummary.totalActive)}
+                  </KPI.Value>
+                </>
+              )}
+            </KPI.Content>
+          </KPI>
+          <KPIGroup.Separator />
+          <KPI>
+            <KPI.Header>
+              <KPI.Title>近 7 天合计访客</KPI.Title>
+            </KPI.Header>
+            <KPI.Content>
+              {aggregateSummary.anyLoading && aggregateSummary.totalVisitors === 0 ? (
+                <Skeleton className="h-7 w-20 rounded-lg" />
+              ) : (
+                <KPI.Value value={aggregateSummary.totalVisitors} className="tabular-nums">
+                  {() => (
+                    <span title={formatExactNumber(aggregateSummary.totalVisitors)}>
+                      {formatShortNumber(aggregateSummary.totalVisitors)}
+                    </span>
+                  )}
+                </KPI.Value>
+              )}
+            </KPI.Content>
+          </KPI>
+          <KPIGroup.Separator />
+          <KPI>
+            <KPI.Header>
+              <KPI.Title>近 7 天合计浏览量</KPI.Title>
+            </KPI.Header>
+            <KPI.Content>
+              {aggregateSummary.anyLoading && aggregateSummary.totalPageviews === 0 ? (
+                <Skeleton className="h-7 w-20 rounded-lg" />
+              ) : (
+                <KPI.Value value={aggregateSummary.totalPageviews} className="tabular-nums">
+                  {() => (
+                    <span title={formatExactNumber(aggregateSummary.totalPageviews)}>
+                      {formatShortNumber(aggregateSummary.totalPageviews)}
+                    </span>
+                  )}
+                </KPI.Value>
+              )}
+            </KPI.Content>
+          </KPI>
+        </KPIGroup>
+      )}
 
       {filtered.length === 0 ? (
         <Card>
@@ -138,7 +400,7 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
                   : "尝试修改搜索关键词，或清空搜索查看全部网站。"}
               </p>
               {websites.length === 0 && canWrite && (
-                <Button variant="primary" size="sm" onPress={() => setCreateOpen(true)} className="mt-1">
+                <Button variant="primary" size="sm" onPress={openCreateModal} className="mt-1">
                   添加第一个网站
                 </Button>
               )}
@@ -150,94 +412,168 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
           <Table.ScrollContainer>
             <Table.Content aria-label="网站列表">
               <Table.Header>
-                <Table.Column isRowHeader>名称</Table.Column>
-                <Table.Column>域名</Table.Column>
-                <Table.Column>时区</Table.Column>
+                <Table.Column isRowHeader>名称与域名</Table.Column>
+                <Table.Column>在线</Table.Column>
+                <Table.Column>近 7 天访客 / 浏览量</Table.Column>
+                <Table.Column>7 日趋势</Table.Column>
                 <Table.Column>归属</Table.Column>
                 <Table.Column className="text-right">操作</Table.Column>
               </Table.Header>
               <Table.Body>
-                {filtered.map((site) => (
-                  <Table.Row key={site.ID} id={site.ID}>
-                    <Table.Cell>
-                      <Button
-                        variant="ghost"
-                        onPress={() => onOpenWebsite(site.ID, "overview")}
-                        className="h-auto justify-start gap-3 px-1.5 py-1 text-left"
-                      >
-                        <Surface
-                          variant="secondary"
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted"
-                        >
-                          <GlobeIcon className="h-4 w-4" />
-                        </Surface>
-                        <span className="flex flex-col">
-                          <span className="font-medium text-foreground">{site.Name}</span>
-                          {site.ShareID && <span className="text-[11px] font-normal text-muted">已开启公开分享</span>}
-                        </span>
-                      </Button>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <Link
-                        href={`https://${site.Domain}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-sm text-muted hover:text-foreground"
-                      >
-                        {site.Domain}
-                        <Link.Icon />
-                      </Link>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <span className="text-xs text-muted">{site.ReportTimezone || "UTC"}</span>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <Chip color={site.TeamID ? "accent" : "default"} variant="soft" size="sm">
-                        <Chip.Label>{site.TeamID ? "团队" : "个人"}</Chip.Label>
-                      </Chip>
-                    </Table.Cell>
-                    <Table.Cell>
-                      <div className="flex items-center justify-end gap-2">
-                        <Button size="sm" variant="secondary" onPress={() => setCodeModalSite(site)}>
-                          <CodeIcon className="h-3.5 w-3.5" />
-                          <span>跟踪代码</span>
-                        </Button>
-                        <Tooltip delay={0}>
-                          <Button
-                            isIconOnly
-                            size="sm"
+                {filtered.map((site) => {
+                  const st = microStats[site.ID];
+                  return (
+                    <Table.Row key={site.ID} id={site.ID}>
+                      <Table.Cell>
+                        <div className="flex items-center gap-3">
+                          <Surface
                             variant="secondary"
-                            onPress={() => onOpenWebsite(site.ID, "settings")}
-                            aria-label={`编辑 ${site.Name} 设置`}
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted"
                           >
-                            <SettingsIcon className="h-3.5 w-3.5" />
+                            <GlobeIcon className="h-4 w-4" />
+                          </Surface>
+                          <div className="flex min-w-0 flex-col">
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                variant="ghost"
+                                onPress={() => onOpenWebsite(site.ID, "overview")}
+                                className="h-auto min-w-0 px-0 py-0 text-left text-sm font-medium text-foreground"
+                              >
+                                {site.Name}
+                              </Button>
+                              {site.ShareID && (
+                                <Chip size="sm" variant="soft" color="success">
+                                  <Chip.Label>已分享</Chip.Label>
+                                </Chip>
+                              )}
+                            </div>
+                            <Link
+                              href={`https://${site.Domain}`}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="text-xs text-muted hover:text-foreground"
+                            >
+                              {site.Domain}
+                              <Link.Icon />
+                            </Link>
+                          </div>
+                        </div>
+                      </Table.Cell>
+                      <Table.Cell>
+                        {!st || st.loading ? (
+                          <Skeleton className="h-5 w-14 rounded-full" />
+                        ) : (
+                          <Chip
+                            size="sm"
+                            variant="soft"
+                            color={st.active > 0 ? "success" : "default"}
+                          >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                st.active > 0 ? "bg-emerald-500" : "bg-default-400"
+                              }`}
+                            />
+                            <Chip.Label className="tabular-nums">{formatExactNumber(st.active)} 在线</Chip.Label>
+                          </Chip>
+                        )}
+                      </Table.Cell>
+                      <Table.Cell>
+                        {!st || st.loading ? (
+                          <div className="flex flex-col gap-1.5">
+                            <Skeleton className="h-4 w-24 rounded" />
+                            <Skeleton className="h-3 w-16 rounded" />
+                          </div>
+                        ) : (
+                          <div className="flex flex-col tabular-nums">
+                            <span className="text-xs font-semibold text-foreground" title={formatExactNumber(st.visitors)}>
+                              {formatShortNumber(st.visitors)} 访客
+                            </span>
+                            <span className="text-[11px] text-muted" title={formatExactNumber(st.pageviews)}>
+                              {formatShortNumber(st.pageviews)} 浏览量
+                            </span>
+                          </div>
+                        )}
+                      </Table.Cell>
+                      <Table.Cell>
+                        {!st || st.loading ? (
+                          <Skeleton className="h-8 w-28 rounded-lg" />
+                        ) : (
+                          <SiteSparkline data={st.series} siteId={site.ID} />
+                        )}
+                      </Table.Cell>
+                      <Table.Cell>
+                        <div className="flex flex-col gap-0.5">
+                          <Chip color={site.TeamID ? "accent" : "default"} variant="soft" size="sm" className="w-fit">
+                            <Chip.Label>{site.TeamID ? "团队" : "个人"}</Chip.Label>
+                          </Chip>
+                          <span className="text-[11px] text-muted">{site.ReportTimezone || "UTC"}</span>
+                        </div>
+                      </Table.Cell>
+                      <Table.Cell>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <Button size="sm" variant="secondary" onPress={() => setCodeModalSite(site)}>
+                            <CodeIcon className="h-3.5 w-3.5" />
+                            <span>代码</span>
                           </Button>
-                          <Tooltip.Content>
-                            <p>网站设置</p>
-                          </Tooltip.Content>
-                        </Tooltip>
-                        <Button size="sm" variant="primary" onPress={() => onOpenWebsite(site.ID, "overview")}>
-                          查看
-                        </Button>
-                      </div>
-                    </Table.Cell>
-                  </Table.Row>
-                ))}
+                          {canWrite && (
+                            <Tooltip delay={0}>
+                              <Button
+                                isIconOnly
+                                size="sm"
+                                variant="secondary"
+                                onPress={() => openEditModal(site)}
+                                aria-label={`编辑 ${site.Name}`}
+                              >
+                                <EditIcon className="h-3.5 w-3.5" />
+                              </Button>
+                              <Tooltip.Content>
+                                <p>编辑站点</p>
+                              </Tooltip.Content>
+                            </Tooltip>
+                          )}
+                          <Tooltip delay={0}>
+                            <Button
+                              isIconOnly
+                              size="sm"
+                              variant="secondary"
+                              onPress={() => onOpenWebsite(site.ID, "settings")}
+                              aria-label={`${site.Name} 设置与删除`}
+                            >
+                              <SettingsIcon className="h-3.5 w-3.5" />
+                            </Button>
+                            <Tooltip.Content>
+                              <p>网站设置</p>
+                            </Tooltip.Content>
+                          </Tooltip>
+                          <Button size="sm" variant="primary" onPress={() => onOpenWebsite(site.ID, "overview")}>
+                            查看
+                          </Button>
+                        </div>
+                      </Table.Cell>
+                    </Table.Row>
+                  );
+                })}
               </Table.Body>
             </Table.Content>
           </Table.ScrollContainer>
         </Table>
       )}
 
-      {/* 添加网站弹窗（HeroUI Modal 原生入场/退场动效） */}
-      <Modal.Backdrop isOpen={createOpen} onOpenChange={setCreateOpen}>
+      {/* 添加 / 快捷编辑网站弹窗 */}
+      <Modal.Backdrop
+        isOpen={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setEditingSite(null);
+        }}
+      >
         <Modal.Container size="md">
           <Modal.Dialog>
             <Modal.CloseTrigger />
             <Modal.Header>
-              <Modal.Heading>添加网站</Modal.Heading>
+              <Modal.Heading>{editingSite ? `编辑网站 · ${editingSite.Name}` : "添加网站"}</Modal.Heading>
             </Modal.Header>
-            <Form onSubmit={(e) => void handleCreate(e)}>
+            <Form onSubmit={(e) => void handleSubmitForm(e)}>
               <Modal.Body className="flex flex-col gap-4">
                 <TextField fullWidth variant="secondary" value={name} onChange={setName} isRequired>
                   <Label>名称</Label>
@@ -262,7 +598,7 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
                   </Select.Trigger>
                   <Select.Popover>
                     <ListBox>
-                      {TIMEZONE_OPTIONS.map((tz) => (
+                      {timezoneChoices.map((tz) => (
                         <ListBox.Item key={tz.id} id={tz.id} textValue={tz.label}>
                           {tz.label}
                           <ListBox.ItemIndicator />

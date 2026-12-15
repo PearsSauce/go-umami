@@ -11,6 +11,7 @@ import {
   ListBox,
   ProgressBar,
   Select,
+  Skeleton,
   Spinner,
   Surface,
   Tabs,
@@ -53,6 +54,7 @@ import {
 } from "../../../shared/dateRange";
 import { DateRangeSelector } from "../../../shared/DateRangeSelector";
 import { DownloadIcon, ExpandIcon, GlobeIcon, RefreshIcon } from "../../../shared/icons";
+import { MapSkeleton, OverviewKpiSkeleton } from "../../../shared/PageSkeletons";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
 import { MetricsDetailDrawer } from "./MetricsDetailDrawer";
 
@@ -187,10 +189,17 @@ function MetricBreakdownCard({
   const renderRows = () => {
     if (loading && items.length === 0) {
       return (
-        <EmptyState className="flex h-48 flex-col items-center justify-center gap-2 text-xs text-muted">
-          <Spinner size="sm" color="accent" aria-label="加载维度数据" />
-          <span>加载中...</span>
-        </EmptyState>
+        <div className="flex flex-col gap-3 py-2" role="status" aria-label="正在加载维度数据">
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="flex flex-col gap-1.5 px-2">
+              <div className="flex items-center justify-between gap-2">
+                <Skeleton className="h-3.5 w-36 rounded-md" />
+                <Skeleton className="h-3.5 w-14 rounded-md" />
+              </div>
+              <Skeleton className="h-1.5 w-full rounded-full" />
+            </div>
+          ))}
+        </div>
       );
     }
     if (items.length === 0) {
@@ -728,7 +737,10 @@ export function WebsiteOverviewPage({
         </Alert>
       )}
 
-      <KPIGroup aria-label="站点核心指标">
+      {loading && !stats ? (
+        <OverviewKpiSkeleton count={5} />
+      ) : (
+        <KPIGroup aria-label="站点核心指标">
         <KPI>
           <KPI.Header>
             <KPI.Title>浏览量</KPI.Title>
@@ -822,6 +834,7 @@ export function WebsiteOverviewPage({
           </KPI.Content>
         </KPI>
       </KPIGroup>
+      )}
 
       <TrafficBarChart series={series} annotations={annotations} loading={loading} />
 
@@ -901,18 +914,7 @@ export function WebsiteOverviewPage({
         />
       </section>
 
-      <Suspense
-        fallback={
-          <Card>
-            <Card.Content>
-              <EmptyState className="flex h-[340px] flex-col items-center justify-center gap-2.5 text-xs text-muted">
-                <Spinner size="md" color="accent" aria-label="加载全球访客地图" />
-                <span>正在加载全球访客分布地图...</span>
-              </EmptyState>
-            </Card.Content>
-          </Card>
-        }
-      >
+      <Suspense fallback={<MapSkeleton />}>
         <VisitorGeoMap
           items={countryItems}
           regionItems={regionItems}

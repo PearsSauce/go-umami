@@ -17,6 +17,24 @@ SELECT
 FROM workspace_websites
 WHERE share_id = $1 AND deleted_at IS NULL;
 
+-- name: UpdateWebsite :one
+UPDATE workspace_websites
+SET name = $2,
+    domain = $3,
+    report_timezone = $4,
+    updated_at = $5
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at;
+
+-- name: SoftDeleteWebsite :execrows
+UPDATE workspace_websites
+SET deleted_at = $2,
+    share_id = NULL,
+    updated_at = $2
+WHERE id = $1
+  AND deleted_at IS NULL;
+
 -- name: UpdateWebsiteShareID :one
 UPDATE workspace_websites
 SET share_id = $2,

@@ -31,6 +31,7 @@ import {
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import { formatExactNumber, formatRelativeTime } from "../../../shared/dateRange";
 import { CloseIcon, RefreshIcon } from "../../../shared/icons";
+import { MapSkeleton } from "../../../shared/PageSkeletons";
 import { SessionJourneyDrawer } from "./SessionJourneyDrawer";
 
 const VisitorGeoMap = lazy(() =>
@@ -426,18 +427,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
         </div>
       )}
 
-      <Suspense
-        fallback={
-          <Card>
-            <Card.Content>
-              <EmptyState className="flex h-[340px] flex-col items-center justify-center gap-2.5 text-xs text-muted">
-                <Spinner size="md" color="accent" aria-label="加载实时 3D 航线地球" />
-                <span>正在加载实时 3D 航线地球...</span>
-              </EmptyState>
-            </Card.Content>
-          </Card>
-        }
-      >
+      <Suspense fallback={<MapSkeleton />}>
         <VisitorGeoMap
           items={countryItems}
           regionItems={regionItems}

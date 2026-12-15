@@ -219,6 +219,33 @@ paths:
       responses:
         "200":
           description: 新建站点本体
+  /v1/workspace/website/me/{id}:
+    patch:
+      operationId: updateMyWebsite
+      summary: 编辑站点名称、主域名与主报表时区
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 更新后的站点本体
+    delete:
+      operationId: deleteMyWebsite
+      summary: 软删除站点并即时清空公开分享链接
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: 删除结果
   /v1/workspace/website/me/{id}/share:
     patch:
       operationId: updateMyWebsiteShare

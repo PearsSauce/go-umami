@@ -128,10 +128,12 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 
 	teamPerm := fxapp.NewWebsiteTeamPermissionAdapter(tRepo)
 	createSiteUC := websitecmd.NewCreateWebsite(txMgr, wRepo, teamPerm)
+	updateSiteUC := websitecmd.NewUpdateWebsite(txMgr, wRepo, teamPerm)
+	deleteSiteUC := websitecmd.NewDeleteWebsite(txMgr, wRepo, teamPerm)
 	updateShareUC := websitecmd.NewUpdateShare(txMgr, wRepo, teamPerm)
 	assignTeamUC := websitecmd.NewAssignTeam(txMgr, wRepo, teamPerm)
 	listSiteUC := websitequery.NewListWebsites(txMgr, wRepo, teamPerm)
-	websitehttp.NewHandler(createSiteUC, updateShareUC, assignTeamUC, listSiteUC, authMW).RegisterRoutes(e)
+	websitehttp.NewHandler(createSiteUC, updateSiteUC, deleteSiteUC, updateShareUC, assignTeamUC, listSiteUC, authMW).RegisterRoutes(e)
 
 	ringWAL, err := eventwal.Open(filepath.Join(t.TempDir(), "lane1.wal"), 1<<20)
 	if err != nil {
@@ -203,6 +205,46 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &siteResp); err != nil || siteResp.ID == uuid.Nil {
 		t.Fatalf("parse created website: %v body=%s", err, rec.Body.String())
+	}
+
+	// 6.1 验证编辑站点名称/域名/时区与软删除临时站点。
+	editRec := doJSON(e, http.MethodPatch, "/v1/workspace/website/me/"+siteResp.ID.String(),
+		`{"name":"Demo Docs Updated","domain":"docs-v2.example.com","report_timezone":"UTC"}`,
+		loginOut.AccessToken,
+	)
+	if editRec.Code != http.StatusOK {
+		t.Fatalf("update website: got %d body=%s", editRec.Code, editRec.Body.String())
+	}
+	var editedSite struct {
+		Name           string `json:"Name"`
+		Domain         string `json:"Domain"`
+		ReportTimezone string `json:"ReportTimezone"`
+	}
+	if err := json.Unmarshal(editRec.Body.Bytes(), &editedSite); err != nil ||
+		editedSite.Name != "Demo Docs Updated" || editedSite.Domain != "docs-v2.example.com" || editedSite.ReportTimezone != "UTC" {
+		t.Fatalf("unexpected edited website: %+v body=%s", editedSite, editRec.Body.String())
+	}
+
+	tmpRec := doJSON(e, http.MethodPost, "/v1/workspace/website/me",
+		`{"name":"Temp Site","domain":"temp.example.com","report_timezone":"UTC"}`,
+		loginOut.AccessToken,
+	)
+	if tmpRec.Code != http.StatusOK {
+		t.Fatalf("create temp website: got %d body=%s", tmpRec.Code, tmpRec.Body.String())
+	}
+	var tmpSite struct {
+		ID uuid.UUID `json:"ID"`
+	}
+	if err := json.Unmarshal(tmpRec.Body.Bytes(), &tmpSite); err != nil || tmpSite.ID == uuid.Nil {
+		t.Fatalf("parse temp website: %v", err)
+	}
+	delRec := doJSON(e, http.MethodDelete, "/v1/workspace/website/me/"+tmpSite.ID.String(), "", loginOut.AccessToken)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("soft delete website: got %d body=%s", delRec.Code, delRec.Body.String())
+	}
+	delAgainRec := doJSON(e, http.MethodDelete, "/v1/workspace/website/me/"+tmpSite.ID.String(), "", loginOut.AccessToken)
+	if delAgainRec.Code != http.StatusNotFound {
+		t.Fatalf("expected 404 on deleting already deleted website, got %d body=%s", delAgainRec.Code, delAgainRec.Body.String())
 	}
 
 	// 7. 泳道 1 采集：POST /api/send（正常自定义事件）+ POST /api/batch（1 合法 + 1 越界历史时间过滤）。

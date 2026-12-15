@@ -30,30 +30,39 @@ type Website struct {
 	UpdatedAt      time.Time
 }
 
-// NewWebsite 在领域层执行纯判据校验；时间点由调用方显式传入（通则 §2.1）。
-func NewWebsite(id, userID uuid.UUID, teamID *uuid.UUID, name, domain, reportTZ string, now time.Time) (Website, error) {
+// ValidateFields 在领域层执行站点名称、域名与主报表时区的纯判据校验（通则 §2.1）。
+func ValidateFields(name, domain, reportTZ string) (string, string, string, error) {
 	name = strings.TrimSpace(name)
 	domain = strings.TrimSpace(domain)
 	reportTZ = strings.TrimSpace(reportTZ)
 	if name == "" || len(name) > 100 {
-		return Website{}, ErrInvalidName
+		return "", "", "", ErrInvalidName
 	}
 	if domain == "" || len(domain) > 500 || strings.ContainsAny(domain, " \t\r\n") {
-		return Website{}, ErrInvalidDomain
+		return "", "", "", ErrInvalidDomain
 	}
 	if reportTZ == "" {
 		reportTZ = "UTC"
 	}
 	if _, err := time.LoadLocation(reportTZ); err != nil {
-		return Website{}, ErrInvalidTimezone
+		return "", "", "", ErrInvalidTimezone
+	}
+	return name, domain, reportTZ, nil
+}
+
+// NewWebsite 在领域层执行纯判据校验；时间点由调用方显式传入（通则 §2.1）。
+func NewWebsite(id, userID uuid.UUID, teamID *uuid.UUID, name, domain, reportTZ string, now time.Time) (Website, error) {
+	cleanName, cleanDomain, cleanTZ, err := ValidateFields(name, domain, reportTZ)
+	if err != nil {
+		return Website{}, err
 	}
 	return Website{
 		ID:             id,
 		UserID:         userID,
 		TeamID:         teamID,
-		Name:           name,
-		Domain:         domain,
-		ReportTimezone: reportTZ,
+		Name:           cleanName,
+		Domain:         cleanDomain,
+		ReportTimezone: cleanTZ,
 		CreatedAt:      now.UTC(),
 		UpdatedAt:      now.UTC(),
 	}, nil

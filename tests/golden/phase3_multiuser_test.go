@@ -124,6 +124,8 @@ func TestPhase3MultiUserManagementAndSelfRegistrationEndToEndPG18(t *testing.T) 
 	userhttp.NewHandler(manageUsers, queryUsers, authMW).RegisterRoutes(e)
 	websitehttp.NewHandler(
 		websitecmd.NewCreateWebsite(txMgr, wRepo, teamPerm),
+		websitecmd.NewUpdateWebsite(txMgr, wRepo, teamPerm),
+		websitecmd.NewDeleteWebsite(txMgr, wRepo, teamPerm),
 		websitecmd.NewUpdateShare(txMgr, wRepo, teamPerm),
 		websitecmd.NewAssignTeam(txMgr, wRepo, teamPerm),
 		websitequery.NewListWebsites(txMgr, wRepo, teamPerm),

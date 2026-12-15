@@ -90,6 +90,45 @@ func (r *WebsiteRepo) FindByShareID(ctx context.Context, shareID string) (websit
 	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
 }
 
+func (r *WebsiteRepo) Update(ctx context.Context, websiteID uuid.UUID, name, domain, reportTZ string, updatedAt time.Time) (websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.Website{}, err
+	}
+	row, err := q.UpdateWebsite(ctx, db.UpdateWebsiteParams{
+		ID:             websiteID,
+		Name:           name,
+		Domain:         domain,
+		ReportTimezone: reportTZ,
+		UpdatedAt:      updatedAt,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.Website{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.Website{}, fmt.Errorf("update website: %w", err)
+	}
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.CreatedAt, row.UpdatedAt), nil
+}
+
+func (r *WebsiteRepo) SoftDelete(ctx context.Context, websiteID uuid.UUID, deletedAt time.Time) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	rows, err := q.SoftDeleteWebsite(ctx, db.SoftDeleteWebsiteParams{
+		ID:        websiteID,
+		DeletedAt: pgtype.Timestamptz{Time: deletedAt, Valid: true},
+	})
+	if err != nil {
+		return fmt.Errorf("soft delete website: %w", err)
+	}
+	if rows == 0 {
+		return websitedomain.ErrWebsiteNotFound
+	}
+	return nil
+}
+
 func (r *WebsiteRepo) SetShareID(ctx context.Context, websiteID, userID uuid.UUID, shareID string, updatedAt time.Time) (websitedomain.Website, error) {
 	q, err := inTx(ctx)
 	if err != nil {

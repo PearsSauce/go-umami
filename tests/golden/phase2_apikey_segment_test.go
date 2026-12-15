@@ -132,6 +132,8 @@ func TestPhase2APIKeyAndSegmentAnnotationEndToEndPG18(t *testing.T) {
 	teamPerm := fxapp.NewWebsiteTeamPermissionAdapter(tRepo)
 	websitehttp.NewHandler(
 		websitecmd.NewCreateWebsite(txMgr, wRepo, teamPerm),
+		websitecmd.NewUpdateWebsite(txMgr, wRepo, teamPerm),
+		websitecmd.NewDeleteWebsite(txMgr, wRepo, teamPerm),
 		websitecmd.NewUpdateShare(txMgr, wRepo, teamPerm),
 		websitecmd.NewAssignTeam(txMgr, wRepo, teamPerm),
 		websitequery.NewListWebsites(txMgr, wRepo, teamPerm),

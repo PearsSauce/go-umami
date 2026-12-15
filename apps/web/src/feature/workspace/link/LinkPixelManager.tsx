@@ -11,12 +11,14 @@ import {
   ListBox,
   Modal,
   Select,
+  Separator,
   Spinner,
   Surface,
   TextField,
   toast,
 } from "@heroui/react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { encode } from "uqr";
 
 import {
   createWorkspaceLink,
@@ -31,7 +33,9 @@ import {
 import { copyToClipboard } from "../../../shared/clipboard";
 import { ConfirmDialog } from "../../../shared/ConfirmDialog";
 import { formatExactNumber, formatShortDateTime } from "../../../shared/dateRange";
-import { CopyIcon, PlusIcon } from "../../../shared/icons";
+import { CopyIcon, PlusIcon, QrCodeIcon } from "../../../shared/icons";
+import { SplitPanelSkeleton } from "../../../shared/PageSkeletons";
+import { ShortLinkQrModal } from "./ShortLinkQrModal";
 
 export interface LinkPixelManagerProps {
   token: string;
@@ -39,6 +43,19 @@ export interface LinkPixelManagerProps {
   websites: WebsiteItem[];
   selectedWebsiteId: string;
   onSelectWebsite: (websiteId: string) => void;
+}
+
+function buildCompactQrPreview(url: string): { size: number; path: string } | null {
+  if (!url) return null;
+  const encoded = encode(url, { ecc: "M", border: 2 });
+  const parts: string[] = [];
+  for (let y = 0; y < encoded.data.length; y++) {
+    const row = encoded.data[y];
+    for (let x = 0; x < row.length; x++) {
+      if (row[x]) parts.push(`M${x},${y}h1v1h-1z`);
+    }
+  }
+  return { size: encoded.size, path: parts.join("") };
 }
 
 export function LinkPixelManager({
@@ -57,6 +74,8 @@ export function LinkPixelManager({
   const [slug, setSlug] = useState("");
   const [targetUrl, setTargetUrl] = useState("https://");
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [qrItem, setQrItem] = useState<WorkspaceLinkItem | null>(null);
+  const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [deletingItem, setDeletingItem] = useState<WorkspaceLinkItem | null>(null);
@@ -70,6 +89,7 @@ export function LinkPixelManager({
       setItems([]);
       return;
     }
+    setLoading(true);
     try {
       const res = await listWorkspaceLinks(token, selectedWebsiteId, mode);
       setItems(res.items);
@@ -79,6 +99,8 @@ export function LinkPixelManager({
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载列表失败");
+    } finally {
+      setLoading(false);
     }
   }, [token, selectedWebsiteId, mode]);
 
@@ -179,6 +201,11 @@ export function LinkPixelManager({
   };
 
   const selectedItem = items.find((i) => i.id === selectedId) ?? null;
+  const selectedFullUrl = selectedItem ? `${origin}${prefix}${selectedItem.slug}` : "";
+  const selectedQrPreview = useMemo(
+    () => (isLink && selectedFullUrl ? buildCompactQrPreview(selectedFullUrl) : null),
+    [isLink, selectedFullUrl],
+  );
 
   return (
     <div className="flex flex-col gap-6">
@@ -186,7 +213,7 @@ export function LinkPixelManager({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">{isLink ? "短链" : "像素"}</h1>
           <p className="mt-0.5 text-xs text-muted">
-            {isLink ? "创建可追踪点击与来源的自定义短链接" : "创建无需脚本即可嵌入邮件或外站的 1×1 透明追踪像素"}
+            {isLink ? "创建可追踪点击与来源的自定义短链接，并支持二维码下载" : "创建无需脚本即可嵌入邮件或外站的 1×1 透明追踪像素"}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
@@ -245,9 +272,21 @@ export function LinkPixelManager({
             <EmptyState className="py-16 text-center text-sm text-muted">请先在「网站」中创建一个网站。</EmptyState>
           </Card.Content>
         </Card>
+      ) : loading && items.length === 0 ? (
+        <SplitPanelSkeleton leftRows={4} rightRows={5} />
       ) : (
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          <Card className="overflow-hidden p-0 lg:col-span-2">
+        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
+          <Card className="overflow-hidden p-0 lg:col-span-7">
+            <Card.Header className="flex flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
+              <div className="flex items-center gap-2">
+                <Card.Title className="text-sm">{isLink ? "短链列表" : "追踪像素列表"}</Card.Title>
+                <Chip size="sm" variant="soft" color="default">
+                  <Chip.Label className="tabular-nums">{formatExactNumber(items.length)} 条</Chip.Label>
+                </Chip>
+              </div>
+              <span className="text-xs text-muted">点击条目查看访问记录</span>
+            </Card.Header>
+
             {items.length === 0 ? (
               <Card.Content>
                 <EmptyState className="flex flex-col items-center gap-2 py-16 text-center">
@@ -258,7 +297,7 @@ export function LinkPixelManager({
                 </EmptyState>
               </Card.Content>
             ) : (
-              <Card.Content className="divide-y divide-border/70 p-0">
+              <Card.Content className="flex flex-col gap-3 p-4">
                 {items.map((item) => {
                   const active = item.id === selectedId;
                   const fullUrl = `${origin}${prefix}${item.slug}`;
@@ -266,61 +305,73 @@ export function LinkPixelManager({
                     <Surface
                       key={item.id}
                       variant={active ? "secondary" : "default"}
-                      className="flex flex-col gap-2.5 px-5 py-4"
+                      className={`flex flex-col gap-3 rounded-xl p-4 ring-1 transition-colors ${
+                        active ? "ring-accent/60" : "ring-border/70"
+                      }`}
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <Button
-                          variant="ghost"
-                          aria-pressed={active}
-                          onPress={() => setSelectedId(item.id)}
-                          className="h-auto min-w-0 justify-start gap-2 px-1.5 py-0.5 text-left"
-                        >
-                          <span className="text-sm font-medium text-foreground">{item.name}</span>
+                        <div className="flex min-w-0 items-center gap-2">
+                          <Button
+                            variant="ghost"
+                            aria-pressed={active}
+                            onPress={() => setSelectedId(item.id)}
+                            className="h-auto min-w-0 justify-start px-0 py-0 text-left text-sm font-semibold text-foreground"
+                          >
+                            <span className="truncate">{item.name}</span>
+                          </Button>
                           <Chip color={item.enabled ? "success" : "default"} variant="soft" size="sm">
                             <Chip.Label>{item.enabled ? "启用" : "停用"}</Chip.Label>
                           </Chip>
-                        </Button>
+                        </div>
                         <Button
                           size="sm"
-                          variant={active ? "secondary" : "ghost"}
+                          variant={active ? "primary" : "secondary"}
                           aria-label={`查看 ${item.name} 最近访问记录`}
                           onPress={() => setSelectedId(item.id)}
-                          className="tabular-nums"
+                          className="h-7 px-2.5 text-xs tabular-nums"
                         >
                           {formatExactNumber(item.hit_count)} 次访问
                         </Button>
                       </div>
 
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="min-w-0 text-xs text-muted">
-                          <div className="flex items-center gap-1.5 font-mono text-foreground">
-                            {isLink ? (
-                              <Link
-                                href={fullUrl}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="font-mono text-xs text-foreground"
-                              >
-                                {prefix}
-                                {item.slug}
-                                <Link.Icon />
-                              </Link>
-                            ) : (
-                              <span>
-                                {prefix}
-                                {item.slug}
-                              </span>
-                            )}
-                          </div>
-                          {isLink && <div className="mt-0.5 truncate">{item.target_url}</div>}
+                      <div className="flex flex-col gap-1 text-xs text-muted">
+                        <div className="flex items-center gap-1.5 font-mono text-foreground">
+                          {isLink ? (
+                            <Link
+                              href={fullUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="font-mono text-xs text-accent"
+                            >
+                              {fullUrl}
+                              <Link.Icon />
+                            </Link>
+                          ) : (
+                            <span>{fullUrl}</span>
+                          )}
                         </div>
+                        {isLink && (
+                          <div className="truncate text-[11px] text-muted" title={item.target_url}>
+                            目标：{item.target_url}
+                          </div>
+                        )}
+                      </div>
 
-                        <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <Button size="sm" variant="secondary" onPress={() => void handleCopy(item)}>
                             <CopyIcon className="h-3.5 w-3.5" />
                             <span>{copiedId === item.id ? "已复制" : isLink ? "复制链接" : "复制代码"}</span>
                           </Button>
-                          <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleToggle(item)}>
+                          {isLink && (
+                            <Button size="sm" variant="secondary" onPress={() => setQrItem(item)}>
+                              <QrCodeIcon className="h-3.5 w-3.5" />
+                              <span>二维码</span>
+                            </Button>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => void handleToggle(item)}>
                             {item.enabled ? "停用" : "启用"}
                           </Button>
                           <Button
@@ -340,24 +391,76 @@ export function LinkPixelManager({
             )}
           </Card>
 
-          <Card className="overflow-hidden p-0">
-            <Card.Header className="border-b border-border/70 px-5 py-3.5">
-              <Card.Title className="text-sm">
-                最近访问记录{selectedItem ? ` · ${selectedItem.name}` : ""}
-              </Card.Title>
+          <Card className="overflow-hidden p-0 lg:sticky lg:top-6 lg:col-span-5">
+            <Card.Header className="flex flex-row items-center justify-between gap-2 border-b border-border/70 px-5 py-3.5">
+              <div className="min-w-0">
+                <Card.Title className="truncate text-sm">
+                  {selectedItem ? selectedItem.name : "详情与访问记录"}
+                </Card.Title>
+                <Card.Description className="truncate text-[11px]">
+                  {selectedItem ? `${prefix}${selectedItem.slug}` : "选择左侧条目查看明细"}
+                </Card.Description>
+              </div>
+              {selectedItem && (
+                <Chip size="sm" variant="soft" color="accent" className="shrink-0">
+                  <Chip.Label className="tabular-nums">共 {formatExactNumber(selectedItem.hit_count)} 次</Chip.Label>
+                </Chip>
+              )}
             </Card.Header>
+
+            {selectedItem && isLink && selectedQrPreview && (
+              <>
+                <div className="flex items-center gap-4 px-5 py-4">
+                  <Button
+                    variant="ghost"
+                    onPress={() => setQrItem(selectedItem)}
+                    aria-label={`放大查看 ${selectedItem.name} 二维码`}
+                    className="h-auto min-w-0 shrink-0 rounded-xl bg-white p-2 shadow-xs ring-1 ring-border/70"
+                  >
+                    <svg
+                      viewBox={`0 0 ${selectedQrPreview.size} ${selectedQrPreview.size}`}
+                      className="h-16 w-16"
+                      shapeRendering="crispEdges"
+                      aria-hidden="true"
+                    >
+                      <rect width={selectedQrPreview.size} height={selectedQrPreview.size} fill="#ffffff" />
+                      <path d={selectedQrPreview.path} fill="#0f172a" />
+                    </svg>
+                  </Button>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                    <div className="text-xs font-medium text-foreground">短链二维码预览</div>
+                    <p className="text-[11px] leading-relaxed text-muted">
+                      扫码直达短链并自动计入点击统计，支持导出高清 PNG 与矢量 SVG。
+                    </p>
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                      <Button size="sm" variant="secondary" onPress={() => setQrItem(selectedItem)}>
+                        <QrCodeIcon className="h-3.5 w-3.5" />
+                        <span>放大与下载</span>
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+                <Separator />
+              </>
+            )}
+
+            <div className="border-b border-border/60 bg-default/30 px-5 py-2 text-[11px] font-medium text-muted">
+              最近访问记录（{hits.length} 条）
+            </div>
             <Card.Content className="divide-y divide-border/70 p-0">
               {hits.map((h) => (
                 <div key={h.id} className="px-5 py-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-foreground">{h.referrer_domain || "(直接访问)"}</span>
-                    <span className="text-muted tabular-nums">{formatShortDateTime(h.created_at)}</span>
+                    <span className="shrink-0 text-muted tabular-nums">{formatShortDateTime(h.created_at)}</span>
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-muted">{h.user_agent || "—"}</div>
+                  <div className="mt-0.5 truncate text-[11px] text-muted" title={h.user_agent || undefined}>
+                    {h.user_agent || "—"}
+                  </div>
                 </div>
               ))}
               {hits.length === 0 && (
-                <EmptyState className="py-12 text-center text-xs text-muted">暂无访问记录</EmptyState>
+                <EmptyState className="py-10 text-center text-xs text-muted">暂无访问记录</EmptyState>
               )}
             </Card.Content>
           </Card>
@@ -417,6 +520,14 @@ export function LinkPixelManager({
         onConfirm={confirmDelete}
         onClose={() => setDeletingItem(null)}
       />
+
+      {isLink && (
+        <ShortLinkQrModal
+          item={qrItem}
+          fullUrl={qrItem ? `${origin}${prefix}${qrItem.slug}` : ""}
+          onClose={() => setQrItem(null)}
+        />
+      )}
     </div>
   );
 }

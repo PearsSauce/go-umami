@@ -17,6 +17,8 @@ import (
 // Handler 注册 /v1/workspace/website/me 客户面端点，四层同形（规范 §2.5、§7.1）。
 type Handler struct {
 	create      *websitecmd.CreateWebsite
+	update      *websitecmd.UpdateWebsite
+	remove      *websitecmd.DeleteWebsite
 	updateShare *websitecmd.UpdateShare
 	assignTeam  *websitecmd.AssignTeam
 	list        *websitequery.ListWebsites
@@ -25,6 +27,8 @@ type Handler struct {
 
 func NewHandler(
 	create *websitecmd.CreateWebsite,
+	update *websitecmd.UpdateWebsite,
+	remove *websitecmd.DeleteWebsite,
 	updateShare *websitecmd.UpdateShare,
 	assignTeam *websitecmd.AssignTeam,
 	list *websitequery.ListWebsites,
@@ -32,6 +36,8 @@ func NewHandler(
 ) *Handler {
 	return &Handler{
 		create:      create,
+		update:      update,
+		remove:      remove,
 		updateShare: updateShare,
 		assignTeam:  assignTeam,
 		list:        list,
@@ -46,6 +52,10 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// perm: me.workspace.website.write
 	e.POST("/v1/workspace/website/me", h.Create, h.authMW)
 	// perm: me.workspace.website.write
+	e.PATCH("/v1/workspace/website/me/:id", h.Update, h.authMW)
+	// perm: me.workspace.website.write
+	e.DELETE("/v1/workspace/website/me/:id", h.Delete, h.authMW)
+	// perm: me.workspace.website.write
 	e.PATCH("/v1/workspace/website/me/:id/share", h.UpdateShare, h.authMW)
 	// perm: me.workspace.website.write
 	e.PATCH("/v1/workspace/website/me/:id/team", h.AssignTeam, h.authMW)
@@ -56,6 +66,12 @@ type createWebsiteReq struct {
 	Domain         string     `json:"domain"`
 	TeamID         *uuid.UUID `json:"team_id"`
 	ReportTimezone string     `json:"report_timezone"`
+}
+
+type updateWebsiteReq struct {
+	Name           *string `json:"name"`
+	Domain         *string `json:"domain"`
+	ReportTimezone *string `json:"report_timezone"`
 }
 
 type updateShareReq struct {
@@ -107,6 +123,56 @@ func (h *Handler) Create(c *echo.Context) error {
 		return response.FailErr(c, mapDomainError(err))
 	}
 	return response.Success(c, site)
+}
+
+func (h *Handler) Update(c *echo.Context) error {
+	principal, ok := auth.PrincipalFromContext(c)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if principal.Role == "view-only" || !principal.HasScope("websites:write") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
+	siteID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	var req updateWebsiteReq
+	if err := c.Bind(&req); err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+	}
+	site, err := h.update.Handle(c.Request().Context(), websitecmd.UpdateWebsiteInput{
+		UserID:         principal.ID,
+		WebsiteID:      siteID,
+		Name:           req.Name,
+		Domain:         req.Domain,
+		ReportTimezone: req.ReportTimezone,
+	})
+	if err != nil {
+		return response.FailErr(c, mapDomainError(err))
+	}
+	return response.Success(c, site)
+}
+
+func (h *Handler) Delete(c *echo.Context) error {
+	principal, ok := auth.PrincipalFromContext(c)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if principal.Role == "view-only" || !principal.HasScope("websites:write") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
+	siteID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	if err := h.remove.Handle(c.Request().Context(), websitecmd.DeleteWebsiteInput{
+		UserID:    principal.ID,
+		WebsiteID: siteID,
+	}); err != nil {
+		return response.FailErr(c, mapDomainError(err))
+	}
+	return response.Success(c, map[string]any{"ok": true})
 }
 
 func (h *Handler) UpdateShare(c *echo.Context) error {

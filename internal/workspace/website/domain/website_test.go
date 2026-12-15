@@ -23,3 +23,22 @@ func TestNewWebsiteValidatesReportTimezone(t *testing.T) {
 		t.Fatalf("expected ErrInvalidTimezone, got %v", err)
 	}
 }
+
+func TestValidateFields(t *testing.T) {
+	name, domain, tz, err := ValidateFields("  Marketing  ", "  docs.example.com  ", "")
+	if err != nil {
+		t.Fatalf("expected valid fields, got %v", err)
+	}
+	if name != "Marketing" || domain != "docs.example.com" || tz != "UTC" {
+		t.Fatalf("unexpected normalized fields: %q %q %q", name, domain, tz)
+	}
+	if _, _, _, err := ValidateFields("   ", "example.com", "UTC"); !errors.Is(err, ErrInvalidName) {
+		t.Fatalf("expected ErrInvalidName, got %v", err)
+	}
+	if _, _, _, err := ValidateFields("Site", "bad domain.com", "UTC"); !errors.Is(err, ErrInvalidDomain) {
+		t.Fatalf("expected ErrInvalidDomain, got %v", err)
+	}
+	if _, _, _, err := ValidateFields("Site", "example.com", "Invalid/Zone"); !errors.Is(err, ErrInvalidTimezone) {
+		t.Fatalf("expected ErrInvalidTimezone, got %v", err)
+	}
+}

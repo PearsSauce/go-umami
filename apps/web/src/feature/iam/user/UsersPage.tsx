@@ -34,6 +34,7 @@ import {
 import { ConfirmDialog } from "../../../shared/ConfirmDialog";
 import { formatDate, formatExactNumber } from "../../../shared/dateRange";
 import { PlusIcon, UserShieldIcon } from "../../../shared/icons";
+import { TableRowsSkeleton } from "../../../shared/PageSkeletons";
 
 export interface UsersPageProps {
   token: string;
@@ -282,14 +283,7 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
       )}
 
       {loading && users.length === 0 ? (
-        <Card>
-          <Card.Content>
-            <EmptyState className="flex flex-col items-center justify-center gap-2.5 py-14 text-xs text-muted">
-              <Spinner size="md" color="accent" aria-label="加载用户列表" />
-              <span>正在加载用户列表...</span>
-            </EmptyState>
-          </Card.Content>
-        </Card>
+        <TableRowsSkeleton rows={6} columns={5} />
       ) : users.length === 0 ? (
         <Card>
           <Card.Content>

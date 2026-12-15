@@ -6,7 +6,7 @@ import {
   EmptyState,
   ProgressBar,
   SearchField,
-  Spinner,
+  Skeleton,
   Surface,
   ToggleButton,
   ToggleButtonGroup,
@@ -177,8 +177,8 @@ export function MetricsDetailDrawer({
 
   return (
     <Drawer.Backdrop isOpen={isOpen} onOpenChange={(open) => !open && onClose()} variant="blur">
-      <Drawer.Content placement="right" className="w-full max-w-[600px]">
-        <Drawer.Dialog className="flex h-full flex-col">
+      <Drawer.Content placement="right">
+        <Drawer.Dialog className="flex h-full w-[92vw] max-w-[600px] flex-col sm:w-[580px]">
           <Drawer.CloseTrigger />
           <Drawer.Header className="border-b border-border/70 pb-4">
             <div className="flex flex-wrap items-center gap-2 pr-8">
@@ -246,10 +246,17 @@ export function MetricsDetailDrawer({
             )}
 
             {loading ? (
-              <EmptyState className="flex flex-1 flex-col items-center justify-center gap-2.5 text-xs text-muted">
-                <Spinner size="md" color="accent" aria-label="加载维度明细" />
-                <span>正在加载全量维度明细...</span>
-              </EmptyState>
+              <div className="flex flex-1 flex-col gap-3 py-2" role="status" aria-label="正在加载全量维度明细">
+                {Array.from({ length: 8 }).map((_, idx) => (
+                  <div key={idx} className="flex flex-col gap-1.5 rounded-xl border border-border/50 px-4 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <Skeleton className="h-3.5 w-48 rounded" />
+                      <Skeleton className="h-3.5 w-24 rounded" />
+                    </div>
+                    <Skeleton className="h-1.5 w-full rounded-full" />
+                  </div>
+                ))}
+              </div>
             ) : filteredAndSorted.length === 0 ? (
               <EmptyState className="flex flex-1 items-center justify-center text-xs text-muted">
                 未找到匹配的明细记录

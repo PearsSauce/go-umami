@@ -779,6 +779,25 @@ export function createWebsite(
   );
 }
 
+export function updateWebsite(
+  token: string,
+  websiteId: string,
+  payload: { name?: string; domain?: string; report_timezone?: string },
+): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(
+    `/v1/workspace/website/me/${websiteId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function deleteWebsite(token: string, websiteId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/v1/workspace/website/me/${websiteId}`, { method: "DELETE" }, token);
+}
+
 export function updateWebsiteShare(token: string, websiteId: string, enabled: boolean): Promise<WebsiteItem> {
   return requestJson<WebsiteItem>(
     `/v1/workspace/website/me/${websiteId}/share`,

@@ -1,6 +1,6 @@
 import { CodeBlock } from "@heroui-pro/react/code-block";
 import { Timeline } from "@heroui-pro/react/timeline";
-import { Alert, Button, Chip, Drawer, EmptyState, Spinner, Surface } from "@heroui/react";
+import { Alert, Button, Chip, Drawer, EmptyState, Skeleton, Surface } from "@heroui/react";
 import { useEffect, useMemo, useState } from "react";
 
 import { type EventDetailItem, fetchOverviewEvents } from "../../../shared/apiClient";
@@ -107,8 +107,8 @@ export function SessionJourneyDrawer({
 
   return (
     <Drawer.Backdrop isOpen={isOpen} onOpenChange={(open) => !open && onClose()} variant="blur">
-      <Drawer.Content placement="right" className="w-full max-w-[600px]">
-        <Drawer.Dialog className="flex h-full flex-col">
+      <Drawer.Content placement="right">
+        <Drawer.Dialog className="flex h-full w-[92vw] max-w-[600px] flex-col sm:w-[580px]">
           <Drawer.CloseTrigger />
           <Drawer.Header className="border-b border-border/70 pb-4">
             <div className="flex flex-wrap items-center gap-2 pr-8">
@@ -134,10 +134,22 @@ export function SessionJourneyDrawer({
             )}
 
             {loading ? (
-              <EmptyState className="flex flex-1 flex-col items-center justify-center gap-2.5 py-16 text-xs text-muted">
-                <Spinner size="md" color="accent" aria-label="加载会话轨迹" />
-                <span>正在加载会话行为轨迹...</span>
-              </EmptyState>
+              <div className="flex flex-col gap-4 py-2" role="status" aria-label="正在加载会话行为轨迹">
+                <Surface variant="secondary" className="grid grid-cols-3 gap-3 rounded-xl p-4">
+                  <Skeleton className="h-8 rounded-md" />
+                  <Skeleton className="h-8 rounded-md" />
+                  <Skeleton className="h-8 rounded-md" />
+                </Surface>
+                {Array.from({ length: 5 }).map((_, idx) => (
+                  <div key={idx} className="flex items-start gap-3 px-2">
+                    <Skeleton className="mt-1 h-3 w-3 shrink-0 rounded-full" />
+                    <div className="flex flex-1 flex-col gap-1.5">
+                      <Skeleton className="h-4 w-52 rounded" />
+                      <Skeleton className="h-3 w-36 rounded" />
+                    </div>
+                  </div>
+                ))}
+              </div>
             ) : events.length === 0 ? (
               <EmptyState className="py-16 text-center text-xs text-muted">
                 当前时间窗内未查询到该会话的行为记录

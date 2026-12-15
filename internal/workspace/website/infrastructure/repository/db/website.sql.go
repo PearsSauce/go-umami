@@ -285,6 +285,82 @@ func (q *Queries) ListWebsitesByUser(ctx context.Context, arg ListWebsitesByUser
 	return items, nil
 }
 
+const softDeleteWebsite = `-- name: SoftDeleteWebsite :execrows
+UPDATE workspace_websites
+SET deleted_at = $2,
+    share_id = NULL,
+    updated_at = $2
+WHERE id = $1
+  AND deleted_at IS NULL
+`
+
+type SoftDeleteWebsiteParams struct {
+	ID        uuid.UUID          `json:"id"`
+	DeletedAt pgtype.Timestamptz `json:"deleted_at"`
+}
+
+func (q *Queries) SoftDeleteWebsite(ctx context.Context, arg SoftDeleteWebsiteParams) (int64, error) {
+	result, err := q.db.Exec(ctx, softDeleteWebsite, arg.ID, arg.DeletedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateWebsite = `-- name: UpdateWebsite :one
+UPDATE workspace_websites
+SET name = $2,
+    domain = $3,
+    report_timezone = $4,
+    updated_at = $5
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
+`
+
+type UpdateWebsiteParams struct {
+	ID             uuid.UUID `json:"id"`
+	Name           string    `json:"name"`
+	Domain         string    `json:"domain"`
+	ReportTimezone string    `json:"report_timezone"`
+	UpdatedAt      time.Time `json:"updated_at"`
+}
+
+type UpdateWebsiteRow struct {
+	ID             uuid.UUID   `json:"id"`
+	UserID         uuid.UUID   `json:"user_id"`
+	TeamID         pgtype.UUID `json:"team_id"`
+	Name           string      `json:"name"`
+	Domain         string      `json:"domain"`
+	ShareID        pgtype.Text `json:"share_id"`
+	ReportTimezone string      `json:"report_timezone"`
+	CreatedAt      time.Time   `json:"created_at"`
+	UpdatedAt      time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) UpdateWebsite(ctx context.Context, arg UpdateWebsiteParams) (UpdateWebsiteRow, error) {
+	row := q.db.QueryRow(ctx, updateWebsite,
+		arg.ID,
+		arg.Name,
+		arg.Domain,
+		arg.ReportTimezone,
+		arg.UpdatedAt,
+	)
+	var i UpdateWebsiteRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TeamID,
+		&i.Name,
+		&i.Domain,
+		&i.ShareID,
+		&i.ReportTimezone,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const updateWebsiteShareID = `-- name: UpdateWebsiteShareID :one
 UPDATE workspace_websites
 SET share_id = $2,

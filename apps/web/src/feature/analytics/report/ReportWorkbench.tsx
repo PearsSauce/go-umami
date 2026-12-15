@@ -43,6 +43,7 @@ import {
 } from "../../../shared/dateRange";
 import { DateRangeSelector } from "../../../shared/DateRangeSelector";
 import { DownloadIcon } from "../../../shared/icons";
+import { ChartSkeleton, TableRowsSkeleton } from "../../../shared/PageSkeletons";
 
 export interface ReportWorkbenchProps {
   token: string;
@@ -746,10 +747,10 @@ export function ReportWorkbench({
             </Card.Header>
             <Card.Content className="flex flex-col gap-5">
               {retentionLoading && !retentionData ? (
-                <EmptyState className="flex flex-col items-center justify-center gap-2.5 py-12 text-xs text-muted">
-                  <Spinner size="md" color="accent" aria-label="计算留存矩阵" />
-                  <span>正在计算留存矩阵...</span>
-                </EmptyState>
+                <div className="flex flex-col gap-5">
+                  <ChartSkeleton height={200} embedded />
+                  <TableRowsSkeleton rows={5} columns={6} wrapped={false} />
+                </div>
               ) : !retentionData || retentionData.rows.length === 0 ? (
                 <EmptyState className="py-12 text-center text-xs text-muted">当前时间范围内暂无留存队列数据</EmptyState>
               ) : (
