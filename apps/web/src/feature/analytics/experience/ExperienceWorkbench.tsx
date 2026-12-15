@@ -1,3 +1,4 @@
+import { ActionBar } from "@heroui-pro/react/action-bar";
 import { CodeBlock } from "@heroui-pro/react/code-block";
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
@@ -8,6 +9,7 @@ import {
   Alert,
   Button,
   Card,
+  Checkbox,
   Chip,
   EmptyState,
   ListBox,
@@ -116,6 +118,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   const [issueFilter, setIssueFilter] = useState<"all" | "open" | "resolved" | "ignored">("all");
   const [issues, setIssues] = useState<ErrorIssueItem[]>([]);
   const [selectedIssueId, setSelectedIssueId] = useState<string>("");
+  const [checkedIssueIds, setCheckedIssueIds] = useState<Set<string>>(() => new Set());
   const [issueEvents, setIssueEvents] = useState<ErrorEventItem[]>([]);
 
   const [vitalsReport, setVitalsReport] = useState<VitalsReportResponse | null>(null);
@@ -197,6 +200,15 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     try {
       const res = await listErrorIssues(token, websiteId, issueFilter);
       setIssues(res.items);
+      setCheckedIssueIds((prev) => {
+        if (prev.size === 0) return prev;
+        const valid = new Set(res.items.map((item) => item.id));
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (valid.has(id)) next.add(id);
+        }
+        return next;
+      });
       setSelectedIssueId((prev) => {
         if (prev && res.items.some((i) => i.id === prev)) return prev;
         return res.items[0]?.id ?? "";
@@ -465,6 +477,45 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     }
   };
 
+  const toggleIssueChecked = (issueId: string, checked: boolean) => {
+    setCheckedIssueIds((prev) => {
+      const next = new Set(prev);
+      if (checked) {
+        next.add(issueId);
+      } else {
+        next.delete(issueId);
+      }
+      return next;
+    });
+  };
+
+  const toggleAllIssuesChecked = (checked: boolean) => {
+    if (!checked) {
+      setCheckedIssueIds(new Set());
+      return;
+    }
+    setCheckedIssueIds(new Set(issues.map((it) => it.id)));
+  };
+
+  const handleBatchIssueStatus = async (status: "open" | "resolved" | "ignored") => {
+    if (!websiteId || checkedIssueIds.size === 0) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const targetIds = [...checkedIssueIds];
+      const results = await Promise.all(targetIds.map((id) => updateErrorIssueStatus(token, websiteId, id, status)));
+      const statusMap = new Map(results.map((r) => [r.id, r.status]));
+      setIssues((prev) => prev.map((it) => (statusMap.has(it.id) ? { ...it, status: statusMap.get(it.id)! } : it)));
+      setCheckedIssueIds(new Set());
+      setNotice(`已批量将 ${results.length} 项错误更新为「${issueStatusLabel(status)}」。`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "批量更新错误状态失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleSeedVitals = async () => {
     if (!websiteId) return;
     setBusy(true);
@@ -560,11 +611,30 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     </Card>
   );
 
+  const allIssuesChecked = issues.length > 0 && checkedIssueIds.size === issues.length;
+  const someIssuesChecked = checkedIssueIds.size > 0 && checkedIssueIds.size < issues.length;
+
   const errorListCard = (
     <Card className="flex h-full flex-col overflow-hidden p-0">
       <Card.Header className="flex flex-col gap-3 border-b border-border/70 p-4">
-        <div className="flex items-center justify-between">
-          <Card.Title className="text-sm">错误聚合</Card.Title>
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            {issues.length > 0 && (
+              <Checkbox
+                aria-label="全选当前错误问题"
+                isSelected={allIssuesChecked}
+                isIndeterminate={someIssuesChecked}
+                onChange={toggleAllIssuesChecked}
+              >
+                <Checkbox.Content>
+                  <Checkbox.Control>
+                    <Checkbox.Indicator />
+                  </Checkbox.Control>
+                </Checkbox.Content>
+              </Checkbox>
+            )}
+            <Card.Title className="text-sm">错误聚合</Card.Title>
+          </div>
           <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedErrors()}>
             {busy && <Spinner size="sm" color="current" />}
             <span>载入样本</span>
@@ -591,26 +661,41 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
       <Card.Content className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5">
         {issues.map((issue) => {
           const active = issue.id === selectedIssueId;
+          const isChecked = checkedIssueIds.has(issue.id);
           return (
-            <Button
-              key={issue.id}
-              fullWidth
-              variant={active ? "secondary" : "ghost"}
-              onPress={() => setSelectedIssueId(issue.id)}
-              className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono font-semibold text-foreground">{issue.name}</span>
-                <Chip color={issueStatusColor(issue.status)} variant="soft" size="sm">
-                  <Chip.Label>{issueStatusLabel(issue.status)}</Chip.Label>
-                </Chip>
+            <div key={issue.id} className="flex items-start gap-2">
+              <div className="pt-2.5 pl-1">
+                <Checkbox
+                  aria-label={`选择错误 ${issue.name}`}
+                  isSelected={isChecked}
+                  onChange={(checked) => toggleIssueChecked(issue.id, checked)}
+                >
+                  <Checkbox.Content>
+                    <Checkbox.Control>
+                      <Checkbox.Indicator />
+                    </Checkbox.Control>
+                  </Checkbox.Content>
+                </Checkbox>
               </div>
-              <span className="line-clamp-2 text-[11px] font-normal text-muted">{issue.message}</span>
-              <div className="flex items-center justify-between text-[11px] font-normal text-muted tabular-nums">
-                <span className="truncate">{issue.last_url_path}</span>
-                <span>{issue.occurrences} 次</span>
-              </div>
-            </Button>
+              <Button
+                fullWidth
+                variant={active ? "secondary" : "ghost"}
+                onPress={() => setSelectedIssueId(issue.id)}
+                className="h-auto min-w-0 flex-1 flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate font-mono font-semibold text-foreground">{issue.name}</span>
+                  <Chip color={issueStatusColor(issue.status)} variant="soft" size="sm">
+                    <Chip.Label>{issueStatusLabel(issue.status)}</Chip.Label>
+                  </Chip>
+                </div>
+                <span className="line-clamp-2 text-[11px] font-normal text-muted">{issue.message}</span>
+                <div className="flex items-center justify-between text-[11px] font-normal text-muted tabular-nums">
+                  <span className="truncate">{issue.last_url_path}</span>
+                  <span>{issue.occurrences} 次</span>
+                </div>
+              </Button>
+            </div>
           );
         })}
         {issues.length === 0 && (
@@ -1057,6 +1142,44 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
           </div>
         </Tabs.Panel>
       </Tabs>
+      <ActionBar isOpen={checkedIssueIds.size > 0} aria-label="错误问题批量操作栏">
+        <ActionBar.Prefix>
+          <Chip size="sm" variant="soft" color="accent">
+            <Chip.Label className="tabular-nums">已选 {checkedIssueIds.size} 项</Chip.Label>
+          </Chip>
+        </ActionBar.Prefix>
+        <ActionBar.Content>
+          <Button
+            size="sm"
+            variant="primary"
+            isDisabled={busy}
+            onPress={() => void handleBatchIssueStatus("resolved")}
+          >
+            批量标记解决
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={busy}
+            onPress={() => void handleBatchIssueStatus("ignored")}
+          >
+            批量忽略
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            isDisabled={busy}
+            onPress={() => void handleBatchIssueStatus("open")}
+          >
+            批量重新打开
+          </Button>
+        </ActionBar.Content>
+        <ActionBar.Suffix>
+          <Button size="sm" variant="ghost" isDisabled={busy} onPress={() => setCheckedIssueIds(new Set())}>
+            取消选择
+          </Button>
+        </ActionBar.Suffix>
+      </ActionBar>
     </div>
   );
 }

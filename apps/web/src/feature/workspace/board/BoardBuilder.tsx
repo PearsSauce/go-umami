@@ -1,5 +1,6 @@
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
+import { Widget } from "@heroui-pro/react/widget";
 import {
   Alert,
   Button,
@@ -468,9 +469,12 @@ export function BoardBuilder({
       {activeBoard ? (
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
           {activeBoard.widgets.map((w, idx) => (
-            <Card key={w.id} className={COL_SPAN_CLASS[w.col_span] ?? "lg:col-span-6"}>
-              <Card.Header className="flex flex-row items-center justify-between gap-2">
-                <Card.Title className="text-sm">{w.title}</Card.Title>
+            <Widget key={w.id} className={COL_SPAN_CLASS[w.col_span] ?? "lg:col-span-6"}>
+              <Widget.Header className="py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  <Widget.Title className="truncate">{w.title}</Widget.Title>
+                  <Widget.Description className="hidden shrink-0 sm:inline">{w.col_span} 列</Widget.Description>
+                </div>
                 {editMode && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <ToggleButtonGroup
@@ -517,9 +521,9 @@ export function BoardBuilder({
                     </Button>
                   </div>
                 )}
-              </Card.Header>
-              <Card.Content>{renderWidgetBody(w)}</Card.Content>
-            </Card>
+              </Widget.Header>
+              <Widget.Content>{renderWidgetBody(w)}</Widget.Content>
+            </Widget>
           ))}
         </div>
       ) : (

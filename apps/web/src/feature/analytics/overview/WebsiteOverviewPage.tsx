@@ -17,7 +17,7 @@ import {
   TagGroup,
   Tooltip,
 } from "@heroui/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   type ActiveVisitorsResponse,
@@ -48,6 +48,11 @@ import {
 } from "../../../shared/dateRange";
 import { GlobeIcon, RefreshIcon } from "../../../shared/icons";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
+
+// MapLibre 离线世界地图独立延迟拆包，避免进入首屏主壳体积预算。
+const VisitorGeoMap = lazy(() =>
+  import("../../../shared/VisitorGeoMap").then((m) => ({ default: m.VisitorGeoMap })),
+);
 
 export interface WebsiteOverviewPageProps {
   token: string;
@@ -616,6 +621,26 @@ export function WebsiteOverviewPage({
           onSelectValue={toggleFilter}
         />
       </section>
+
+      <Suspense
+        fallback={
+          <Card>
+            <Card.Content>
+              <EmptyState className="flex h-[340px] flex-col items-center justify-center gap-2.5 text-xs text-muted">
+                <Spinner size="md" color="accent" aria-label="加载全球访客地图" />
+                <span>正在加载全球访客分布地图...</span>
+              </EmptyState>
+            </Card.Content>
+          </Card>
+        }
+      >
+        <VisitorGeoMap
+          items={geoItems}
+          totalVisitors={stats?.visitors ?? 0}
+          activeCountry={filters.country}
+          onSelectCountry={(code) => toggleFilter("country", code)}
+        />
+      </Suspense>
     </div>
   );
 }
