@@ -73,6 +73,20 @@ func InjectSiteBrandMeta(indexHTML string, brand SiteBrandMeta) string {
 	return rendered
 }
 
+// InjectServedProtoMeta 在请求经由 HTTPS（含反代 X-Forwarded-Proto: https）下发 HTML 时写入协议标记，
+// 使内置 WebView（如 iOS QQ WKWebView 打开裸域名残留 http:// 文档基址）在挂载 React 前立即统一切换至 https://，
+// 避免同页内 http:// 与 https:// 两套 ES Module 重复执行并争抢 #root。
+func InjectServedProtoMeta(indexHTML string, scheme string) string {
+	if !strings.EqualFold(strings.TrimSpace(scheme), "https") {
+		return indexHTML
+	}
+	const protoTag = "\n  <meta name=\"umami-served-proto\" content=\"https\" />\n"
+	if idx := strings.Index(strings.ToLower(indexHTML), "</head>"); idx >= 0 {
+		return indexHTML[:idx] + protoTag + indexHTML[idx:]
+	}
+	return indexHTML + protoTag
+}
+
 // InjectShareOGMeta 将 HTML 转义后的 Open Graph 与 Twitter 卡片标签注入嵌入的 SPA index.html 头部。
 // 对所有来自数据库的站点名称、域名与分享标识统一执行 html.EscapeString，防止存储型 XSS 注入。
 func InjectShareOGMeta(indexHTML string, meta ShareMetadata, baseURL string) string {

@@ -228,4 +228,16 @@ func TestSPAAndShareInjectDynamicSiteBrandWithEscaping(t *testing.T) {
 	if !strings.Contains(shareBody, `property="og:site_name" content="青桔统计 &lt;Test&gt;"`) {
 		t.Fatalf("expected escaped og:site_name, got: %s", shareBody)
 	}
+
+	// 3. 仅当请求经由 HTTPS（含 X-Forwarded-Proto: https）下发时注入 umami-served-proto，普通 HTTP 不注入。
+	if strings.Contains(body, `name="umami-served-proto"`) {
+		t.Fatalf("plain HTTP SPA response must not inject umami-served-proto, got: %s", body)
+	}
+	httpsReq := httptest.NewRequest(http.MethodGet, "http://tj.tqq.me/", nil)
+	httpsReq.Header.Set("X-Forwarded-Proto", "https")
+	httpsRec := httptest.NewRecorder()
+	e.ServeHTTP(httpsRec, httpsReq)
+	if !strings.Contains(httpsRec.Body.String(), `<meta name="umami-served-proto" content="https" />`) {
+		t.Fatalf("HTTPS forwarded SPA response must inject umami-served-proto, got: %s", httpsRec.Body.String())
+	}
 }

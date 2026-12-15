@@ -136,10 +136,7 @@ func (h *Handler) ServeSharePage(c *echo.Context) error {
 		return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
 	}
 
-	scheme := c.Scheme()
-	if scheme == "" {
-		scheme = "http"
-	}
+	scheme := requestServedScheme(c)
 	baseURL := ""
 	if host := strings.TrimSpace(c.Request().Host); host != "" {
 		baseURL = scheme + "://" + host
@@ -149,6 +146,7 @@ func (h *Handler) ServeSharePage(c *echo.Context) error {
 		brand = h.brandReader.CurrentSiteBrand()
 	}
 	rendered := webembeddomain.InjectShareOGMetaWithBrand(h.indexHTML, meta, baseURL, brand)
+	rendered = webembeddomain.InjectServedProtoMeta(rendered, scheme)
 
 	hdr := c.Response().Header()
 	hdr.Set("Cache-Control", "no-cache")
@@ -183,6 +181,7 @@ func (h *Handler) ServeSPAFallback(c *echo.Context) error {
 	if h.brandReader != nil {
 		rendered = webembeddomain.InjectSiteBrandMeta(rendered, h.brandReader.CurrentSiteBrand())
 	}
+	rendered = webembeddomain.InjectServedProtoMeta(rendered, requestServedScheme(c))
 
 	hdr := c.Response().Header()
 	hdr.Set("Cache-Control", "no-cache")
@@ -208,6 +207,22 @@ func (h *Handler) serveDistFile(c *echo.Context, filePath, cacheControl string) 
 		return c.NoContent(http.StatusNotModified)
 	}
 	return c.Blob(http.StatusOK, detectContentType(filePath), raw)
+}
+
+func requestServedScheme(c *echo.Context) string {
+	if c.Request().TLS != nil {
+		return "https"
+	}
+	if forwarded := strings.TrimSpace(c.Request().Header.Get("X-Forwarded-Proto")); forwarded != "" {
+		first := strings.TrimSpace(strings.Split(forwarded, ",")[0])
+		if strings.EqualFold(first, "https") {
+			return "https"
+		}
+	}
+	if strings.EqualFold(c.Scheme(), "https") {
+		return "https"
+	}
+	return "http"
 }
 
 func cleanSubPath(raw string) string {
