@@ -37,6 +37,13 @@ import {
   updateErrorIssueStatus,
   type VitalsReportResponse,
 } from "../../../shared/apiClient";
+import {
+  formatBytes,
+  formatDateTime,
+  formatExactNumber,
+  formatPercent,
+  formatVitalValue,
+} from "../../../shared/dateRange";
 import { HEATMAP_SCENARIOS, sanitizeHeatmapHtml } from "./heatmapEngine";
 import {
   buildSyntheticReplayWithXSS,
@@ -49,12 +56,6 @@ export interface ExperienceWorkbenchProps {
   token: string;
   websiteId: string;
   websiteName: string;
-}
-
-function formatVitalValue(metric: string, val?: number): string {
-  if (typeof val !== "number") return "—";
-  if (metric === "CLS") return val.toFixed(3);
-  return `${Math.round(val)} ms`;
 }
 
 function ratingChipColor(rating: "good" | "needs-improvement" | "poor"): "success" | "warning" | "danger" {
@@ -547,7 +548,8 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                         <span className="shrink-0 text-[11px] text-muted tabular-nums">{s.chunk_count} 分片</span>
                       </div>
                       <span className="font-mono text-[11px] text-muted tabular-nums">
-                        {s.session_id.slice(0, 8)} · {s.event_count} 事件 · {(s.total_bytes / 1024).toFixed(1)} KB
+                        {s.session_id.slice(0, 8)} · {formatExactNumber(s.event_count)} 事件 ·{" "}
+                        {formatBytes(s.total_bytes)}
                       </span>
                     </Button>
                   );
@@ -765,11 +767,15 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                     <Surface variant="secondary" className="grid grid-cols-3 gap-3 rounded-xl p-3.5 text-xs tabular-nums">
                       <div>
                         <div className="text-muted">发生次数</div>
-                        <div className="mt-0.5 text-base font-bold text-foreground">{selectedIssue.occurrences}</div>
+                        <div className="mt-0.5 text-base font-bold text-foreground">
+                          {formatExactNumber(selectedIssue.occurrences)}
+                        </div>
                       </div>
                       <div>
                         <div className="text-muted">影响会话</div>
-                        <div className="mt-0.5 text-base font-bold text-foreground">{selectedIssue.affected_sessions}</div>
+                        <div className="mt-0.5 text-base font-bold text-foreground">
+                          {formatExactNumber(selectedIssue.affected_sessions)}
+                        </div>
                       </div>
                       <div>
                         <div className="text-muted">最近版本</div>
@@ -794,9 +800,9 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                         {issueEvents.slice(0, 6).map((ev) => (
                           <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
                             <span className="truncate font-mono text-foreground">{ev.url_path}</span>
-                            <span className="text-muted">
+                            <span className="text-muted tabular-nums">
                               {[ev.browser, ev.os, ev.release].filter(Boolean).join(" · ")} ·{" "}
-                              {new Date(ev.occurred_at).toLocaleString()}
+                              {formatDateTime(ev.occurred_at)}
                             </span>
                           </div>
                         ))}
@@ -856,7 +862,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                       <span>P95 {formatVitalValue(m.metric_name, m.p95)}</span>
                     </div>
                     <div className="text-[11px] text-muted">
-                      达标率 {m.good_rate}% · {m.samples} 样本
+                      达标率 {formatPercent(m.good_rate, 1)} · {formatExactNumber(m.samples)} 样本
                     </div>
                   </Card.Content>
                 </Card>
@@ -889,7 +895,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                       {vitalsReport.paths.map((row) => (
                         <Table.Row key={row.url_path} id={row.url_path}>
                           <Table.Cell className="font-mono text-foreground">{row.url_path}</Table.Cell>
-                          <Table.Cell className="text-right text-muted">{row.samples}</Table.Cell>
+                          <Table.Cell className="text-right text-muted">{formatExactNumber(row.samples)}</Table.Cell>
                           <Table.Cell className="text-right text-foreground">
                             {formatVitalValue("LCP", row.lcp_p75)}
                           </Table.Cell>

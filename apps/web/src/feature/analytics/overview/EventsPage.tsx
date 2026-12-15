@@ -18,22 +18,35 @@ import {
   type MetricItem,
   type WebsiteItem,
 } from "../../../shared/apiClient";
-import { buildDateWindow, DATE_RANGE_OPTIONS, type DateRangePreset } from "../../../shared/dateRange";
+import {
+  buildDateWindow,
+  DATE_RANGE_OPTIONS,
+  type DateRangePreset,
+  formatDateTime,
+  formatDateWindowLabel,
+  formatExactNumber,
+} from "../../../shared/dateRange";
 
 export interface EventsPageProps {
   token: string;
   website: WebsiteItem;
   datePreset: DateRangePreset;
   onDatePresetChange: (preset: DateRangePreset) => void;
+  timezone?: string;
 }
 
-export function EventsPage({ token, website, datePreset, onDatePresetChange }: EventsPageProps) {
+export function EventsPage({ token, website, datePreset, onDatePresetChange, timezone }: EventsPageProps) {
   const [events, setEvents] = useState<EventDetailItem[]>([]);
   const [topEvents, setTopEvents] = useState<MetricItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const windowBounds = useMemo(() => buildDateWindow(datePreset), [datePreset]);
+  const activeTZ = timezone || website.ReportTimezone || "Asia/Shanghai";
+  const windowBounds = useMemo(() => buildDateWindow(datePreset, activeTZ), [datePreset, activeTZ]);
+  const windowLabel = useMemo(
+    () => formatDateWindowLabel(datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ),
+    [datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -65,28 +78,33 @@ export function EventsPage({ token, website, datePreset, onDatePresetChange }: E
           <h1 className="text-xl font-semibold tracking-tight text-foreground">事件</h1>
           <p className="mt-0.5 text-xs text-muted">{website.Name} · 页面访问与自定义埋点事件流水</p>
         </div>
-        <Select
-          aria-label="选择统计时间范围"
-          variant="secondary"
-          value={datePreset}
-          onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
-          className="w-36"
-        >
-          <Select.Trigger>
-            <Select.Value />
-            <Select.Indicator />
-          </Select.Trigger>
-          <Select.Popover>
-            <ListBox>
-              {DATE_RANGE_OPTIONS.map((opt) => (
-                <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
-                  {opt.label}
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip size="sm" variant="soft" color="default" className="hidden sm:inline-flex">
+            <Chip.Label className="font-mono text-[11px] tabular-nums">{windowLabel}</Chip.Label>
+          </Chip>
+          <Select
+            aria-label="选择统计时间范围"
+            variant="secondary"
+            value={datePreset}
+            onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
+            className="w-36"
+          >
+            <Select.Trigger>
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {DATE_RANGE_OPTIONS.map((opt) => (
+                  <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
+                    {opt.label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+        </div>
       </div>
 
       {error && (
@@ -110,7 +128,8 @@ export function EventsPage({ token, website, datePreset, onDatePresetChange }: E
                 <div className="flex items-center justify-between gap-3">
                   <span className="font-mono text-xs font-medium text-foreground">{item.value}</span>
                   <span className="text-xs text-muted tabular-nums">
-                    <strong className="text-foreground">{item.pageviews}</strong> 次 · {item.visitors} 访客
+                    <strong className="text-foreground">{formatExactNumber(item.pageviews)}</strong> 次 ·{" "}
+                    {formatExactNumber(item.visitors)} 访客
                   </span>
                 </div>
                 <ProgressBar
@@ -172,7 +191,7 @@ export function EventsPage({ token, website, datePreset, onDatePresetChange }: E
                       {[ev.browser, ev.os, ev.device].filter(Boolean).join(" · ") || "—"}
                     </Table.Cell>
                     <Table.Cell className="text-right text-xs text-muted tabular-nums">
-                      {new Date(ev.created_at).toLocaleString()}
+                      {formatDateTime(ev.created_at, activeTZ)}
                     </Table.Cell>
                   </Table.Row>
                 ))}

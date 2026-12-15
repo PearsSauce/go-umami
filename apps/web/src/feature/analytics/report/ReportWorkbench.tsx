@@ -25,7 +25,14 @@ import {
   runAttributionReport,
   runFunnelReport,
 } from "../../../shared/apiClient";
-import { DATE_RANGE_OPTIONS, type DateRangePreset, TIMEZONE_OPTIONS } from "../../../shared/dateRange";
+import {
+  DATE_RANGE_OPTIONS,
+  type DateRangePreset,
+  formatDateWindowLabel,
+  formatExactNumber,
+  formatPercent,
+  TIMEZONE_OPTIONS,
+} from "../../../shared/dateRange";
 
 export interface ReportWorkbenchProps {
   token: string;
@@ -35,6 +42,7 @@ export interface ReportWorkbenchProps {
   onDatePresetChange: (preset: DateRangePreset) => void;
   startAt: string;
   endAt: string;
+  timezone?: string;
 }
 
 const WINDOW_OPTIONS = [
@@ -57,6 +65,7 @@ export function ReportWorkbench({
   onDatePresetChange,
   startAt,
   endAt,
+  timezone = "Asia/Shanghai",
 }: ReportWorkbenchProps) {
   const [error, setError] = useState<string | null>(null);
 
@@ -160,28 +169,35 @@ export function ReportWorkbench({
           <h1 className="text-xl font-semibold tracking-tight text-foreground">报表</h1>
           <p className="mt-0.5 text-xs text-muted">{websiteName} · 漏斗转化、留存队列与转化渠道归因</p>
         </div>
-        <Select
-          aria-label="选择统计时间范围"
-          variant="secondary"
-          value={datePreset}
-          onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
-          className="w-36"
-        >
-          <Select.Trigger>
-            <Select.Value />
-            <Select.Indicator />
-          </Select.Trigger>
-          <Select.Popover>
-            <ListBox>
-              {DATE_RANGE_OPTIONS.map((opt) => (
-                <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
-                  {opt.label}
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip size="sm" variant="soft" color="default" className="hidden sm:inline-flex">
+            <Chip.Label className="font-mono text-[11px] tabular-nums">
+              {formatDateWindowLabel(datePreset, startAt, endAt, timezone)}
+            </Chip.Label>
+          </Chip>
+          <Select
+            aria-label="选择统计时间范围"
+            variant="secondary"
+            value={datePreset}
+            onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
+            className="w-36"
+          >
+            <Select.Trigger>
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {DATE_RANGE_OPTIONS.map((opt) => (
+                  <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
+                    {opt.label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+        </div>
       </div>
 
       {error && (
@@ -344,11 +360,11 @@ export function ReportWorkbench({
                           </Chip>
                         </div>
                         <div className="flex items-center gap-3 text-xs tabular-nums">
-                          <span className="font-semibold text-foreground">{s.visitors.toLocaleString()} 访客</span>
+                          <span className="font-semibold text-foreground">{formatExactNumber(s.visitors)} 访客</span>
                           <span className="text-emerald-600 dark:text-emerald-400">
-                            总转化 {s.overall_conversion_rate}%
+                            总转化 {formatPercent(s.overall_conversion_rate, 1)}
                           </span>
-                          {s.step > 1 && <span className="text-muted">流失 {s.dropoff}</span>}
+                          {s.step > 1 && <span className="text-muted">流失 {formatExactNumber(s.dropoff)}</span>}
                         </div>
                       </div>
                       <ProgressBar aria-label={`步骤 ${s.step} 转化率`} value={widthPct} color="accent" size="md">
@@ -424,7 +440,7 @@ export function ReportWorkbench({
                           <Table.Row key={row.date} id={row.date}>
                             <Table.Cell className="font-medium text-foreground">{row.date}</Table.Cell>
                             <Table.Cell className="text-right font-semibold text-foreground">
-                              {row.cohort_size}
+                              {formatExactNumber(row.cohort_size)}
                             </Table.Cell>
                             {Array.from({ length: 8 }, (_, offset) => {
                               const cell = row.retention.find((c) => c.day_offset === offset);
@@ -447,7 +463,7 @@ export function ReportWorkbench({
                                   }}
                                   className="text-center font-medium text-foreground"
                                 >
-                                  {cell.rate}%
+                                  {formatPercent(cell.rate, 1)}
                                 </Table.Cell>
                               );
                             })}
@@ -580,7 +596,7 @@ export function ReportWorkbench({
                 </Button>
               </div>
               <div className="text-xs text-muted tabular-nums">
-                总转化访客：<strong className="text-foreground">{attrData?.total_conversions ?? 0}</strong>
+                总转化访客：<strong className="text-foreground">{formatExactNumber(attrData?.total_conversions ?? 0)}</strong>
               </div>
             </Card.Header>
 
@@ -590,8 +606,8 @@ export function ReportWorkbench({
                   <div className="flex items-center justify-between gap-3">
                     <span className="font-medium text-foreground">{item.channel}</span>
                     <span className="flex items-center gap-3 tabular-nums">
-                      <span className="font-semibold text-foreground">{item.conversions} 次转化</span>
-                      <span className="w-12 text-right text-xs text-muted">{item.share}%</span>
+                      <span className="font-semibold text-foreground">{formatExactNumber(item.conversions)} 次转化</span>
+                      <span className="w-12 text-right text-xs text-muted">{formatPercent(item.share, 1)}</span>
                     </span>
                   </div>
                   <ProgressBar aria-label={`${item.channel} 归因占比`} value={Math.max(3, item.share)} color="accent" size="sm">

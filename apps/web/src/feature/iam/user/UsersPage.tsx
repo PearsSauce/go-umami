@@ -28,6 +28,7 @@ import {
   type SystemRole,
   type UserProfile,
 } from "../../../shared/apiClient";
+import { formatDate, formatExactNumber } from "../../../shared/dateRange";
 import { PlusIcon, UserShieldIcon } from "../../../shared/icons";
 
 export interface UsersPageProps {
@@ -226,19 +227,25 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
         <Card>
           <Card.Content className="flex flex-col gap-1 py-4">
             <span className="text-xs font-medium text-muted">总用户数</span>
-            <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">{stats.total}</span>
+            <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+              {formatExactNumber(stats.total)}
+            </span>
           </Card.Content>
         </Card>
         <Card>
           <Card.Content className="flex flex-col gap-1 py-4">
             <span className="text-xs font-medium text-muted">活跃管理员</span>
-            <span className="text-2xl font-bold tracking-tight text-accent tabular-nums">{stats.admins}</span>
+            <span className="text-2xl font-bold tracking-tight text-accent tabular-nums">
+              {formatExactNumber(stats.admins)}
+            </span>
           </Card.Content>
         </Card>
         <Card>
           <Card.Content className="flex flex-col gap-1 py-4">
             <span className="text-xs font-medium text-muted">已停用账号</span>
-            <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">{stats.disabled}</span>
+            <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+              {formatExactNumber(stats.disabled)}
+            </span>
           </Card.Content>
         </Card>
       </div>
@@ -321,7 +328,7 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
                         </Chip>
                       </Table.Cell>
                       <Table.Cell className="text-xs text-muted tabular-nums">
-                        {new Date(u.created_at).toLocaleDateString()}
+                        {formatDate(u.created_at)}
                       </Table.Cell>
                       <Table.Cell>
                         <div className="flex items-center justify-end gap-2">

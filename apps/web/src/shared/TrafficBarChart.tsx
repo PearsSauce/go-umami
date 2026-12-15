@@ -2,6 +2,7 @@ import { Card, Chip, EmptyState, Spinner } from "@heroui/react";
 import { useMemo, useState } from "react";
 
 import type { AnnotationItem, TimeSeriesPoint } from "./apiClient";
+import { formatChartAxisLabel, formatExactNumber } from "./dateRange";
 
 export interface TrafficBarChartProps {
   series: TimeSeriesPoint[];
@@ -21,11 +22,6 @@ function computeNiceMax(rawMax: number): number {
   else if (normalized <= 8) step = 8;
   else step = 10;
   return Math.ceil(step * magnitude);
-}
-
-function formatAxisLabel(dateStr: string): string {
-  if (dateStr.length >= 10) return dateStr.slice(5, 10);
-  return dateStr;
 }
 
 export function TrafficBarChart({ series, annotations = [], loading = false }: TrafficBarChartProps) {
@@ -86,10 +82,10 @@ export function TrafficBarChart({ series, annotations = [], loading = false }: T
                 <Chip.Label>{hoveredPoint.date}</Chip.Label>
               </Chip>
               <Chip size="sm" variant="soft" color="accent">
-                <Chip.Label>浏览量 {hoveredPoint.pageviews.toLocaleString()}</Chip.Label>
+                <Chip.Label>浏览量 {formatExactNumber(hoveredPoint.pageviews)}</Chip.Label>
               </Chip>
               <Chip size="sm" variant="soft" color="success">
-                <Chip.Label>访客 {hoveredPoint.visitors.toLocaleString()}</Chip.Label>
+                <Chip.Label>访客 {formatExactNumber(hoveredPoint.visitors)}</Chip.Label>
               </Chip>
               {hoveredAnns.length > 0 && (
                 <Chip size="sm" variant="soft" color="warning">
@@ -139,7 +135,7 @@ export function TrafficBarChart({ series, annotations = [], loading = false }: T
                       fontSize="11"
                       className="tabular-nums"
                     >
-                      {tick.toLocaleString()}
+                      {formatExactNumber(tick)}
                     </text>
                   </g>
                 );
@@ -203,7 +199,7 @@ export function TrafficBarChart({ series, annotations = [], loading = false }: T
                         fontWeight={isHovered ? 600 : 400}
                         className="tabular-nums"
                       >
-                        {formatAxisLabel(pt.date)}
+                        {formatChartAxisLabel(pt.date)}
                       </text>
                     )}
                   </g>

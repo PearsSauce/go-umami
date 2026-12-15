@@ -18,6 +18,9 @@ import {
   buildDateWindow,
   DATE_RANGE_OPTIONS,
   type DateRangePreset,
+  formatDateWindowLabel,
+  formatExactNumber,
+  formatPercent,
   formatShortNumber,
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
@@ -37,7 +40,12 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const windowBounds = useMemo(() => buildDateWindow(datePreset), [datePreset]);
+  const activeTZ = timezone || data?.stats.timezone || "Asia/Shanghai";
+  const windowBounds = useMemo(() => buildDateWindow(datePreset, activeTZ), [datePreset, activeTZ]);
+  const windowLabel = useMemo(
+    () => formatDateWindowLabel(datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ),
+    [datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ],
+  );
 
   const loadShare = useCallback(
     async (tz: string) => {
@@ -66,7 +74,6 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
     void loadShare(timezone);
   }, [timezone, loadShare]);
 
-  const activeTZ = timezone || data?.stats.timezone || "Asia/Shanghai";
   const maxPageVisitors = Math.max(1, ...(data?.top_pages.map((p) => p.visitors) ?? [1]));
   const totalVisitors = Math.max(1, data?.stats.visitors ?? 1);
 
@@ -136,7 +143,7 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
                     <h1 className="text-xl font-semibold tracking-tight text-foreground">{data.website.name}</h1>
                     <Chip size="sm" variant="soft" color="success">
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                      <Chip.Label className="tabular-nums">{data.active_visitors} 人在线</Chip.Label>
+                      <Chip.Label className="tabular-nums">{formatExactNumber(data.active_visitors)} 人在线</Chip.Label>
                     </Chip>
                   </div>
                   <div className="mt-0.5 text-xs text-muted">{data.website.domain}</div>
@@ -144,6 +151,10 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <Chip size="sm" variant="soft" color="default" className="hidden sm:inline-flex">
+                  <Chip.Label className="font-mono text-[11px] tabular-nums">{windowLabel}</Chip.Label>
+                </Chip>
+
                 <Select
                   aria-label="选择统计时间范围"
                   variant="secondary"
@@ -231,7 +242,7 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
                 <div className="flex flex-col gap-1 px-6 py-4">
                   <span className="text-xs font-medium text-muted">当前在线</span>
                   <span className="text-[28px] font-bold tracking-tight text-emerald-600 tabular-nums dark:text-emerald-400">
-                    {data.active_visitors}
+                    {formatExactNumber(data.active_visitors)}
                   </span>
                 </div>
               </div>
@@ -246,15 +257,17 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
               </Card.Header>
               <Card.Content className="flex flex-col gap-3 p-4">
                 {data.top_pages.map((item) => {
-                  const pct = Math.min(100, Math.round((item.visitors / totalVisitors) * 100));
+                  const pctLabel = formatPercent((item.visitors / totalVisitors) * 100);
                   const barW = Math.max(3, Math.round((item.visitors / maxPageVisitors) * 100));
                   return (
                     <div key={item.value} className="flex flex-col gap-1.5 text-[13px]">
                       <div className="flex items-center justify-between gap-3">
                         <span className="truncate text-foreground">{item.value}</span>
                         <span className="flex items-center gap-3 tabular-nums">
-                          <span className="font-semibold text-foreground">{formatShortNumber(item.visitors)}</span>
-                          <span className="w-9 text-right text-xs text-muted">{pct}%</span>
+                          <span className="font-semibold text-foreground" title={formatExactNumber(item.visitors)}>
+                            {formatShortNumber(item.visitors)}
+                          </span>
+                          <span className="w-10 text-right text-xs text-muted">{pctLabel}</span>
                         </span>
                       </div>
                       <ProgressBar aria-label={`${item.value} 访客占比`} value={barW} color="accent" size="sm">

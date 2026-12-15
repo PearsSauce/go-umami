@@ -21,7 +21,7 @@ import {
   type MetricItem,
   type WebsiteItem,
 } from "../../../shared/apiClient";
-import { buildDateWindow, formatRelativeTime } from "../../../shared/dateRange";
+import { buildDateWindow, formatExactNumber, formatRelativeTime } from "../../../shared/dateRange";
 import { RefreshIcon } from "../../../shared/icons";
 
 export interface RealtimePageProps {
@@ -41,7 +41,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
     setLoading(true);
     setError(null);
     try {
-      const win = buildDateWindow("24h");
+      const win = buildDateWindow("24h", website.ReportTimezone || "Asia/Shanghai");
       const [act, evs, pages] = await Promise.all([
         fetchActiveVisitors(token, website.ID),
         fetchOverviewEvents(token, website.ID, { ...win, limit: 30 }),
@@ -123,16 +123,20 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
               当前在线访客（近 {active?.window_minutes ?? 30} 分钟）
             </span>
             <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">
-              {active?.visitors ?? 0}
+              {formatExactNumber(active?.visitors ?? 0)}
             </span>
           </div>
           <div className="flex flex-col gap-1 px-6 py-5">
             <span className="text-xs font-medium text-muted">近期页面浏览</span>
-            <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">{pageviews24h}</span>
+            <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">
+              {formatExactNumber(pageviews24h)}
+            </span>
           </div>
           <div className="flex flex-col gap-1 px-6 py-5">
             <span className="text-xs font-medium text-muted">近期自定义事件</span>
-            <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">{customEvents24h}</span>
+            <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">
+              {formatExactNumber(customEvents24h)}
+            </span>
           </div>
         </div>
       </Card>
@@ -159,7 +163,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
                   </div>
                 </div>
                 <span className="shrink-0 text-xs text-muted tabular-nums">
-                  {formatRelativeTime(ev.created_at)}
+                  {formatRelativeTime(ev.created_at, Date.now(), website.ReportTimezone || "Asia/Shanghai")}
                 </span>
               </div>
             ))}
@@ -181,7 +185,9 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
               <div key={p.value} className="flex flex-col gap-1.5 text-[13px]">
                 <div className="flex items-center justify-between gap-3">
                   <span className="truncate text-foreground">{p.value}</span>
-                  <span className="shrink-0 font-semibold text-foreground tabular-nums">{p.visitors}</span>
+                  <span className="shrink-0 font-semibold text-foreground tabular-nums">
+                    {formatExactNumber(p.visitors)}
+                  </span>
                 </div>
                 <ProgressBar
                   aria-label={`${p.value} 访客占比`}

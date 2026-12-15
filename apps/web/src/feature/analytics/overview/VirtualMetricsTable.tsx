@@ -2,6 +2,8 @@ import { Button, Card, Chip, SearchField, Surface } from "@heroui/react";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { useMemo, useRef, useState } from "react";
 
+import { formatDurationSeconds, formatExactNumber, formatPercent } from "../../../shared/dateRange";
+
 interface PathMetricRow {
   id: number;
   urlPath: string;
@@ -63,7 +65,7 @@ export function VirtualMetricsTable() {
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Chip color="success" variant="soft" size="sm">
-            <Chip.Label>总行数：{filtered.length.toLocaleString()}</Chip.Label>
+            <Chip.Label className="tabular-nums">总行数：{formatExactNumber(filtered.length)}</Chip.Label>
           </Chip>
           <Chip color="accent" variant="soft" size="sm">
             <Chip.Label>实际 DOM 行：{virtualItems.length}</Chip.Label>
@@ -131,13 +133,17 @@ export function VirtualMetricsTable() {
                     <span className="font-mono text-xs text-muted">{row.id}</span>
                     <span className="truncate font-mono text-foreground">{row.urlPath}</span>
                     <span className="text-right font-mono tabular-nums text-foreground">
-                      {row.exactUV.toLocaleString()}
+                      {formatExactNumber(row.exactUV)}
                     </span>
                     <span className="text-right font-mono tabular-nums text-muted">
-                      {row.pageviews.toLocaleString()}
+                      {formatExactNumber(row.pageviews)}
                     </span>
-                    <span className="text-right font-mono tabular-nums text-muted">{row.bounceRate}%</span>
-                    <span className="text-right font-mono tabular-nums text-muted">{row.avgDurationSec}s</span>
+                    <span className="text-right font-mono tabular-nums text-muted">
+                      {formatPercent(row.bounceRate, 1)}
+                    </span>
+                    <span className="text-right font-mono tabular-nums text-muted">
+                      {formatDurationSeconds(row.avgDurationSec)}
+                    </span>
                   </div>
                 );
               })}

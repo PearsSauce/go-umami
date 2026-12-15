@@ -27,6 +27,7 @@ import {
   type WorkspaceLinkHitItem,
   type WorkspaceLinkItem,
 } from "../../../shared/apiClient";
+import { formatExactNumber, formatShortDateTime } from "../../../shared/dateRange";
 import { CopyIcon, PlusIcon } from "../../../shared/icons";
 
 export interface LinkPixelManagerProps {
@@ -279,7 +280,7 @@ export function LinkPixelManager({
                           </Chip>
                         </div>
                         <span className="text-sm font-semibold text-foreground tabular-nums">
-                          {item.hit_count.toLocaleString()} 次访问
+                          {formatExactNumber(item.hit_count)} 次访问
                         </span>
                       </div>
 
@@ -344,7 +345,7 @@ export function LinkPixelManager({
                 <div key={h.id} className="px-5 py-3 text-xs">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-foreground">{h.referrer_domain || "(直接访问)"}</span>
-                    <span className="text-muted tabular-nums">{new Date(h.created_at).toLocaleTimeString()}</span>
+                    <span className="text-muted tabular-nums">{formatShortDateTime(h.created_at)}</span>
                   </div>
                   <div className="mt-0.5 truncate text-[11px] text-muted">{h.user_agent || "—"}</div>
                 </div>

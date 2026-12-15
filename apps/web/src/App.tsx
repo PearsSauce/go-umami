@@ -169,7 +169,7 @@ export function App() {
   const [timezone, setTimezone] = useState<string>("Asia/Shanghai");
 
   const shareSlug = extractShareSlug(window.location.pathname);
-  const windowBounds = useMemo(() => buildDateWindow(datePreset), [datePreset]);
+  const windowBounds = useMemo(() => buildDateWindow(datePreset, timezone), [datePreset, timezone]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -335,6 +335,7 @@ export function App() {
               website={site}
               datePreset={datePreset}
               onDatePresetChange={setDatePreset}
+              timezone={timezone}
             />
           );
         case "events":
@@ -344,6 +345,7 @@ export function App() {
               website={site}
               datePreset={datePreset}
               onDatePresetChange={setDatePreset}
+              timezone={timezone}
             />
           );
         case "reports":
@@ -356,6 +358,7 @@ export function App() {
               onDatePresetChange={setDatePreset}
               startAt={windowBounds.startAt}
               endAt={windowBounds.endAt}
+              timezone={timezone}
             />
           );
         case "segments":

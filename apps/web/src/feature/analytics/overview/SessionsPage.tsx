@@ -1,4 +1,4 @@
-import { Alert, Card, EmptyState, ListBox, Select, Spinner, Table } from "@heroui/react";
+import { Alert, Card, Chip, EmptyState, ListBox, Select, Spinner, Table } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 import { fetchOverviewSessions, type SessionSummaryItem, type WebsiteItem } from "../../../shared/apiClient";
@@ -6,7 +6,10 @@ import {
   buildDateWindow,
   DATE_RANGE_OPTIONS,
   type DateRangePreset,
+  formatDateTime,
+  formatDateWindowLabel,
   formatDurationSeconds,
+  formatExactNumber,
 } from "../../../shared/dateRange";
 
 export interface SessionsPageProps {
@@ -14,14 +17,20 @@ export interface SessionsPageProps {
   website: WebsiteItem;
   datePreset: DateRangePreset;
   onDatePresetChange: (preset: DateRangePreset) => void;
+  timezone?: string;
 }
 
-export function SessionsPage({ token, website, datePreset, onDatePresetChange }: SessionsPageProps) {
+export function SessionsPage({ token, website, datePreset, onDatePresetChange, timezone }: SessionsPageProps) {
   const [sessions, setSessions] = useState<SessionSummaryItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const windowBounds = useMemo(() => buildDateWindow(datePreset), [datePreset]);
+  const activeTZ = timezone || website.ReportTimezone || "Asia/Shanghai";
+  const windowBounds = useMemo(() => buildDateWindow(datePreset, activeTZ), [datePreset, activeTZ]);
+  const windowLabel = useMemo(
+    () => formatDateWindowLabel(datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ),
+    [datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ],
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -47,28 +56,33 @@ export function SessionsPage({ token, website, datePreset, onDatePresetChange }:
           <h1 className="text-xl font-semibold tracking-tight text-foreground">会话</h1>
           <p className="mt-0.5 text-xs text-muted">{website.Name} · 按访问会话聚合入口、出口与浏览深度</p>
         </div>
-        <Select
-          aria-label="选择统计时间范围"
-          variant="secondary"
-          value={datePreset}
-          onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
-          className="w-36"
-        >
-          <Select.Trigger>
-            <Select.Value />
-            <Select.Indicator />
-          </Select.Trigger>
-          <Select.Popover>
-            <ListBox>
-              {DATE_RANGE_OPTIONS.map((opt) => (
-                <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
-                  {opt.label}
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
-            </ListBox>
-          </Select.Popover>
-        </Select>
+        <div className="flex flex-wrap items-center gap-2">
+          <Chip size="sm" variant="soft" color="default" className="hidden sm:inline-flex">
+            <Chip.Label className="font-mono text-[11px] tabular-nums">{windowLabel}</Chip.Label>
+          </Chip>
+          <Select
+            aria-label="选择统计时间范围"
+            variant="secondary"
+            value={datePreset}
+            onChange={(k) => k != null && onDatePresetChange(String(k) as DateRangePreset)}
+            className="w-36"
+          >
+            <Select.Trigger>
+              <Select.Value />
+              <Select.Indicator />
+            </Select.Trigger>
+            <Select.Popover>
+              <ListBox>
+                {DATE_RANGE_OPTIONS.map((opt) => (
+                  <ListBox.Item key={opt.id} id={opt.id} textValue={opt.label}>
+                    {opt.label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                ))}
+              </ListBox>
+            </Select.Popover>
+          </Select>
+        </div>
       </div>
 
       {error && (
@@ -121,13 +135,13 @@ export function SessionsPage({ token, website, datePreset, onDatePresetChange }:
                       <Table.Cell className="max-w-[220px] truncate text-foreground">{s.entry_path}</Table.Cell>
                       <Table.Cell className="max-w-[220px] truncate text-muted">{s.exit_path}</Table.Cell>
                       <Table.Cell className="text-right font-medium text-foreground tabular-nums">
-                        {s.pageviews}
+                        {formatExactNumber(s.pageviews)}
                       </Table.Cell>
                       <Table.Cell className="text-right text-muted tabular-nums">
                         {formatDurationSeconds(durSec)}
                       </Table.Cell>
                       <Table.Cell className="text-right text-xs text-muted tabular-nums">
-                        {new Date(s.started_at).toLocaleString()}
+                        {formatDateTime(s.started_at, activeTZ)}
                       </Table.Cell>
                     </Table.Row>
                   );

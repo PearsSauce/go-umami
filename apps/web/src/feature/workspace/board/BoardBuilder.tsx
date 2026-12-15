@@ -39,6 +39,7 @@ import {
   type WebsiteItem,
   type WorkspaceBoardItem,
 } from "../../../shared/apiClient";
+import { formatExactNumber, formatVitalValue } from "../../../shared/dateRange";
 import { PlusIcon } from "../../../shared/icons";
 
 export interface BoardBuilderProps {
@@ -244,15 +245,15 @@ export function BoardBuilder({
           <div className="grid grid-cols-3 gap-3 tabular-nums">
             <Surface variant="secondary" className="rounded-xl p-3">
               <div className="text-xs text-muted">访客</div>
-              <div className="mt-1 text-xl font-bold text-foreground">{(stats?.visitors ?? 0).toLocaleString()}</div>
+              <div className="mt-1 text-xl font-bold text-foreground">{formatExactNumber(stats?.visitors ?? 0)}</div>
             </Surface>
             <Surface variant="secondary" className="rounded-xl p-3">
               <div className="text-xs text-muted">浏览量</div>
-              <div className="mt-1 text-xl font-bold text-foreground">{(stats?.pageviews ?? 0).toLocaleString()}</div>
+              <div className="mt-1 text-xl font-bold text-foreground">{formatExactNumber(stats?.pageviews ?? 0)}</div>
             </Surface>
             <Surface variant="secondary" className="rounded-xl p-3">
               <div className="text-xs text-muted">事件</div>
-              <div className="mt-1 text-xl font-bold text-foreground">{(stats?.events ?? 0).toLocaleString()}</div>
+              <div className="mt-1 text-xl font-bold text-foreground">{formatExactNumber(stats?.events ?? 0)}</div>
             </Surface>
           </div>
         );
@@ -263,7 +264,7 @@ export function BoardBuilder({
               <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
               <Chip.Label>近 {active?.window_minutes ?? 30} 分钟在线</Chip.Label>
             </Chip>
-            <span className="text-2xl font-bold text-foreground">{active?.visitors ?? 0}</span>
+            <span className="text-2xl font-bold text-foreground">{formatExactNumber(active?.visitors ?? 0)}</span>
           </Surface>
         );
       case "top_pages":
@@ -315,7 +316,7 @@ export function BoardBuilder({
               <Surface key={m.metric_name} variant="secondary" className="rounded-xl p-3">
                 <div className="text-[11px] text-muted">{m.metric_name} P75</div>
                 <div className="mt-1 text-base font-bold text-foreground">
-                  {m.metric_name === "CLS" ? m.p75.toFixed(3) : `${Math.round(m.p75)} ms`}
+                  {formatVitalValue(m.metric_name, m.p75)}
                 </div>
               </Surface>
             ))}

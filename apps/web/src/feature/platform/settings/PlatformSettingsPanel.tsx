@@ -7,6 +7,7 @@ import {
   type StepUpTicketResponse,
   updatePlatformSettings,
 } from "../../../shared/apiClient";
+import { formatDateTime } from "../../../shared/dateRange";
 
 export interface PlatformSettingsPanelProps {
   token: string;
@@ -181,8 +182,8 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
             </TextField>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
-              <span className="text-xs text-muted">
-                上次更新：{settings.updated_at ? new Date(settings.updated_at).toLocaleString() : "默认配置"}
+              <span className="text-xs text-muted tabular-nums">
+                上次更新：{settings.updated_at ? formatDateTime(settings.updated_at) : "默认配置"}
               </span>
               <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleSave()}>
                 {busy && <Spinner size="sm" color="current" />}

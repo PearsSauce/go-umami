@@ -37,7 +37,10 @@ import {
   buildDateWindow,
   DATE_RANGE_OPTIONS,
   type DateRangePreset,
+  formatDateWindowLabel,
   formatDurationSeconds,
+  formatExactNumber,
+  formatPercent,
   formatShortNumber,
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
@@ -127,7 +130,7 @@ function MetricBreakdownCard({
               : "(未知)"
             : rawVal;
           const barPct = Math.max(3, Math.round((item.visitors / maxVal) * 100));
-          const pct = Math.min(100, Math.round((item.visitors / denom) * 100));
+          const pctLabel = formatPercent((item.visitors / denom) * 100);
           const isFiltered = activeFilterValue !== undefined && activeFilterValue === rawVal;
           const clickable = !isFallbackDirect;
 
@@ -145,8 +148,10 @@ function MetricBreakdownCard({
               <div className="flex w-full items-center justify-between gap-2 text-[13px]">
                 <span className="truncate font-normal text-foreground">{displayLabel}</span>
                 <span className="flex shrink-0 items-center gap-2.5 tabular-nums">
-                  <span className="font-semibold text-foreground">{formatShortNumber(item.visitors)}</span>
-                  <span className="w-9 text-right text-xs text-muted">{pct}%</span>
+                  <span className="font-semibold text-foreground" title={formatExactNumber(item.visitors)}>
+                    {formatShortNumber(item.visitors)}
+                  </span>
+                  <span className="w-10 text-right text-xs text-muted">{pctLabel}</span>
                 </span>
               </div>
               <ProgressBar aria-label={`${displayLabel} 访客占比`} value={barPct} color="accent" size="sm">
@@ -219,7 +224,11 @@ export function WebsiteOverviewPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const windowBounds = useMemo(() => buildDateWindow(datePreset), [datePreset]);
+  const windowBounds = useMemo(() => buildDateWindow(datePreset, timezone), [datePreset, timezone]);
+  const windowLabel = useMemo(
+    () => formatDateWindowLabel(datePreset, windowBounds.startAt, windowBounds.endAt, timezone),
+    [datePreset, windowBounds.startAt, windowBounds.endAt, timezone],
+  );
 
   useEffect(() => {
     setFilters({});
@@ -337,7 +346,7 @@ export function WebsiteOverviewPage({
               <h1 className="text-xl font-semibold tracking-tight text-foreground">{website.Name}</h1>
               <Chip size="sm" variant="soft" color="success">
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                <Chip.Label className="tabular-nums">{active?.visitors ?? 0} 人在线</Chip.Label>
+                <Chip.Label className="tabular-nums">{formatExactNumber(active?.visitors ?? 0)} 人在线</Chip.Label>
               </Chip>
             </div>
             <div className="mt-0.5 flex items-center gap-3 text-xs text-muted">
@@ -362,6 +371,10 @@ export function WebsiteOverviewPage({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Chip size="sm" variant="soft" color="default" className="hidden sm:inline-flex">
+            <Chip.Label className="font-mono text-[11px] tabular-nums">{windowLabel}</Chip.Label>
+          </Chip>
+
           <Select
             aria-label="选择统计时间范围"
             variant="secondary"
@@ -470,26 +483,35 @@ export function WebsiteOverviewPage({
         <div className="grid grid-cols-2 divide-y divide-border/70 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
           <div className="flex flex-col gap-1 px-6 py-4">
             <span className="text-xs font-medium text-muted">浏览量</span>
-            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
+            <span
+              title={formatExactNumber(stats?.pageviews ?? 0)}
+              className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums"
+            >
               {formatShortNumber(stats?.pageviews ?? 0)}
             </span>
           </div>
           <div className="flex flex-col gap-1 px-6 py-4">
             <span className="text-xs font-medium text-muted">访问次数</span>
-            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
+            <span
+              title={formatExactNumber(derivedSessionMetrics.visits)}
+              className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums"
+            >
               {formatShortNumber(derivedSessionMetrics.visits)}
             </span>
           </div>
           <div className="flex flex-col gap-1 px-6 py-4">
             <span className="text-xs font-medium text-muted">访客</span>
-            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
+            <span
+              title={formatExactNumber(stats?.visitors ?? 0)}
+              className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums"
+            >
               {formatShortNumber(stats?.visitors ?? 0)}
             </span>
           </div>
           <div className="flex flex-col gap-1 px-6 py-4">
             <span className="text-xs font-medium text-muted">跳出率</span>
             <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
-              {derivedSessionMetrics.bounceRate}%
+              {formatPercent(derivedSessionMetrics.bounceRate)}
             </span>
           </div>
           <div className="flex flex-col gap-1 px-6 py-4">
