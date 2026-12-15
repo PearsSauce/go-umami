@@ -138,7 +138,7 @@ func (q *Queries) InsertSessionSeqNoOp(ctx context.Context, arg InsertSessionSeq
 const listEventsByBatchIDs = `-- name: ListEventsByBatchIDs :many
 SELECT
     event_id, website_id, session_seq, visit_id, event_type,
-    url_path, referrer_domain, country, browser, os, device,
+    url_path, referrer_domain, country, region, city, browser, os, device,
     utm_source, event_name, created_at
 FROM ingest_website_events
 WHERE website_id = $1
@@ -160,6 +160,8 @@ type ListEventsByBatchIDsRow struct {
 	UrlPath        string      `json:"url_path"`
 	ReferrerDomain pgtype.Text `json:"referrer_domain"`
 	Country        pgtype.Text `json:"country"`
+	Region         pgtype.Text `json:"region"`
+	City           pgtype.Text `json:"city"`
 	Browser        string      `json:"browser"`
 	Os             string      `json:"os"`
 	Device         string      `json:"device"`
@@ -186,6 +188,8 @@ func (q *Queries) ListEventsByBatchIDs(ctx context.Context, arg ListEventsByBatc
 			&i.UrlPath,
 			&i.ReferrerDomain,
 			&i.Country,
+			&i.Region,
+			&i.City,
 			&i.Browser,
 			&i.Os,
 			&i.Device,

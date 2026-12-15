@@ -213,6 +213,8 @@ func (a *ingestBatchSourceAdapter) ListEventsByBatchIDs(ctx context.Context, web
 			URLPath:        r.URLPath,
 			ReferrerDomain: r.ReferrerDomain,
 			Country:        r.Country,
+			Region:         r.Region,
+			City:           r.City,
 			Browser:        r.Browser,
 			OS:             r.OS,
 			Device:         r.Device,

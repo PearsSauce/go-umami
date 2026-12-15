@@ -19,6 +19,8 @@ const (
 	DimURLPath        int16 = 6
 	DimUTMSource      int16 = 7
 	DimEventName      int16 = 8
+	DimRegion         int16 = 9
+	DimCity           int16 = 10
 )
 
 // SafeBatchWatermark 是 analytics.rollup 向 ingest.event 声明的消费方窄口水位结构。
@@ -40,6 +42,8 @@ type SourceEvent struct {
 	URLPath        string
 	ReferrerDomain string
 	Country        string
+	Region         string
+	City           string
 	Browser        string
 	OS             string
 	Device         string
@@ -205,6 +209,8 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 		addDim(DimOS, ev.OS)
 		addDim(DimDevice, ev.Device)
 		addDim(DimCountry, ev.Country)
+		addDim(DimRegion, ev.Region)
+		addDim(DimCity, ev.City)
 		addDim(DimReferrerDomain, ev.ReferrerDomain)
 		addDim(DimURLPath, ev.URLPath)
 		addDim(DimUTMSource, ev.UTMSource)

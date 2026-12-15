@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/netip"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -26,6 +28,7 @@ const (
 type Handler struct {
 	websites eventdomain.WebsiteLookup
 	buffer   eventdomain.EventBuffer
+	geo      eventdomain.GeoLocator
 	salt     string
 }
 
@@ -35,6 +38,12 @@ func NewHandler(websites eventdomain.WebsiteLookup, buffer eventdomain.EventBuff
 		buffer:   buffer,
 		salt:     salt,
 	}
+}
+
+// WithGeoLocator 挂载事务外无阻塞 IP 归属地解析器（缺省为空实现，用于离线单测与禁用场景）。
+func (h *Handler) WithGeoLocator(geo eventdomain.GeoLocator) *Handler {
+	h.geo = geo
+	return h
 }
 
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
@@ -68,7 +77,10 @@ func (h *Handler) Send(c *echo.Context) error {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
 	}
 
-	ev, filtered, err := h.prepareOne(c, env.Payload, time.Now().UTC())
+	clientIP := extractClientIP(c)
+	geo := h.resolveGeo(c, clientIP)
+
+	ev, filtered, err := h.prepareOne(c, env.Payload, clientIP, geo, time.Now().UTC())
 	if err != nil {
 		return response.FailErr(c, err)
 	}
@@ -99,10 +111,12 @@ func (h *Handler) Batch(c *echo.Context) error {
 	}
 
 	now := time.Now().UTC()
+	clientIP := extractClientIP(c)
+	geo := h.resolveGeo(c, clientIP)
 	accepted := make([]eventdomain.NormalizedEvent, 0, len(envelopes))
 	filteredCount := 0
 	for _, env := range envelopes {
-		ev, filtered, err := h.prepareOne(c, env.Payload, now)
+		ev, filtered, err := h.prepareOne(c, env.Payload, clientIP, geo, now)
 		if err != nil {
 			filteredCount++
 			continue
@@ -128,7 +142,13 @@ func (h *Handler) Batch(c *echo.Context) error {
 	})
 }
 
-func (h *Handler) prepareOne(c *echo.Context, p sendPayload, now time.Time) (eventdomain.NormalizedEvent, bool, error) {
+func (h *Handler) prepareOne(
+	c *echo.Context,
+	p sendPayload,
+	clientIP string,
+	geo eventdomain.GeoLocation,
+	now time.Time,
+) (eventdomain.NormalizedEvent, bool, error) {
 	siteID, err := uuid.Parse(p.Website)
 	if err != nil {
 		return eventdomain.NormalizedEvent{}, false, apperr.New(apperr.CodeInvalidRequest, err)
@@ -155,8 +175,13 @@ func (h *Handler) prepareOne(c *echo.Context, p sendPayload, now time.Time) (eve
 		Language:  p.Language,
 		EventName: p.Name,
 		Props:     p.Data,
-		ClientIP:  c.RealIP(),
+		ClientIP:  clientIP,
 		UserAgent: c.Request().UserAgent(),
+		Country:   geo.Country,
+		Region:    geo.Region,
+		City:      geo.City,
+		Latitude:  geo.Latitude,
+		Longitude: geo.Longitude,
 		Timestamp: ts,
 		Now:       now,
 		Salt:      h.salt,
@@ -168,4 +193,49 @@ func (h *Handler) prepareOne(c *echo.Context, p sendPayload, now time.Time) (eve
 		return eventdomain.NormalizedEvent{}, false, apperr.New(apperr.CodeInvalidRequest, err)
 	}
 	return ev, false, nil
+}
+
+func (h *Handler) resolveGeo(c *echo.Context, clientIP string) eventdomain.GeoLocation {
+	var geo eventdomain.GeoLocation
+	if h.geo != nil {
+		geo = h.geo.Lookup(c.Request().Context(), clientIP)
+	}
+	if geo.Country != "" {
+		return geo
+	}
+	// 当客户端为内网地址或上游服务不可用时，回退读取反向代理/CDN 注入的地理请求头。
+	hdr := c.Request().Header
+	country := firstHeader(hdr, "CF-IPCountry", "X-Vercel-IP-Country", "X-Geo-Country")
+	if len(country) == 2 && !strings.EqualFold(country, "XX") && !strings.EqualFold(country, "T1") {
+		geo.Country = strings.ToUpper(country)
+		geo.Region = firstHeader(hdr, "X-Vercel-IP-Country-Region", "CF-Region", "X-Geo-Region")
+		geo.City = firstHeader(hdr, "X-Vercel-IP-City", "CF-IPCity", "X-Geo-City")
+	}
+	return geo
+}
+
+func extractClientIP(c *echo.Context) string {
+	if xff := strings.TrimSpace(c.Request().Header.Get("X-Forwarded-For")); xff != "" {
+		for _, part := range strings.Split(xff, ",") {
+			cand := strings.TrimSpace(part)
+			if addr, err := netip.ParseAddr(cand); err == nil {
+				return addr.Unmap().String()
+			}
+		}
+	}
+	if xri := strings.TrimSpace(c.Request().Header.Get("X-Real-IP")); xri != "" {
+		if addr, err := netip.ParseAddr(xri); err == nil {
+			return addr.Unmap().String()
+		}
+	}
+	return strings.TrimSpace(c.RealIP())
+}
+
+func firstHeader(h http.Header, keys ...string) string {
+	for _, k := range keys {
+		if v := strings.TrimSpace(h.Get(k)); v != "" {
+			return v
+		}
+	}
+	return ""
 }

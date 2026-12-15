@@ -66,7 +66,7 @@ export interface WebsiteOverviewPageProps {
 
 type FilterKey = keyof Pick<
   OverviewFilterParams,
-  "url_path" | "event_name" | "referrer_domain" | "utm_source" | "browser" | "os" | "device" | "country"
+  "url_path" | "event_name" | "referrer_domain" | "utm_source" | "browser" | "os" | "device" | "country" | "region" | "city"
 >;
 
 const FILTER_LABELS: Record<FilterKey, string> = {
@@ -78,6 +78,8 @@ const FILTER_LABELS: Record<FilterKey, string> = {
   os: "操作系统",
   device: "设备",
   country: "国家/地区",
+  region: "省/州",
+  city: "城市",
 };
 
 interface BreakdownTab {
@@ -141,9 +143,16 @@ function MetricBreakdownCard({
           const isFiltered = activeFilterValue !== undefined && activeFilterValue === rawVal;
           const clickable = !isFallbackDirect;
 
+          const geoContext =
+            !isFallbackDirect && activeTab === "city"
+              ? [item.region, item.country].filter(Boolean).join(" · ")
+              : !isFallbackDirect && activeTab === "region"
+                ? (item.country ?? "")
+                : "";
+
           return (
             <Button
-              key={`${activeTab}-${rawVal}`}
+              key={`${activeTab}-${item.country ?? ""}-${item.region ?? ""}-${rawVal}`}
               fullWidth
               variant={isFiltered ? "secondary" : "ghost"}
               isDisabled={!clickable}
@@ -153,7 +162,10 @@ function MetricBreakdownCard({
               }`}
             >
               <div className="flex w-full items-center justify-between gap-2 text-[13px]">
-                <span className="truncate font-normal text-foreground">{displayLabel}</span>
+                <span className="flex min-w-0 items-baseline gap-1.5 truncate font-normal text-foreground">
+                  <span className="truncate">{displayLabel}</span>
+                  {geoContext && <span className="shrink-0 text-[11px] text-muted">{geoContext}</span>}
+                </span>
                 <span className="flex shrink-0 items-center gap-2.5 tabular-nums">
                   <span className="font-semibold text-foreground" title={formatExactNumber(item.visitors)}>
                     {formatShortNumber(item.visitors)}
@@ -216,6 +228,7 @@ export function WebsiteOverviewPage({
   const [pagesTab, setPagesTab] = useState<FilterKey>("url_path");
   const [sourceTab, setSourceTab] = useState<FilterKey>("referrer_domain");
   const [envTab, setEnvTab] = useState<FilterKey>("browser");
+  const [geoTab, setGeoTab] = useState<FilterKey>("country");
 
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [series, setSeries] = useState<TimeSeriesPoint[]>([]);
@@ -226,7 +239,9 @@ export function WebsiteOverviewPage({
   const [pagesItems, setPagesItems] = useState<MetricItem[]>([]);
   const [sourceItems, setSourceItems] = useState<MetricItem[]>([]);
   const [envItems, setEnvItems] = useState<MetricItem[]>([]);
-  const [geoItems, setGeoItems] = useState<MetricItem[]>([]);
+  const [countryItems, setCountryItems] = useState<MetricItem[]>([]);
+  const [regionItems, setRegionItems] = useState<MetricItem[]>([]);
+  const [cityItems, setCityItems] = useState<MetricItem[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -245,7 +260,7 @@ export function WebsiteOverviewPage({
     setLoading(true);
     setError(null);
     try {
-      const [st, ts, act, ses, anns, pMet, sMet, eMet, gMet] = await Promise.all([
+      const [st, ts, act, ses, anns, pMet, sMet, eMet, cMet, rMet, ciMet] = await Promise.all([
         fetchOverviewStats(token, website.ID, { ...windowBounds, tz: timezone, filters }),
         fetchOverviewTimeSeries(token, website.ID, { ...windowBounds, tz: timezone, filters }),
         fetchActiveVisitors(token, website.ID),
@@ -254,7 +269,9 @@ export function WebsiteOverviewPage({
         fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: pagesTab, limit: 10, filters }),
         fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: sourceTab, limit: 10, filters }),
         fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: envTab, limit: 10, filters }),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "country", limit: 10, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "country", limit: 60, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "region", limit: 60, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "city", limit: 60, filters }),
       ]);
       setStats(st);
       setSeries(ts.series);
@@ -264,7 +281,9 @@ export function WebsiteOverviewPage({
       setPagesItems(pMet.items);
       setSourceItems(sMet.items);
       setEnvItems(eMet.items);
-      setGeoItems(gMet.items);
+      setCountryItems(cMet.items);
+      setRegionItems(rMet.items);
+      setCityItems(ciMet.items);
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载站点概览数据失败");
     } finally {
@@ -611,13 +630,17 @@ export function WebsiteOverviewPage({
         />
 
         <MetricBreakdownCard
-          tabs={[{ key: "country", label: "国家 / 地区" }]}
-          activeTab="country"
-          onTabChange={() => {}}
-          items={geoItems}
+          tabs={[
+            { key: "country", label: "国家 / 地区" },
+            { key: "region", label: "省 / 州" },
+            { key: "city", label: "城市" },
+          ]}
+          activeTab={geoTab}
+          onTabChange={(tab) => setGeoTab(tab)}
+          items={(geoTab === "country" ? countryItems : geoTab === "region" ? regionItems : cityItems).slice(0, 10)}
           totalVisitors={stats?.visitors ?? 0}
           loading={loading}
-          activeFilterValue={filters.country}
+          activeFilterValue={filters[geoTab]}
           onSelectValue={toggleFilter}
         />
       </section>
@@ -635,10 +658,16 @@ export function WebsiteOverviewPage({
         }
       >
         <VisitorGeoMap
-          items={geoItems}
+          items={countryItems}
+          regionItems={regionItems}
+          cityItems={cityItems}
           totalVisitors={stats?.visitors ?? 0}
           activeCountry={filters.country}
+          activeRegion={filters.region}
+          activeCity={filters.city}
           onSelectCountry={(code) => toggleFilter("country", code)}
+          onSelectRegion={(region) => toggleFilter("region", region)}
+          onSelectCity={(city) => toggleFilter("city", city)}
         />
       </Suspense>
     </div>

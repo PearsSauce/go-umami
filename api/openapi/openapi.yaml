@@ -325,7 +325,7 @@ paths:
   /v1/analytics/overview/me/{website_id}/metrics:
     get:
       operationId: getOverviewMetrics
-      summary: 查询白名单维度（url_path/referrer_domain/browser/os/device/country/utm_source/event_name）精确 UV 排行
+      summary: 查询白名单维度（url_path/referrer_domain/browser/os/device/country/region/city/utm_source/event_name）精确 UV 排行
       parameters:
         - name: website_id
           in: path
@@ -337,7 +337,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [url_path, referrer_domain, browser, os, device, country, utm_source, event_name]
+            enum: [url_path, referrer_domain, browser, os, device, country, region, city, utm_source, event_name]
       responses:
         "200":
           description: 维度排行列表

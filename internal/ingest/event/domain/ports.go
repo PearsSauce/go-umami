@@ -13,6 +13,21 @@ type WebsiteLookup interface {
 	ExistsActive(ctx context.Context, websiteID uuid.UUID) (bool, error)
 }
 
+// GeoLocation 表示经客户端 IP 在内存中解析出的脱敏地理归属（仅含国家/省州/城市与城市级坐标，不含原始 IP）。
+type GeoLocation struct {
+	Country   string
+	Region    string
+	City      string
+	Latitude  *float64
+	Longitude *float64
+}
+
+// GeoLocator 定义采集入口事务外无阻塞 IP 归属地解析契约。
+// 实现须内置内存缓存与超时降级，外部服务不可用时返回空值而不阻断采集。
+type GeoLocator interface {
+	Lookup(ctx context.Context, clientIP string) GeoLocation
+}
+
 // SessionSeqKey 用于在批刷事务内对多站点、多盐周期会话做字典序去重排序，消除并发死锁。
 type SessionSeqKey struct {
 	SaltPeriod time.Time
@@ -39,6 +54,8 @@ type RollupSourceEvent struct {
 	URLPath        string
 	ReferrerDomain string
 	Country        string
+	Region         string
+	City           string
 	Browser        string
 	OS             string
 	Device         string

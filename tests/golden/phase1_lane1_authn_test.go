@@ -87,6 +87,7 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 		"../../internal/workspace/website/infrastructure/repository/migrations/001_websites.sql",
 		"../../internal/ingest/event/infrastructure/repository/migrations/001_ingest_events.sql",
 		"../../internal/ingest/event/infrastructure/repository/migrations/002_event_batch_id.sql",
+		"../../internal/ingest/event/infrastructure/repository/migrations/003_event_geo_fields.sql",
 	}
 	for _, mf := range migrationFiles {
 		raw, rErr := os.ReadFile(mf)

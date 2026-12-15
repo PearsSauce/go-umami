@@ -267,7 +267,7 @@ func parseTimeParam(raw string, fallback time.Time) (time.Time, error) {
 }
 
 func parseFilters(c *echo.Context) []overviewdomain.FilterClause {
-	eqKeys := []string{"url_path", "referrer_domain", "country", "browser", "os", "device", "utm_source", "event_name"}
+	eqKeys := []string{"url_path", "referrer_domain", "country", "region", "city", "browser", "os", "device", "utm_source", "event_name"}
 	var out []overviewdomain.FilterClause
 	for _, k := range eqKeys {
 		if v := strings.TrimSpace(c.QueryParam(k)); v != "" {

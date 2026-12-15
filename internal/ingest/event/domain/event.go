@@ -51,6 +51,10 @@ type RawCollectInput struct {
 	ClientIP  string
 	UserAgent string
 	Country   string
+	Region    string
+	City      string
+	Latitude  *float64
+	Longitude *float64
 	Timestamp time.Time
 	Now       time.Time
 	Salt      string
@@ -78,6 +82,10 @@ type NormalizedEvent struct {
 	Screen         string          `json:"screen"`
 	Language       string          `json:"language"`
 	Country        string          `json:"country,omitempty"`
+	Region         string          `json:"region,omitempty"`
+	City           string          `json:"city,omitempty"`
+	Latitude       *float64        `json:"latitude,omitempty"`
+	Longitude      *float64        `json:"longitude,omitempty"`
 	UTMSource      string          `json:"utm_source,omitempty"`
 	UTMMedium      string          `json:"utm_medium,omitempty"`
 	UTMCampaign    string          `json:"utm_campaign,omitempty"`
@@ -131,6 +139,16 @@ func NormalizeEvent(in RawCollectInput) (NormalizedEvent, error) {
 	if len(country) != 2 {
 		country = ""
 	}
+	region := truncate(strings.TrimSpace(in.Region), 100)
+	city := truncate(strings.TrimSpace(in.City), 100)
+	var lat, lng *float64
+	if in.Latitude != nil && in.Longitude != nil {
+		lv, gv := *in.Latitude, *in.Longitude
+		if lv >= -90 && lv <= 90 && gv >= -180 && gv <= 180 && (lv != 0 || gv != 0) {
+			latVal, lngVal := lv, gv
+			lat, lng = &latVal, &lngVal
+		}
+	}
 
 	return NormalizedEvent{
 		EventID:        idgen.MustNewV7(),
@@ -152,6 +170,10 @@ func NormalizeEvent(in RawCollectInput) (NormalizedEvent, error) {
 		Screen:         truncate(strings.TrimSpace(in.Screen), 20),
 		Language:       truncate(strings.TrimSpace(in.Language), 35),
 		Country:        country,
+		Region:         region,
+		City:           city,
+		Latitude:       lat,
+		Longitude:      lng,
 		UTMSource:      utmSource,
 		UTMMedium:      utmMedium,
 		UTMCampaign:    utmCampaign,

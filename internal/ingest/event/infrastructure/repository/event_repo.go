@@ -165,6 +165,10 @@ func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.Normali
 			ev.Screen,
 			ev.Language,
 			nullableString(ev.Country),
+			nullableString(ev.Region),
+			nullableString(ev.City),
+			ev.Latitude,
+			ev.Longitude,
 			nullableString(ev.UTMSource),
 			nullableString(ev.UTMMedium),
 			nullableString(ev.UTMCampaign),
@@ -179,7 +183,7 @@ func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.Normali
 		"event_id", "website_id", "session_id", "session_seq", "visit_id",
 		"event_type", "url_path", "url_query", "referrer_path", "referrer_query",
 		"referrer_domain", "page_title", "hostname", "browser", "os",
-		"device", "screen", "language", "country", "utm_source",
+		"device", "screen", "language", "country", "region", "city", "latitude", "longitude", "utm_source",
 		"utm_medium", "utm_campaign", "event_name", "props", "created_at", "batch_id",
 	}
 	n, err := tx.CopyFrom(ctx, pgx.Identifier{"ingest_website_events"}, cols, pgx.CopyFromRows(rows))
@@ -251,6 +255,8 @@ func (r *EventRepo) ListEventsByBatchIDs(ctx context.Context, websiteID uuid.UUI
 			URLPath:        row.UrlPath,
 			ReferrerDomain: row.ReferrerDomain.String,
 			Country:        row.Country.String,
+			Region:         row.Region.String,
+			City:           row.City.String,
 			Browser:        row.Browser,
 			OS:             row.Os,
 			Device:         row.Device,

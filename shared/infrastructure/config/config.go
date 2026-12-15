@@ -2,7 +2,9 @@ package config
 
 import (
 	"os"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // Source 定义运营可动态刷新配置的读取口（通则 §10.2）。
@@ -20,6 +22,8 @@ type EnvConfig struct {
 	FieldEncryptionKey  string
 	ReplaySandboxOrigin string
 	CORSAllowedOrigins  []string
+	IPLocationURL       string
+	IPLocationTimeout   time.Duration
 }
 
 // LoadEnv 从环境变量加载部署期配置。
@@ -52,6 +56,18 @@ func LoadEnv() EnvConfig {
 			}
 		}
 	}
+	ipLocationURL := strings.TrimSpace(os.Getenv("IP_LOCATION_URL"))
+	if _, exists := os.LookupEnv("IP_LOCATION_URL"); !exists {
+		ipLocationURL = "https://v1.tqq.me/v1/ipLocation"
+	} else if strings.EqualFold(ipLocationURL, "off") || strings.EqualFold(ipLocationURL, "disabled") {
+		ipLocationURL = ""
+	}
+	ipLocationTimeout := 1200 * time.Millisecond
+	if rawMS := strings.TrimSpace(os.Getenv("IP_LOCATION_TIMEOUT_MS")); rawMS != "" {
+		if ms, err := strconv.Atoi(rawMS); err == nil && ms >= 100 && ms <= 10000 {
+			ipLocationTimeout = time.Duration(ms) * time.Millisecond
+		}
+	}
 	return EnvConfig{
 		ListenAddr:          listen,
 		DatabaseURL:         os.Getenv("DATABASE_URL"),
@@ -62,5 +78,7 @@ func LoadEnv() EnvConfig {
 		FieldEncryptionKey:  fieldKey,
 		ReplaySandboxOrigin: os.Getenv("REPLAY_SANDBOX_ORIGIN"),
 		CORSAllowedOrigins:  origins,
+		IPLocationURL:       ipLocationURL,
+		IPLocationTimeout:   ipLocationTimeout,
 	}
 }

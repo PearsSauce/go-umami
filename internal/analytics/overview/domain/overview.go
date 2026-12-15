@@ -88,11 +88,15 @@ type ActiveVisitors struct {
 	WindowMinutes int       `json:"window_minutes"`
 }
 
-// MetricItem 表示单一维度排行项（含精确 UV 与 PV）。
+// MetricItem 表示单一维度排行项（含精确 UV、PV，以及地理维度的国家/省州归属与城市中心坐标）。
 type MetricItem struct {
-	Value     string `json:"value"`
-	Pageviews int64  `json:"pageviews"`
-	Visitors  uint64 `json:"visitors"`
+	Value     string   `json:"value"`
+	Pageviews int64    `json:"pageviews"`
+	Visitors  uint64   `json:"visitors"`
+	Country   string   `json:"country,omitempty"`
+	Region    string   `json:"region,omitempty"`
+	Latitude  *float64 `json:"latitude,omitempty"`
+	Longitude *float64 `json:"longitude,omitempty"`
 }
 
 // SessionSummaryItem 表示单次访问会话摘要明细。

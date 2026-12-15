@@ -198,9 +198,27 @@ func BootstrapAdminAndDemo(
 
 	now := time.Now().UTC()
 	saltPeriod := eventdomain.MonthSaltPeriod(now)
-	visitors := []uuid.UUID{
-		idgen.MustNewV7(), idgen.MustNewV7(), idgen.MustNewV7(), idgen.MustNewV7(),
-		idgen.MustNewV7(), idgen.MustNewV7(), idgen.MustNewV7(),
+	type seedGeo struct {
+		country string
+		region  string
+		city    string
+		lat     float64
+		lng     float64
+	}
+	visitors := []struct {
+		id  uuid.UUID
+		geo seedGeo
+	}{
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "CN", region: "浙江", city: "杭州", lat: 30.2875, lng: 120.1536}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "CN", region: "浙江", city: "杭州", lat: 30.2875, lng: 120.1536}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "CN", region: "北京", city: "北京", lat: 39.9050, lng: 116.4053}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "CN", region: "上海", city: "上海", lat: 31.2317, lng: 121.4726}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "CN", region: "广东", city: "深圳", lat: 22.5431, lng: 114.0579}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "CN", region: "江苏", city: "南京", lat: 32.0415, lng: 118.7674}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "CN", region: "四川", city: "成都", lat: 30.6570, lng: 104.0665}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "US", region: "California", city: "San Francisco", lat: 37.7749, lng: -122.4194}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "US", region: "New York", city: "New York", lat: 40.7128, lng: -74.0060}},
+		{id: idgen.MustNewV7(), geo: seedGeo{country: "JP", region: "Tokyo", city: "东京", lat: 35.6762, lng: 139.6503}},
 	}
 	paths := []string{"/", "/pricing", "/docs/getting-started", "/blog/timescaledb-uv", "/features"}
 	refs := []string{"", "github.com", "news.ycombinator.com", "google.com", ""}
@@ -217,18 +235,19 @@ func BootstrapAdminAndDemo(
 				ts = now.Add(-time.Duration(i*2+1) * time.Minute)
 			}
 			v := visitors[(i+dayOffset)%len(visitors)]
-			vid := eventdomain.DeriveVisitID(v, ts)
+			vid := eventdomain.DeriveVisitID(v.id, ts)
 			evType := eventdomain.EventTypePageview
 			evName := ""
 			if i%5 == 4 {
 				evType = eventdomain.EventTypeCustom
 				evName = "cta_signup"
 			}
+			latVal, lngVal := v.geo.lat, v.geo.lng
 			seedEvents = append(seedEvents, eventdomain.NormalizedEvent{
 				EventID:        idgen.MustNewV7(),
 				WebsiteID:      demoSiteID,
 				SaltPeriod:     saltPeriod,
-				SessionID:      v,
+				SessionID:      v.id,
 				VisitID:        vid,
 				EventType:      evType,
 				URLPath:        paths[(i+dayOffset)%len(paths)],
@@ -236,7 +255,11 @@ func BootstrapAdminAndDemo(
 				Browser:        browsers[i%len(browsers)],
 				OS:             "Mac OS",
 				Device:         "desktop",
-				Country:        "CN",
+				Country:        v.geo.country,
+				Region:         v.geo.region,
+				City:           v.geo.city,
+				Latitude:       &latVal,
+				Longitude:      &lngVal,
 				UTMSource:      utms[i%len(utms)],
 				EventName:      evName,
 				CreatedAt:      ts,

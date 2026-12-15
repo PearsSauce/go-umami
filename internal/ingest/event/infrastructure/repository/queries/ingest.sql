@@ -43,7 +43,7 @@ FOR UPDATE SKIP LOCKED;
 -- name: ListEventsByBatchIDs :many
 SELECT
     event_id, website_id, session_seq, visit_id, event_type,
-    url_path, referrer_domain, country, browser, os, device,
+    url_path, referrer_domain, country, region, city, browser, os, device,
     utm_source, event_name, created_at
 FROM ingest_website_events
 WHERE website_id = $1

@@ -367,19 +367,56 @@ func (r *OverviewRepo) QueryMetrics(
 	args = append(args, limit)
 
 	// #nosec G202 -- meta.SQLIdent 与 whereExtra 均来自静态白名单列与参数占位符。
-	sqlStr := fmt.Sprintf(`
-		SELECT
-			COALESCE(NULLIF(%s, ''), '(direct)') AS dim_val,
-			COALESCE(COUNT(*) FILTER (WHERE event_type = 1), 0)::bigint AS pageviews,
-			COALESCE(COUNT(DISTINCT session_seq), 0)::bigint AS visitors
-		FROM ingest_website_events
-		WHERE website_id = $1
-		  AND created_at >= $2
-		  AND created_at < $3%s
-		GROUP BY 1
-		ORDER BY visitors DESC, pageviews DESC, dim_val ASC
-		LIMIT $%d
-	`, meta.SQLIdent, whereExtra, limitArgIdx)
+	var sqlStr string
+	switch meta.SQLIdent {
+	case "city":
+		sqlStr = fmt.Sprintf(`
+			SELECT
+				COALESCE(NULLIF(city, ''), '(direct)') AS dim_val,
+				COALESCE(COUNT(*) FILTER (WHERE event_type = 1), 0)::bigint AS pageviews,
+				COALESCE(COUNT(DISTINCT session_seq), 0)::bigint AS visitors,
+				CASE WHEN NULLIF(city, '') IS NULL THEN '' ELSE COALESCE(country, '') END AS geo_country,
+				CASE WHEN NULLIF(city, '') IS NULL THEN '' ELSE COALESCE(region, '') END AS geo_region,
+				AVG(latitude) AS geo_lat,
+				AVG(longitude) AS geo_lng
+			FROM ingest_website_events
+			WHERE website_id = $1
+			  AND created_at >= $2
+			  AND created_at < $3%s
+			GROUP BY dim_val, geo_country, geo_region
+			ORDER BY visitors DESC, pageviews DESC, dim_val ASC
+			LIMIT $%d
+		`, whereExtra, limitArgIdx)
+	case "region":
+		sqlStr = fmt.Sprintf(`
+			SELECT
+				COALESCE(NULLIF(region, ''), '(direct)') AS dim_val,
+				COALESCE(COUNT(*) FILTER (WHERE event_type = 1), 0)::bigint AS pageviews,
+				COALESCE(COUNT(DISTINCT session_seq), 0)::bigint AS visitors,
+				CASE WHEN NULLIF(region, '') IS NULL THEN '' ELSE COALESCE(country, '') END AS geo_country
+			FROM ingest_website_events
+			WHERE website_id = $1
+			  AND created_at >= $2
+			  AND created_at < $3%s
+			GROUP BY dim_val, geo_country
+			ORDER BY visitors DESC, pageviews DESC, dim_val ASC
+			LIMIT $%d
+		`, whereExtra, limitArgIdx)
+	default:
+		sqlStr = fmt.Sprintf(`
+			SELECT
+				COALESCE(NULLIF(%s, ''), '(direct)') AS dim_val,
+				COALESCE(COUNT(*) FILTER (WHERE event_type = 1), 0)::bigint AS pageviews,
+				COALESCE(COUNT(DISTINCT session_seq), 0)::bigint AS visitors
+			FROM ingest_website_events
+			WHERE website_id = $1
+			  AND created_at >= $2
+			  AND created_at < $3%s
+			GROUP BY 1
+			ORDER BY visitors DESC, pageviews DESC, dim_val ASC
+			LIMIT $%d
+		`, meta.SQLIdent, whereExtra, limitArgIdx)
+	}
 
 	rows, err := tx.Query(ctx, sqlStr, args...)
 	if err != nil {
@@ -390,8 +427,19 @@ func (r *OverviewRepo) QueryMetrics(
 	out := make([]overviewdomain.MetricItem, 0)
 	for rows.Next() {
 		var item overviewdomain.MetricItem
-		if err := rows.Scan(&item.Value, &item.Pageviews, &item.Visitors); err != nil {
-			return nil, err
+		switch meta.SQLIdent {
+		case "city":
+			if err := rows.Scan(&item.Value, &item.Pageviews, &item.Visitors, &item.Country, &item.Region, &item.Latitude, &item.Longitude); err != nil {
+				return nil, err
+			}
+		case "region":
+			if err := rows.Scan(&item.Value, &item.Pageviews, &item.Visitors, &item.Country); err != nil {
+				return nil, err
+			}
+		default:
+			if err := rows.Scan(&item.Value, &item.Pageviews, &item.Visitors); err != nil {
+				return nil, err
+			}
 		}
 		out = append(out, item)
 	}

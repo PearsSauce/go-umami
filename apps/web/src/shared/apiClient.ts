@@ -265,6 +265,10 @@ export interface MetricItem {
   value: string;
   pageviews: number;
   visitors: number;
+  country?: string;
+  region?: string;
+  latitude?: number;
+  longitude?: number;
 }
 
 export interface SessionSummaryItem {
@@ -556,6 +560,8 @@ export interface OverviewFilterParams {
   url_path?: string;
   referrer_domain?: string;
   country?: string;
+  region?: string;
+  city?: string;
   browser?: string;
   os?: string;
   device?: string;

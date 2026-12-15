@@ -1,12 +1,15 @@
-import { Map as GeoMap, useMap } from "@heroui-pro/react/map";
+import { Map as GeoMap, type MapArcEvent, useMap } from "@heroui-pro/react/map";
 import { Widget } from "@heroui-pro/react/widget";
 import { Button, Chip, Spinner, Surface, ToggleButton, ToggleButtonGroup } from "@heroui/react";
-import type { Feature, FeatureCollection, Geometry, Position } from "geojson";
+import type { Feature, FeatureCollection, Geometry, Point, Position } from "geojson";
 import type {
   ExpressionSpecification,
   FilterSpecification,
   GeoJSONSource,
+  LineLayerSpecification,
   MapLayerMouseEvent,
+  ProjectionSpecification,
+  SkySpecification,
   StyleSpecification,
 } from "maplibre-gl";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?url";
@@ -22,30 +25,38 @@ import {
   lookupCountryByAlpha2,
   lookupCountryByNumericId,
 } from "./countryGeo";
-import { formatExactNumber, formatPercent, formatShortNumber } from "./dateRange";
+import { formatExactNumber, formatPercent } from "./dateRange";
 import {
-  type Admin1Bundle,
-  type Admin1RegionProps,
-  type CityPoint,
-  type CountryHydrology,
+  FLIGHT_ARC_CURVATURE,
+  type FlightNodeInput,
+  type VisitorFlightArc,
+  buildVisitorFlightArcs,
+  computeGlobeCenter,
+  sampleFlightArcPoint,
+  wrapLongitude,
+} from "./flightPaths";
+import {
+  type ChinaAdmin1Bundle,
+  type ChinaProvinceProps,
   GRATICULE_GEOJSON,
-  buildCitiesGeoJSON,
-  hasAdmin1Support,
-  loadAdmin1Bundle,
-  loadCountryCities,
-  loadCountryHydrology,
+  loadChinaAdmin1Bundle,
 } from "./geoDetailLoader";
-import { ChevronLeftIcon, FilterIcon, GlobeIcon } from "./icons";
+import { CloseIcon, GlobeIcon, PauseIcon, PlayIcon } from "./icons";
 
 export interface VisitorGeoMapProps {
   items: MetricItem[];
+  regionItems?: MetricItem[];
+  cityItems?: MetricItem[];
   totalVisitors: number;
   activeCountry?: string;
+  activeRegion?: string;
+  activeCity?: string;
   onSelectCountry: (countryCode: string) => void;
+  onSelectRegion?: (region: string) => void;
+  onSelectCity?: (city: string) => void;
 }
 
-type IsolateMode = "solo" | "context";
-type LabelMode = "admin1" | "cities" | "off";
+type GeoMapMode = "world-2d" | "china-2d" | "world-3d";
 
 interface CountryFeatureProps {
   featureKey: string;
@@ -55,24 +66,21 @@ interface CountryFeatureProps {
   visitors: number;
   ratio: number;
   selected: number;
-  focused: number;
 }
 
-interface CountryFocusTarget {
-  featureKey: string;
-  numericId: string;
-  code: string;
-  name: string;
-  lng: number;
-  lat: number;
-  bounds: LngLatBoundsTuple;
+interface EnrichedChinaProvinceProps extends ChinaProvinceProps {
+  visitors: number;
+  sharePct: number;
+  ratio: number;
+  selected: number;
+  rawRegionKey: string;
+  topCitiesLabel: string;
 }
 
 interface ResolvedCountryPoint {
   geo: CountryGeoEntry;
   visitors: number;
   sharePct: number;
-  ratio: number;
 }
 
 interface HoverCountryPreview {
@@ -80,144 +88,203 @@ interface HoverCountryPreview {
   name: string;
   code: string;
   visitors: number;
+  sharePct: number;
 }
 
-interface HoveredCityPreview {
-  nameZh: string;
-  nameEn: string;
-  isCapital: boolean;
+interface HoveredArcPreview {
+  arc: VisitorFlightArc;
+  longitude: number;
+  latitude: number;
 }
 
-const GLOBAL_CENTER: [number, number] = [20, 22];
-const GLOBAL_ZOOM = 1.15;
+const WORLD_2D_CENTER: [number, number] = [20, 22];
+const WORLD_2D_ZOOM = 1.15;
+const GLOBE_DEFAULT_CENTER: [number, number] = [105, 20];
+const GLOBE_DEFAULT_ZOOM = 1.28;
+const CHINA_BOUNDS: LngLatBoundsTuple = [
+  [73.2, 16.5],
+  [135.2, 53.8],
+];
+const MAP_MODE_STORAGE_KEY = "umami_geo_map_mode";
+
+const CHINA_ISO_SET = new Set(["CN", "TW", "HK", "MO"]);
+const CHINA_NUMERIC_KEYS = ["156", "158", "344", "446"];
 
 const EMPTY_FC: FeatureCollection<Geometry> = {
   type: "FeatureCollection",
   features: [],
 };
 
-// Natural Earth 50m 将中国大陆与港澳台拆分为独立要素，展开中国版图时按完整领土集合展示。
-const SOLO_TERRITORY_GROUPS: Record<string, string[]> = {
-  "156": ["156", "158", "344", "446"],
+const FLAT_SKY: SkySpecification = {
+  "sky-color": "transparent",
+  "horizon-color": "transparent",
+  "fog-color": "transparent",
+  "atmosphere-blend": 0,
 };
 
-function getSoloTerritoryKeys(featureKey: string): string[] {
-  return SOLO_TERRITORY_GROUPS[featureKey] ?? [featureKey];
-}
-
-function collectBounds(coords: Position[]): [number, number, number, number] {
-  let minLng = Infinity;
-  let maxLng = -Infinity;
-  let minLat = Infinity;
-  let maxLat = -Infinity;
-  for (const pos of coords) {
-    const lng = pos[0] ?? 0;
-    const lat = pos[1] ?? 0;
-    if (lng < minLng) minLng = lng;
-    if (lng > maxLng) maxLng = lng;
-    if (lat < minLat) minLat = lat;
-    if (lat > maxLat) maxLat = lat;
+function buildGlobeSky(isDark: boolean): SkySpecification {
+  if (isDark) {
+    return {
+      "sky-color": "#0b1a33",
+      "horizon-color": "#38bdf8",
+      "fog-color": "#091326",
+      "sky-horizon-blend": 0.55,
+      "horizon-fog-blend": 0.65,
+      "fog-ground-blend": 0.3,
+      "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 0.85, 4, 0.45, 6, 0],
+    };
   }
-  return [minLng, minLat, maxLng, maxLat];
+  return {
+    "sky-color": "#bfdbfe",
+    "horizon-color": "#60a5fa",
+    "fog-color": "#e0f2fe",
+    "sky-horizon-blend": 0.48,
+    "horizon-fog-blend": 0.58,
+    "fog-ground-blend": 0.2,
+    "atmosphere-blend": ["interpolate", ["linear"], ["zoom"], 0, 0.65, 4, 0.3, 6, 0],
+  };
 }
 
-// 为未配置精选主领土包围盒的国家自动计算几何包围盒；当跨国际日期变更线导致经度跨度超过 160 度时取主陆多边形。
-function computeGeometryBounds(geometry: Geometry): LngLatBoundsTuple {
-  let minLng = Infinity;
-  let maxLng = -Infinity;
-  let minLat = Infinity;
-  let maxLat = -Infinity;
+function readInitialMapMode(): GeoMapMode {
+  if (typeof window === "undefined") return "world-2d";
+  try {
+    const saved = window.localStorage.getItem(MAP_MODE_STORAGE_KEY);
+    if (saved === "world-2d" || saved === "china-2d" || saved === "world-3d") {
+      return saved;
+    }
+    return "world-2d";
+  } catch {
+    return "world-2d";
+  }
+}
 
-  if (geometry.type === "Polygon") {
-    const ring = geometry.coordinates[0] ?? [];
-    [minLng, minLat, maxLng, maxLat] = collectBounds(ring);
-  } else if (geometry.type === "MultiPolygon") {
-    const allOuter: Position[] = [];
-    let mainRing: Position[] = [];
-    for (const poly of geometry.coordinates) {
-      const outer = poly[0] ?? [];
-      if (outer.length > mainRing.length) {
-        mainRing = outer;
-      }
-      for (const p of outer) {
-        allOuter.push(p);
+// 统一归一化中国省/直辖市/自治区/特别行政区名称，兼容带或不带行政后缀的归属地字段。
+function normalizeProvinceName(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/(壮族自治区|回族自治区|维吾尔自治区|特别行政区|自治区|省|市)$/u, "")
+    .replace(/\s+/g, " ");
+}
+
+// 切分跨 ±180° 国际日期变更线的多边形环（如俄罗斯楚科奇半岛与斐济），
+// 消除 MapLibre WebGL 三角剖分在墨卡托投影下跨海拉出的水平/斜向撕裂线。
+function splitAntimeridianRing(ring: Position[]): Position[][] {
+  let hasWrap = false;
+  for (let i = 1; i < ring.length; i++) {
+    if (Math.abs((ring[i]?.[0] ?? 0) - (ring[i - 1]?.[0] ?? 0)) > 180) {
+      hasWrap = true;
+      break;
+    }
+  }
+  if (!hasWrap) return [ring];
+
+  const east: Position[] = [];
+  const west: Position[] = [];
+  for (let i = 0; i < ring.length; i++) {
+    const curr = ring[i];
+    if (!curr) continue;
+    const prev = i > 0 ? ring[i - 1] : null;
+    if (prev) {
+      const dx = curr[0] - prev[0];
+      if (Math.abs(dx) > 180) {
+        const prevIsEast = prev[0] >= 0;
+        const p1x = prev[0];
+        const p2x = prevIsEast ? curr[0] + 360 : curr[0] - 360;
+        const seam = prevIsEast ? 180 : -180;
+        const denom = p2x - p1x;
+        const t = Math.abs(denom) > 1e-9 ? (seam - p1x) / denom : 0.5;
+        const latCross = prev[1] + (curr[1] - prev[1]) * Math.max(0, Math.min(1, t));
+        if (prevIsEast) {
+          east.push([179.999, latCross]);
+          west.push([-179.999, latCross]);
+        } else {
+          west.push([-179.999, latCross]);
+          east.push([179.999, latCross]);
+        }
       }
     }
-    const combined = collectBounds(allOuter);
-    if (combined[2] - combined[0] > 160 && mainRing.length > 0) {
-      [minLng, minLat, maxLng, maxLat] = collectBounds(mainRing);
+    if (curr[0] >= 0) {
+      east.push(curr);
     } else {
-      [minLng, minLat, maxLng, maxLat] = combined;
+      west.push(curr);
     }
   }
 
-  if (!Number.isFinite(minLng) || !Number.isFinite(minLat)) {
-    return [[-10, -10], [10, 10]];
+  const out: Position[][] = [];
+  for (const part of [east, west]) {
+    if (part.length < 3) continue;
+    const first = part[0];
+    const last = part[part.length - 1];
+    if (first && last && (first[0] !== last[0] || first[1] !== last[1])) {
+      part.push([first[0], first[1]]);
+    }
+    if (part.length >= 4) {
+      out.push(part);
+    }
   }
-  const lngPad = Math.max(0.25, (maxLng - minLng) * 0.04);
-  const latPad = Math.max(0.25, (maxLat - minLat) * 0.04);
-  return [
-    [Math.max(-179.5, minLng - lngPad), Math.max(-80, minLat - latPad)],
-    [Math.min(179.5, maxLng + lngPad), Math.min(82, maxLat + latPad)],
-  ];
+  return out.length > 0 ? out : [ring];
 }
 
-// 预解析 Natural Earth 50m 离线世界矢量边界（剔除南极洲 010），并构建全国家包围盒索引，零外部瓦片依赖。
-const { BASE_WORLD_GEOJSON, FOCUS_TARGET_BY_KEY } = (() => {
+function fixAntimeridianGeometry(geometry: Geometry): Geometry {
+  if (geometry.type === "Polygon") {
+    const outerParts = splitAntimeridianRing(geometry.coordinates[0] ?? []);
+    if (outerParts.length <= 1) return geometry;
+    return {
+      type: "MultiPolygon",
+      coordinates: outerParts.map((r) => [r]),
+    };
+  }
+  if (geometry.type === "MultiPolygon") {
+    const nextPolys: Position[][][] = [];
+    let changed = false;
+    for (const poly of geometry.coordinates) {
+      const outerParts = splitAntimeridianRing(poly[0] ?? []);
+      if (outerParts.length > 1) {
+        changed = true;
+        for (const r of outerParts) {
+          nextPolys.push([r]);
+        }
+      } else {
+        nextPolys.push(poly);
+      }
+    }
+    return changed ? { type: "MultiPolygon", coordinates: nextPolys } : geometry;
+  }
+  return geometry;
+}
+
+// 预解析 Natural Earth 50m 离线世界矢量边界（剔除南极洲 010 并修复跨经线多边形），零外部瓦片依赖。
+const BASE_WORLD_GEOJSON: FeatureCollection<Geometry, CountryFeatureProps> = (() => {
   const topology = worldAtlas as unknown as Topology<{ countries: GeometryCollection<{ name?: string }> }>;
   const raw = topoToGeo(topology, topology.objects.countries) as FeatureCollection<Geometry, { name?: string }>;
-
   const features: Feature<Geometry, CountryFeatureProps>[] = [];
-  const targets = new Map<string, CountryFocusTarget>();
 
   raw.features.forEach((f, idx) => {
     const rawId = f.id;
     const numericId = rawId !== undefined && rawId !== null ? String(rawId).padStart(3, "0") : "";
     if (numericId === "010") return;
 
+    const cleanGeometry = fixAntimeridianGeometry(f.geometry);
     const rawName = f.properties?.name?.trim() ?? "";
     const featureKey = numericId || `ext:${rawName || idx}`;
     const geoEntry = numericId ? lookupCountryByNumericId(numericId) : null;
-    const displayName = geoEntry?.name ?? (rawName || "未知区域");
-    const code = geoEntry?.code ?? "";
-
     features.push({
       ...f,
+      geometry: cleanGeometry,
       properties: {
         featureKey,
         numericId,
-        name: displayName,
-        code,
+        name: geoEntry?.name ?? (rawName || "未知区域"),
+        code: geoEntry?.code ?? "",
         visitors: 0,
         ratio: 0,
         selected: 0,
-        focused: 0,
       },
     });
-
-    if (!targets.has(featureKey)) {
-      const bounds = geoEntry?.focusBounds ?? computeGeometryBounds(f.geometry);
-      const lng = geoEntry?.lng ?? (bounds[0][0] + bounds[1][0]) / 2;
-      const lat = geoEntry?.lat ?? (bounds[0][1] + bounds[1][1]) / 2;
-      targets.set(featureKey, {
-        featureKey,
-        numericId,
-        code,
-        name: displayName,
-        lng,
-        lat,
-        bounds,
-      });
-    }
   });
 
-  return {
-    BASE_WORLD_GEOJSON: {
-      type: "FeatureCollection" as const,
-      features,
-    },
-    FOCUS_TARGET_BY_KEY: targets,
-  };
+  return { type: "FeatureCollection", features };
 })();
 
 function createOfflineStyle(theme: "light" | "dark"): StyleSpecification {
@@ -250,7 +317,7 @@ function createOfflineStyle(theme: "light" | "dark"): StyleSpecification {
           "line-color": isDark ? "#334155" : "#cbd5e1",
           "line-width": ["case", ["==", ["get", "major"], 1], 0.75, 0.45],
           "line-dasharray": [2, 3],
-          "line-opacity": isDark ? 0.16 : 0.22,
+          "line-opacity": isDark ? 0.14 : 0.2,
         },
       },
       {
@@ -280,28 +347,28 @@ const LIGHT_MAP_STYLE = createOfflineStyle("light");
 const DARK_MAP_STYLE = createOfflineStyle("dark");
 
 const CHOROPLETH_SOURCE_ID = "visitor-choropleth-src";
-const SOLO_GLOW_ID = "visitor-solo-glow";
 const CHOROPLETH_FILL_ID = "visitor-choropleth-fill";
 const CHOROPLETH_OUTLINE_ID = "visitor-choropleth-outline";
+const COUNTRY_HOVER_OUTLINE_ID = "visitor-country-hover-outline";
 
-const ADMIN1_REGIONS_SRC = "admin1-regions-src";
-const ADMIN1_INTERNAL_SRC = "admin1-internal-src";
-const ADMIN1_OUTER_SRC = "admin1-outer-src";
-const ADMIN1_EXTRA_SRC = "admin1-extra-src";
-const HYDRO_LAKES_SRC = "hydro-lakes-src";
-const HYDRO_RIVERS_SRC = "hydro-rivers-src";
-const CITIES_SRC = "cities-src";
+const CHINA_REGIONS_SRC = "china-regions-src";
+const CHINA_INTERNAL_SRC = "china-internal-src";
+const CHINA_OUTER_SRC = "china-outer-src";
+const CHINA_EXTRA_SRC = "china-extra-src";
 
-const ADMIN1_GLOW_ID = "admin1-outer-glow";
-const ADMIN1_FILL_ID = "admin1-regions-fill";
-const HYDRO_LAKES_FILL_ID = "hydro-lakes-fill";
-const HYDRO_LAKES_LINE_ID = "hydro-lakes-line";
-const HYDRO_RIVERS_LINE_ID = "hydro-rivers-line";
-const ADMIN1_INTERNAL_ID = "admin1-internal-borders";
-const ADMIN1_HOVER_OUTLINE_ID = "admin1-hover-outline";
-const ADMIN1_OUTER_ID = "admin1-outer-border";
-const ADMIN1_EXTRA_ID = "admin1-extra-lines";
-const CITIES_CIRCLE_ID = "cities-circle-layer";
+const CHINA_GLOW_ID = "china-outer-glow";
+const CHINA_FILL_ID = "china-regions-fill";
+const CHINA_INTERNAL_ID = "china-internal-borders";
+const CHINA_HOVER_OUTLINE_ID = "china-hover-outline";
+const CHINA_OUTER_ID = "china-outer-border";
+const CHINA_EXTRA_ID = "china-extra-lines";
+
+const FLIGHT_ANCHOR_SRC = "visitor-flight-anchor-src";
+const FLIGHT_ANCHOR_GLOW_ID = "visitor-flight-anchor-glow";
+const FLIGHT_ANCHOR_CORE_ID = "visitor-flight-anchor-core";
+const FLIGHT_PULSE_SRC = "visitor-flight-pulse-src";
+const FLIGHT_PULSE_GLOW_ID = "visitor-flight-pulse-glow";
+const FLIGHT_PULSE_CORE_ID = "visitor-flight-pulse-core";
 
 function detectDarkTheme(): boolean {
   if (typeof document === "undefined") return false;
@@ -310,97 +377,100 @@ function detectDarkTheme(): boolean {
   return attr === "dark" || Boolean(attr?.endsWith("-dark")) || el.classList.contains("dark");
 }
 
-function buildAdmin1FillColor(
-  isDark: boolean,
-  hasTraffic: boolean,
-  isFiltered: boolean,
-  activeRegionId: string,
-): ExpressionSpecification {
-  const palette: [string, string, string, string] = isFiltered
-    ? isDark
-      ? ["#452e0d", "#523711", "#604115", "#6e4b19"]
-      : ["#fef3c7", "#fde89f", "#fcdd7d", "#fbd25f"]
-    : hasTraffic
-      ? isDark
-        ? ["#152e52", "#1a3763", "#1f4173", "#254b84"]
-        : ["#dbeafe", "#cfe4fe", "#c3dcfe", "#b6d4fd"]
-      : isDark
-        ? ["#162235", "#1b2940", "#21314c", "#263958"]
-        : ["#ebf1fa", "#e1eaf8", "#d7e3f5", "#cddcf2"];
+function useDocumentDarkTheme(): boolean {
+  const [isDark, setIsDark] = useState<boolean>(() => detectDarkTheme());
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const sync = () => setIsDark(detectDarkTheme());
+    sync();
+    const observer = new MutationObserver(sync);
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["class", "data-theme"],
+    });
+    return () => observer.disconnect();
+  }, []);
+  return isDark;
+}
 
-  const highlightColor = isFiltered
-    ? isDark
-      ? "#d97706"
-      : "#f59e0b"
-    : isDark
-      ? "#3b82f6"
-      : "#60a5fa";
+function buildChinaProvinceFillColor(
+  isDark: boolean,
+  hoveredProvinceId: string,
+): ExpressionSpecification {
+  const neutralFill = isDark ? "#1a2436" : "#edf2f8";
+  const hoverNeutral = isDark ? "#283956" : "#dbeafe";
+  const heatRamp: ExpressionSpecification = isDark
+    ? ["interpolate", ["linear"], ["get", "ratio"], 0.01, "#1e3a6e", 0.5, "#2553a8", 1, "#3b76f6"]
+    : ["interpolate", ["linear"], ["get", "ratio"], 0.01, "#c7d9fd", 0.5, "#6b9cf8", 1, "#2563eb"];
 
   return [
     "case",
-    ["==", ["get", "id"], activeRegionId],
-    highlightColor,
-    [
-      "match",
-      ["get", "tone"],
-      0,
-      palette[0],
-      1,
-      palette[1],
-      2,
-      palette[2],
-      palette[3],
-    ],
+    ["==", ["get", "selected"], 1],
+    "#f59e0b",
+    [">", ["get", "visitors"], 0],
+    heatRamp,
+    ["==", ["get", "id"], hoveredProvinceId],
+    hoverNeutral,
+    neutralFill,
   ];
 }
 
 interface VisitorMapControllerProps {
+  mapMode: GeoMapMode;
+  isDark: boolean;
   geojson: FeatureCollection<Geometry, CountryFeatureProps>;
-  focusedTarget: CountryFocusTarget | null;
-  focusedVisitors: number;
-  isFilteredToFocused: boolean;
-  isolateMode: IsolateMode;
-  admin1: Admin1Bundle | null;
-  hydrology: CountryHydrology | null;
-  citiesGeoJSON: FeatureCollection<Geometry>;
-  activeRegionId: string;
-  onFocusFeature: (featureKey: string) => void;
+  hoveredCountryKey: string;
+  chinaBundle: ChinaAdmin1Bundle | null;
+  enrichedChinaRegions: FeatureCollection<Geometry, EnrichedChinaProvinceProps>;
+  hoveredProvinceId: string;
+  showFlightPaths: boolean;
+  flightArcs: VisitorFlightArc[];
+  anchorGeoJSON: FeatureCollection<Point>;
+  autoSpin: boolean;
+  hasHoveredArc: boolean;
+  globeCenter: [number, number];
+  onSelectCountryCode: (code: string) => void;
   onHoverCountry: (preview: HoverCountryPreview | null) => void;
-  onHoverRegion: (region: Admin1RegionProps | null) => void;
-  onPinRegion: (region: Admin1RegionProps | null) => void;
-  onHoverCity: (city: HoveredCityPreview | null) => void;
+  onHoverProvince: (province: EnrichedChinaProvinceProps | null) => void;
+  onClickProvince: (province: EnrichedChinaProvinceProps) => void;
   onZoomSettled: (zoom: number) => void;
 }
 
 function VisitorMapController({
+  mapMode,
+  isDark,
   geojson,
-  focusedTarget,
-  focusedVisitors,
-  isFilteredToFocused,
-  isolateMode,
-  admin1,
-  hydrology,
-  citiesGeoJSON,
-  activeRegionId,
-  onFocusFeature,
+  hoveredCountryKey,
+  chinaBundle,
+  enrichedChinaRegions,
+  hoveredProvinceId,
+  showFlightPaths,
+  flightArcs,
+  anchorGeoJSON,
+  autoSpin,
+  hasHoveredArc,
+  globeCenter,
+  onSelectCountryCode,
   onHoverCountry,
-  onHoverRegion,
-  onPinRegion,
-  onHoverCity,
+  onHoverProvince,
+  onClickProvince,
   onZoomSettled,
 }: VisitorMapControllerProps) {
   const { map, isLoaded } = useMap();
-  const prevFocusedKeyRef = useRef<string | null>(null);
+  const prevModeRef = useRef<GeoMapMode | null>(null);
   const geojsonRef = useRef(geojson);
   geojsonRef.current = geojson;
-  const admin1Ref = useRef(admin1);
-  admin1Ref.current = admin1;
+  const chinaRegionsRef = useRef(enrichedChinaRegions);
+  chinaRegionsRef.current = enrichedChinaRegions;
+  const globeCenterRef = useRef(globeCenter);
+  globeCenterRef.current = globeCenter;
+  const totalVisitorsRef = useRef(0);
+  totalVisitorsRef.current = geojson.features.reduce((acc, f) => acc + f.properties.visitors, 0);
 
-  // 在样式加载完成（含浅深色主题切换触发 setStyle 重建）后挂载全部自定义数据源、图层并绑定交互。
+  // 在样式加载完成（含浅深色主题切换触发 setStyle 重建）后挂载图层并绑定交互事件。
   useEffect(() => {
     if (!map || !isLoaded) return;
-
-    const isDark = detectDarkTheme();
+    const dark = detectDarkTheme();
 
     const ensureSource = (id: string, data: FeatureCollection<Geometry> | Feature<Geometry>) => {
       if (!map.getSource(id)) {
@@ -409,28 +479,12 @@ function VisitorMapController({
     };
 
     ensureSource(CHOROPLETH_SOURCE_ID, geojsonRef.current);
-    ensureSource(ADMIN1_REGIONS_SRC, admin1Ref.current?.regions ?? EMPTY_FC);
-    ensureSource(ADMIN1_INTERNAL_SRC, admin1Ref.current?.internalBorders ?? EMPTY_FC);
-    ensureSource(ADMIN1_OUTER_SRC, admin1Ref.current?.outerBorder ?? EMPTY_FC);
-    ensureSource(ADMIN1_EXTRA_SRC, admin1Ref.current?.extraLines ?? EMPTY_FC);
-    ensureSource(HYDRO_LAKES_SRC, EMPTY_FC);
-    ensureSource(HYDRO_RIVERS_SRC, EMPTY_FC);
-    ensureSource(CITIES_SRC, EMPTY_FC);
-
-    if (!map.getLayer(SOLO_GLOW_ID)) {
-      map.addLayer({
-        id: SOLO_GLOW_ID,
-        type: "line",
-        source: CHOROPLETH_SOURCE_ID,
-        filter: ["==", ["get", "focused"], 1],
-        paint: {
-          "line-color": isDark ? "#60a5fa" : "#3b82f6",
-          "line-width": 9,
-          "line-blur": 7,
-          "line-opacity": isDark ? 0.32 : 0.22,
-        },
-      });
-    }
+    ensureSource(CHINA_REGIONS_SRC, chinaRegionsRef.current);
+    ensureSource(CHINA_INTERNAL_SRC, EMPTY_FC);
+    ensureSource(CHINA_OUTER_SRC, EMPTY_FC);
+    ensureSource(CHINA_EXTRA_SRC, EMPTY_FC);
+    ensureSource(FLIGHT_ANCHOR_SRC, EMPTY_FC);
+    ensureSource(FLIGHT_PULSE_SRC, EMPTY_FC);
 
     if (!map.getLayer(CHOROPLETH_FILL_ID)) {
       map.addLayer({
@@ -444,20 +498,12 @@ function VisitorMapController({
             ["==", ["get", "selected"], 1],
             "#f59e0b",
             [">", ["get", "visitors"], 0],
-            [
-              "interpolate",
-              ["linear"],
-              ["get", "ratio"],
-              0.01,
-              "#93c5fd",
-              0.5,
-              "#3b82f6",
-              1,
-              "#1d4ed8",
-            ],
-            isDark ? "#1e3a5f" : "#bfdbfe",
+            dark
+              ? ["interpolate", ["linear"], ["get", "ratio"], 0.01, "#1e3a6e", 0.5, "#2553a8", 1, "#3b76f6"]
+              : ["interpolate", ["linear"], ["get", "ratio"], 0.01, "#c7d9fd", 0.5, "#6b9cf8", 1, "#2563eb"],
+            dark ? "#1e3a5f" : "#c7d9fd",
           ],
-          "fill-opacity": 0.85,
+          "fill-opacity": dark ? 0.9 : 0.84,
         },
       });
     }
@@ -473,192 +519,208 @@ function VisitorMapController({
             "case",
             ["==", ["get", "selected"], 1],
             "#d97706",
-            isDark ? "#60a5fa" : "#2563eb",
+            dark ? "#60a5fa" : "#2563eb",
           ],
-          "line-width": [
-            "case",
-            ["==", ["get", "focused"], 1],
-            1.8,
-            ["==", ["get", "selected"], 1],
-            1.6,
-            0.9,
-          ],
+          "line-width": ["case", ["==", ["get", "selected"], 1], 1.6, 0.85],
         },
       });
     }
 
-    // 单国详图：省/州级行政区划外光晕、分色填充、水系湖泊、内部省/州界、外轮廓国界与城市点位。
-    if (!map.getLayer(ADMIN1_GLOW_ID)) {
+    if (!map.getLayer(COUNTRY_HOVER_OUTLINE_ID)) {
       map.addLayer({
-        id: ADMIN1_GLOW_ID,
+        id: COUNTRY_HOVER_OUTLINE_ID,
         type: "line",
-        source: ADMIN1_OUTER_SRC,
+        source: CHOROPLETH_SOURCE_ID,
+        filter: ["==", ["get", "featureKey"], ""],
         paint: {
-          "line-color": isDark ? "#60a5fa" : "#3b82f6",
-          "line-width": 9,
-          "line-blur": 7,
-          "line-opacity": isDark ? 0.34 : 0.24,
+          "line-color": dark ? "#93c5fd" : "#1d4ed8",
+          "line-width": 1.6,
+          "line-opacity": 0.92,
         },
       });
     }
 
-    if (!map.getLayer(ADMIN1_FILL_ID)) {
+    if (!map.getLayer(CHINA_GLOW_ID)) {
       map.addLayer({
-        id: ADMIN1_FILL_ID,
-        type: "fill",
-        source: ADMIN1_REGIONS_SRC,
+        id: CHINA_GLOW_ID,
+        type: "line",
+        source: CHINA_OUTER_SRC,
         paint: {
-          "fill-color": isDark ? "#1b2940" : "#dbeafe",
+          "line-color": dark ? "#60a5fa" : "#3b82f6",
+          "line-width": 8,
+          "line-blur": 6,
+          "line-opacity": dark ? 0.28 : 0.2,
+        },
+      });
+    }
+
+    if (!map.getLayer(CHINA_FILL_ID)) {
+      map.addLayer({
+        id: CHINA_FILL_ID,
+        type: "fill",
+        source: CHINA_REGIONS_SRC,
+        paint: {
+          "fill-color": dark ? "#1a2436" : "#edf2f8",
           "fill-opacity": 0.96,
         },
       });
     }
 
-    if (!map.getLayer(HYDRO_LAKES_FILL_ID)) {
+    if (!map.getLayer(CHINA_INTERNAL_ID)) {
       map.addLayer({
-        id: HYDRO_LAKES_FILL_ID,
-        type: "fill",
-        source: HYDRO_LAKES_SRC,
+        id: CHINA_INTERNAL_ID,
+        type: "line",
+        source: CHINA_INTERNAL_SRC,
+        layout: { "line-join": "round" },
         paint: {
-          "fill-color": isDark ? "#0b1a2e" : "#93c5fd",
-          "fill-opacity": isDark ? 0.88 : 0.65,
+          "line-color": dark ? "#93c5fd" : "#ffffff",
+          "line-width": dark ? 0.85 : 1.05,
+          "line-opacity": dark ? 0.42 : 0.92,
         },
       });
     }
 
-    if (!map.getLayer(HYDRO_LAKES_LINE_ID)) {
+    if (!map.getLayer(CHINA_HOVER_OUTLINE_ID)) {
       map.addLayer({
-        id: HYDRO_LAKES_LINE_ID,
+        id: CHINA_HOVER_OUTLINE_ID,
         type: "line",
-        source: HYDRO_LAKES_SRC,
-        paint: {
-          "line-color": isDark ? "#38bdf8" : "#60a5fa",
-          "line-width": 0.7,
-          "line-opacity": isDark ? 0.55 : 0.75,
-        },
-      });
-    }
-
-    if (!map.getLayer(HYDRO_RIVERS_LINE_ID)) {
-      map.addLayer({
-        id: HYDRO_RIVERS_LINE_ID,
-        type: "line",
-        source: HYDRO_RIVERS_SRC,
-        layout: {
-          "line-cap": "round",
-          "line-join": "round",
-        },
-        paint: {
-          "line-color": isDark ? "#38bdf8" : "#3b82f6",
-          "line-width": 1.05,
-          "line-opacity": isDark ? 0.44 : 0.45,
-        },
-      });
-    }
-
-    if (!map.getLayer(ADMIN1_INTERNAL_ID)) {
-      map.addLayer({
-        id: ADMIN1_INTERNAL_ID,
-        type: "line",
-        source: ADMIN1_INTERNAL_SRC,
-        layout: {
-          "line-join": "round",
-        },
-        paint: {
-          "line-color": isDark ? "#93c5fd" : "#ffffff",
-          "line-width": isDark ? 0.85 : 1.05,
-          "line-opacity": isDark ? 0.36 : 0.92,
-        },
-      });
-    }
-
-    if (!map.getLayer(ADMIN1_HOVER_OUTLINE_ID)) {
-      map.addLayer({
-        id: ADMIN1_HOVER_OUTLINE_ID,
-        type: "line",
-        source: ADMIN1_REGIONS_SRC,
+        source: CHINA_REGIONS_SRC,
         filter: ["==", ["get", "id"], ""],
         paint: {
-          "line-color": isDark ? "#93c5fd" : "#1d4ed8",
-          "line-width": 2,
-          "line-opacity": 0.95,
-        },
-      });
-    }
-
-    if (!map.getLayer(ADMIN1_OUTER_ID)) {
-      map.addLayer({
-        id: ADMIN1_OUTER_ID,
-        type: "line",
-        source: ADMIN1_OUTER_SRC,
-        layout: {
-          "line-join": "round",
-        },
-        paint: {
-          "line-color": isDark ? "#60a5fa" : "#2563eb",
+          "line-color": dark ? "#93c5fd" : "#1d4ed8",
           "line-width": 1.85,
           "line-opacity": 0.95,
         },
       });
     }
 
-    if (!map.getLayer(ADMIN1_EXTRA_ID)) {
+    if (!map.getLayer(CHINA_OUTER_ID)) {
       map.addLayer({
-        id: ADMIN1_EXTRA_ID,
+        id: CHINA_OUTER_ID,
         type: "line",
-        source: ADMIN1_EXTRA_SRC,
+        source: CHINA_OUTER_SRC,
+        layout: { "line-join": "round" },
         paint: {
-          "line-color": isDark ? "#60a5fa" : "#2563eb",
-          "line-width": 1.2,
-          "line-dasharray": [4, 3],
-          "line-opacity": 0.68,
+          "line-color": dark ? "#60a5fa" : "#2563eb",
+          "line-width": 1.75,
+          "line-opacity": 0.95,
         },
       });
     }
 
-    if (!map.getLayer(CITIES_CIRCLE_ID)) {
+    if (!map.getLayer(CHINA_EXTRA_ID)) {
       map.addLayer({
-        id: CITIES_CIRCLE_ID,
-        type: "circle",
-        source: CITIES_SRC,
+        id: CHINA_EXTRA_ID,
+        type: "line",
+        source: CHINA_EXTRA_SRC,
         paint: {
-          "circle-radius": ["case", ["==", ["get", "isCap"], 1], 4.2, 2.7],
-          "circle-color": [
-            "case",
-            ["==", ["get", "isCap"], 1],
-            isDark ? "#f87171" : "#dc2626",
-            isDark ? "#93c5fd" : "#1d4ed8",
-          ],
-          "circle-stroke-color": isDark ? "#0d1117" : "#ffffff",
-          "circle-stroke-width": ["case", ["==", ["get", "isCap"], 1], 1.6, 1.2],
+          "line-color": dark ? "#60a5fa" : "#2563eb",
+          "line-width": 1.15,
+          "line-dasharray": [4, 3],
+          "line-opacity": 0.65,
+        },
+      });
+    }
+
+    // 3D 飞线极细微光锚点（无数字、无气泡外框，仅用于承接弧线起止坐标与汇聚中心）。
+    if (!map.getLayer(FLIGHT_ANCHOR_GLOW_ID)) {
+      map.addLayer({
+        id: FLIGHT_ANCHOR_GLOW_ID,
+        type: "circle",
+        source: FLIGHT_ANCHOR_SRC,
+        paint: {
+          "circle-radius": ["case", ["==", ["get", "isHub"], 1], 11, 6.5],
+          "circle-color": dark ? "#fb923c" : "#f97316",
+          "circle-opacity": ["case", ["==", ["get", "isHub"], 1], dark ? 0.42 : 0.34, dark ? 0.28 : 0.22],
+          "circle-blur": 0.85,
+        },
+      });
+    }
+
+    if (!map.getLayer(FLIGHT_ANCHOR_CORE_ID)) {
+      map.addLayer({
+        id: FLIGHT_ANCHOR_CORE_ID,
+        type: "circle",
+        source: FLIGHT_ANCHOR_SRC,
+        paint: {
+          "circle-radius": ["case", ["==", ["get", "isHub"], 1], 4.0, 2.8],
+          "circle-color": ["case", ["==", ["get", "isHub"], 1], "#ffffff", dark ? "#fdba74" : "#f97316"],
+          "circle-stroke-color": ["case", ["==", ["get", "isHub"], 1], "#ea580c", dark ? "#0d1b30" : "#ffffff"],
+          "circle-stroke-width": ["case", ["==", ["get", "isHub"], 1], 1.6, 1.0],
+          "circle-opacity": 0.95,
+        },
+      });
+    }
+
+    if (!map.getLayer(FLIGHT_PULSE_GLOW_ID)) {
+      map.addLayer({
+        id: FLIGHT_PULSE_GLOW_ID,
+        type: "circle",
+        source: FLIGHT_PULSE_SRC,
+        paint: {
+          "circle-radius": 6.0,
+          "circle-color": dark ? "#fb923c" : "#f97316",
+          "circle-opacity": dark ? 0.46 : 0.36,
+          "circle-blur": 0.9,
+        },
+      });
+    }
+
+    if (!map.getLayer(FLIGHT_PULSE_CORE_ID)) {
+      map.addLayer({
+        id: FLIGHT_PULSE_CORE_ID,
+        type: "circle",
+        source: FLIGHT_PULSE_SRC,
+        paint: {
+          "circle-radius": 2.4,
+          "circle-color": "#ffffff",
+          "circle-stroke-color": dark ? "#fb923c" : "#ea580c",
+          "circle-stroke-width": 1.3,
+          "circle-opacity": 0.96,
         },
       });
     }
 
     let lastCountryKey = "";
-    let lastRegionId = "";
-    let lastCityName = "";
+    let lastProvinceId = "";
+
+    const arcHitLayerId = "visitor-flight-paths-hit-layer";
+    const isOverFlightArc = (point: MapLayerMouseEvent["point"]) =>
+      Boolean(map.getLayer(arcHitLayerId) && map.queryRenderedFeatures(point, { layers: [arcHitLayerId] }).length > 0);
 
     const handleLandClick = (ev: MapLayerMouseEvent) => {
+      if (isOverFlightArc(ev.point)) return;
       const key = ev.features?.[0]?.properties?.featureKey;
-      if (typeof key === "string" && key.length > 0) {
-        onFocusFeature(key);
+      if (typeof key !== "string" || !key) return;
+      const match = geojsonRef.current.features.find((f) => f.properties.featureKey === key);
+      if (match?.properties.code) {
+        onSelectCountryCode(match.properties.code);
       }
     };
 
     const handleLandMove = (ev: MapLayerMouseEvent) => {
+      if (isOverFlightArc(ev.point)) {
+        if (lastCountryKey !== "") {
+          lastCountryKey = "";
+          onHoverCountry(null);
+        }
+        return;
+      }
       const props = ev.features?.[0]?.properties;
       const key = typeof props?.featureKey === "string" ? props.featureKey : "";
       if (!key) return;
-      map.getCanvas().style.cursor = "pointer";
+      const match = geojsonRef.current.features.find((f) => f.properties.featureKey === key);
+      map.getCanvas().style.cursor = match?.properties.code ? "pointer" : "";
       if (key === lastCountryKey) return;
       lastCountryKey = key;
-      const match = geojsonRef.current.features.find((f) => f.properties.featureKey === key);
+      const visitors = match?.properties.visitors ?? 0;
+      const total = totalVisitorsRef.current;
       onHoverCountry({
         featureKey: key,
         name: match?.properties.name ?? (typeof props?.name === "string" ? props.name : ""),
-        code: match?.properties.code ?? (typeof props?.code === "string" ? props.code : ""),
-        visitors: match?.properties.visitors ?? 0,
+        code: match?.properties.code ?? "",
+        visitors,
+        sharePct: total > 0 ? (visitors / total) * 100 : 0,
       });
     };
 
@@ -670,54 +732,33 @@ function VisitorMapController({
       }
     };
 
-    const resolveRegionFromEvent = (ev: MapLayerMouseEvent): Admin1RegionProps | null => {
-      const rid = ev.features?.[0]?.properties?.id;
-      if (typeof rid !== "string" || !rid) return null;
-      return admin1Ref.current?.regions.features.find((f) => f.properties.id === rid)?.properties ?? null;
+    const resolveProvince = (ev: MapLayerMouseEvent): EnrichedChinaProvinceProps | null => {
+      const pid = ev.features?.[0]?.properties?.id;
+      if (typeof pid !== "string" || !pid) return null;
+      return chinaRegionsRef.current.features.find((f) => f.properties.id === pid)?.properties ?? null;
     };
 
-    const handleRegionMove = (ev: MapLayerMouseEvent) => {
-      const reg = resolveRegionFromEvent(ev);
-      if (!reg) return;
+    const handleProvinceMove = (ev: MapLayerMouseEvent) => {
+      const prov = resolveProvince(ev);
+      if (!prov) return;
       map.getCanvas().style.cursor = "pointer";
-      if (reg.id === lastRegionId) return;
-      lastRegionId = reg.id;
-      onHoverRegion(reg);
+      if (prov.id === lastProvinceId) return;
+      lastProvinceId = prov.id;
+      onHoverProvince(prov);
     };
 
-    const handleRegionLeave = () => {
+    const handleProvinceLeave = () => {
       map.getCanvas().style.cursor = "";
-      if (lastRegionId !== "") {
-        lastRegionId = "";
-        onHoverRegion(null);
+      if (lastProvinceId !== "") {
+        lastProvinceId = "";
+        onHoverProvince(null);
       }
     };
 
-    const handleRegionClick = (ev: MapLayerMouseEvent) => {
-      const reg = resolveRegionFromEvent(ev);
-      if (reg) {
-        onPinRegion(reg);
-      }
-    };
-
-    const handleCityMove = (ev: MapLayerMouseEvent) => {
-      const props = ev.features?.[0]?.properties;
-      const zh = typeof props?.nameZh === "string" ? props.nameZh : "";
-      if (!zh) return;
-      map.getCanvas().style.cursor = "pointer";
-      if (zh === lastCityName) return;
-      lastCityName = zh;
-      onHoverCity({
-        nameZh: zh,
-        nameEn: typeof props?.nameEn === "string" ? props.nameEn : "",
-        isCapital: Number(props?.isCap ?? 0) === 1,
-      });
-    };
-
-    const handleCityLeave = () => {
-      if (lastCityName !== "") {
-        lastCityName = "";
-        onHoverCity(null);
+    const handleProvinceClick = (ev: MapLayerMouseEvent) => {
+      const prov = resolveProvince(ev);
+      if (prov) {
+        onClickProvince(prov);
       }
     };
 
@@ -728,309 +769,349 @@ function VisitorMapController({
     map.on("click", "land-fill", handleLandClick);
     map.on("mousemove", "land-fill", handleLandMove);
     map.on("mouseleave", "land-fill", handleLandLeave);
-    map.on("mousemove", ADMIN1_FILL_ID, handleRegionMove);
-    map.on("mouseleave", ADMIN1_FILL_ID, handleRegionLeave);
-    map.on("click", ADMIN1_FILL_ID, handleRegionClick);
-    map.on("mousemove", CITIES_CIRCLE_ID, handleCityMove);
-    map.on("mouseleave", CITIES_CIRCLE_ID, handleCityLeave);
+    map.on("mousemove", CHINA_FILL_ID, handleProvinceMove);
+    map.on("mouseleave", CHINA_FILL_ID, handleProvinceLeave);
+    map.on("click", CHINA_FILL_ID, handleProvinceClick);
     map.on("zoomend", handleZoomEnd);
 
     return () => {
       map.off("click", "land-fill", handleLandClick);
       map.off("mousemove", "land-fill", handleLandMove);
       map.off("mouseleave", "land-fill", handleLandLeave);
-      map.off("mousemove", ADMIN1_FILL_ID, handleRegionMove);
-      map.off("mouseleave", ADMIN1_FILL_ID, handleRegionLeave);
-      map.off("click", ADMIN1_FILL_ID, handleRegionClick);
-      map.off("mousemove", CITIES_CIRCLE_ID, handleCityMove);
-      map.off("mouseleave", CITIES_CIRCLE_ID, handleCityLeave);
+      map.off("mousemove", CHINA_FILL_ID, handleProvinceMove);
+      map.off("mouseleave", CHINA_FILL_ID, handleProvinceLeave);
+      map.off("click", CHINA_FILL_ID, handleProvinceClick);
       map.off("zoomend", handleZoomEnd);
     };
-  }, [map, isLoaded, onFocusFeature, onHoverCountry, onHoverRegion, onPinRegion, onHoverCity, onZoomSettled]);
+  }, [map, isLoaded, onSelectCountryCode, onHoverCountry, onHoverProvince, onClickProvince, onZoomSettled]);
 
-  // 同步全球热力数据源。
+  // 同步世界热力与 3D 飞线锚点数据源。
   useEffect(() => {
     if (!map || !isLoaded) return;
     (map.getSource(CHOROPLETH_SOURCE_ID) as GeoJSONSource | undefined)?.setData(geojson);
   }, [map, isLoaded, geojson]);
 
-  // 同步单国 Admin-1、水系湖泊与城市点位数据源。
   useEffect(() => {
     if (!map || !isLoaded) return;
-    const hasFocus = Boolean(focusedTarget);
-    (map.getSource(ADMIN1_REGIONS_SRC) as GeoJSONSource | undefined)?.setData(
-      hasFocus && admin1 ? admin1.regions : EMPTY_FC,
-    );
-    (map.getSource(ADMIN1_INTERNAL_SRC) as GeoJSONSource | undefined)?.setData(
-      hasFocus && admin1 ? admin1.internalBorders : EMPTY_FC,
-    );
-    (map.getSource(ADMIN1_OUTER_SRC) as GeoJSONSource | undefined)?.setData(
-      hasFocus && admin1 ? admin1.outerBorder : EMPTY_FC,
-    );
-    (map.getSource(ADMIN1_EXTRA_SRC) as GeoJSONSource | undefined)?.setData(
-      hasFocus && admin1 ? admin1.extraLines : EMPTY_FC,
-    );
-    (map.getSource(HYDRO_LAKES_SRC) as GeoJSONSource | undefined)?.setData(
-      hasFocus && hydrology ? hydrology.lakes : EMPTY_FC,
-    );
-    (map.getSource(HYDRO_RIVERS_SRC) as GeoJSONSource | undefined)?.setData(
-      hasFocus && hydrology ? hydrology.rivers : EMPTY_FC,
-    );
-    (map.getSource(CITIES_SRC) as GeoJSONSource | undefined)?.setData(hasFocus ? citiesGeoJSON : EMPTY_FC);
-  }, [map, isLoaded, focusedTarget, admin1, hydrology, citiesGeoJSON]);
+    const active = mapMode === "world-3d" && showFlightPaths && flightArcs.length > 0;
+    (map.getSource(FLIGHT_ANCHOR_SRC) as GeoJSONSource | undefined)?.setData(active ? anchorGeoJSON : EMPTY_FC);
+  }, [map, isLoaded, mapMode, showFlightPaths, flightArcs.length, anchorGeoJSON]);
 
-  // 同步底图过滤、经纬网透明度以及省/州分层着色与悬停边框。
+  // 同步中国省级纯热力与边界数据源（仅在 2D 中国视图激活）。
+  useEffect(() => {
+    if (!map || !isLoaded) return;
+    const isChina = mapMode === "china-2d" && Boolean(chinaBundle);
+    (map.getSource(CHINA_REGIONS_SRC) as GeoJSONSource | undefined)?.setData(isChina ? enrichedChinaRegions : EMPTY_FC);
+    (map.getSource(CHINA_INTERNAL_SRC) as GeoJSONSource | undefined)?.setData(
+      isChina && chinaBundle ? chinaBundle.internalBorders : EMPTY_FC,
+    );
+    (map.getSource(CHINA_OUTER_SRC) as GeoJSONSource | undefined)?.setData(
+      isChina && chinaBundle ? chinaBundle.outerBorder : EMPTY_FC,
+    );
+    (map.getSource(CHINA_EXTRA_SRC) as GeoJSONSource | undefined)?.setData(
+      isChina && chinaBundle ? chinaBundle.extraLines : EMPTY_FC,
+    );
+  }, [map, isLoaded, mapMode, chinaBundle, enrichedChinaRegions]);
+
+  // 同步三态模式的图层显隐、底色、悬停轮廓与热力着色。
   useEffect(() => {
     if (!map || !isLoaded) return;
     if (!map.getLayer("land-fill") || !map.getLayer("land-border")) return;
 
-    const isDark = detectDarkTheme();
-    const hasDetailedAdmin1 = Boolean(focusedTarget && admin1);
+    const isChina = mapMode === "china-2d";
+    const is3D = mapMode === "world-3d";
+    const hideAllFilter: FilterSpecification = ["==", ["get", "featureKey"], "__none__"];
 
     if (map.getLayer("graticule-lines")) {
-      map.setPaintProperty("graticule-lines", "line-opacity", focusedTarget ? (isDark ? 0.28 : 0.36) : isDark ? 0.14 : 0.2);
+      map.setPaintProperty(
+        "graticule-lines",
+        "line-opacity",
+        isChina ? (isDark ? 0.2 : 0.26) : is3D ? (isDark ? 0.24 : 0.3) : isDark ? 0.14 : 0.2,
+      );
     }
 
-    if (!focusedTarget) {
+    if (map.getLayer("ocean-bg")) {
+      map.setPaintProperty(
+        "ocean-bg",
+        "background-color",
+        is3D ? (isDark ? "#0d1b30" : "#cfe0f7") : isDark ? "#0d1117" : "#f4f7fb",
+      );
+    }
+
+    if (map.getLayer("land-fill")) {
+      map.setPaintProperty(
+        "land-fill",
+        "fill-color",
+        is3D ? (isDark ? "#1c2638" : "#f8fafc") : isDark ? "#1c222d" : "#e5ebf3",
+      );
+    }
+
+    if (isChina) {
+      map.setFilter("land-fill", hideAllFilter);
+      map.setFilter("land-border", hideAllFilter);
+      if (map.getLayer(CHOROPLETH_FILL_ID)) map.setFilter(CHOROPLETH_FILL_ID, hideAllFilter);
+      if (map.getLayer(CHOROPLETH_OUTLINE_ID)) map.setFilter(CHOROPLETH_OUTLINE_ID, hideAllFilter);
+      if (map.getLayer(COUNTRY_HOVER_OUTLINE_ID)) map.setFilter(COUNTRY_HOVER_OUTLINE_ID, hideAllFilter);
+    } else {
       map.setFilter("land-fill", null);
       map.setFilter("land-border", null);
-      map.setPaintProperty("land-fill", "fill-opacity", 1);
-      map.setPaintProperty("land-border", "line-opacity", 1);
-      if (map.getLayer(SOLO_GLOW_ID)) map.setFilter(SOLO_GLOW_ID, ["==", ["get", "featureKey"], "__none__"]);
       if (map.getLayer(CHOROPLETH_FILL_ID)) map.setFilter(CHOROPLETH_FILL_ID, [">", ["get", "visitors"], 0]);
       if (map.getLayer(CHOROPLETH_OUTLINE_ID)) map.setFilter(CHOROPLETH_OUTLINE_ID, [">", ["get", "visitors"], 0]);
+      if (map.getLayer(COUNTRY_HOVER_OUTLINE_ID)) {
+        map.setFilter(COUNTRY_HOVER_OUTLINE_ID, ["==", ["get", "featureKey"], hoveredCountryKey]);
+      }
+    }
+
+    if (map.getLayer(CHINA_FILL_ID)) {
+      map.setPaintProperty(CHINA_FILL_ID, "fill-color", buildChinaProvinceFillColor(isDark, hoveredProvinceId));
+    }
+    if (map.getLayer(CHINA_HOVER_OUTLINE_ID)) {
+      map.setFilter(CHINA_HOVER_OUTLINE_ID, ["==", ["get", "id"], isChina ? hoveredProvinceId : ""]);
+    }
+  }, [map, isLoaded, mapMode, isDark, hoveredCountryKey, hoveredProvinceId]);
+
+  // 同步 3D 地球投影/大气层、3D 旋转手势以及三态切换的相机平滑过渡。
+  // 显式先执行 setProjection 再调用 flyTo/fitBounds，避免父组件后置 setProjection 打断过渡镜头。
+  useEffect(() => {
+    if (!map || !isLoaded) return;
+    const is3D = mapMode === "world-3d";
+
+    map.setProjection({ type: is3D ? "globe" : "mercator" });
+    if (is3D) {
+      map.setSky(buildGlobeSky(isDark));
+      map.dragRotate.enable();
+      map.touchPitch.enable();
+    } else {
+      map.setSky(FLAT_SKY);
+      map.dragRotate.disable();
+      map.touchPitch.disable();
+    }
+
+    const prevMode = prevModeRef.current;
+    prevModeRef.current = mapMode;
+    if (prevMode === mapMode) return;
+
+    const isInitialMount = prevMode === null;
+    if (mapMode === "china-2d") {
+      map.fitBounds(CHINA_BOUNDS, {
+        padding: { top: 24, bottom: 56, left: 24, right: 48 },
+        duration: isInitialMount ? 0 : 620,
+        maxZoom: 5.5,
+        pitch: 0,
+        bearing: 0,
+      });
+    } else if (mapMode === "world-3d") {
+      const targetCenter = globeCenterRef.current;
+      if (isInitialMount) {
+        map.jumpTo({ center: targetCenter, zoom: GLOBE_DEFAULT_ZOOM, pitch: 0, bearing: 0 });
+      } else {
+        map.flyTo({ center: targetCenter, zoom: GLOBE_DEFAULT_ZOOM, pitch: 0, bearing: 0, duration: 720 });
+      }
+    } else if (!isInitialMount) {
+      map.easeTo({ center: WORLD_2D_CENTER, zoom: WORLD_2D_ZOOM, pitch: 0, bearing: 0, duration: 520 });
+    }
+  }, [map, isLoaded, mapMode, isDark]);
+
+  // 3D 地球飞线流光粒子：沿每条 Map.Arc 轨迹由访客来源城市流向主流量汇聚中心。
+  useEffect(() => {
+    if (!map || !isLoaded) return;
+    const src = map.getSource(FLIGHT_PULSE_SRC) as GeoJSONSource | undefined;
+    if (!src) return;
+
+    if (mapMode !== "world-3d" || !showFlightPaths || flightArcs.length === 0) {
+      src.setData(EMPTY_FC);
       return;
     }
 
-    const soloKeys = getSoloTerritoryKeys(focusedTarget.featureKey);
-    const soloFilter: FilterSpecification = ["in", ["get", "featureKey"], ["literal", soloKeys]];
-    const excludeSoloFilter: FilterSpecification = ["!", soloFilter];
-    const hideAllFilter: FilterSpecification = ["==", ["get", "featureKey"], "__none__"];
+    const reducedMotion =
+      typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) {
+      src.setData({
+        type: "FeatureCollection",
+        features: flightArcs.map((arc) => ({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: sampleFlightArcPoint(arc, 0.5, FLIGHT_ARC_CURVATURE) },
+          properties: { id: arc.id },
+        })),
+      });
+      return;
+    }
 
-    if (hasDetailedAdmin1) {
-      // 有省/州级详图时，由 Admin-1 图层承担目标国主体渲染，避免与 50m 粗边界重叠错位。
-      if (isolateMode === "solo") {
-        map.setFilter("land-fill", hideAllFilter);
-        map.setFilter("land-border", hideAllFilter);
-      } else {
-        map.setFilter("land-fill", excludeSoloFilter);
-        map.setFilter("land-border", excludeSoloFilter);
-        map.setPaintProperty("land-fill", "fill-opacity", 0.34);
-        map.setPaintProperty("land-border", "line-opacity", 0.38);
+    let rafId = 0;
+    let lastDraw = 0;
+    const cycleMs = 4600;
+
+    const tick = (now: number) => {
+      if (now - lastDraw >= 33) {
+        lastDraw = now;
+        const features: Feature<Geometry>[] = [];
+        for (let idx = 0; idx < flightArcs.length; idx++) {
+          const arc = flightArcs[idx];
+          if (!arc) continue;
+          const phaseOffset = (idx * 0.19) % 1;
+          for (let pulse = 0; pulse < 2; pulse++) {
+            const progress = (now / cycleMs + phaseOffset + pulse * 0.5) % 1;
+            const coords = sampleFlightArcPoint(arc, progress, FLIGHT_ARC_CURVATURE);
+            features.push({
+              type: "Feature",
+              geometry: { type: "Point", coordinates: coords },
+              properties: { id: `${arc.id}-${pulse}` },
+            });
+          }
+        }
+        src.setData({ type: "FeatureCollection", features });
       }
-      if (map.getLayer(SOLO_GLOW_ID)) map.setFilter(SOLO_GLOW_ID, hideAllFilter);
-      if (map.getLayer(CHOROPLETH_FILL_ID)) map.setFilter(CHOROPLETH_FILL_ID, hideAllFilter);
-      if (map.getLayer(CHOROPLETH_OUTLINE_ID)) map.setFilter(CHOROPLETH_OUTLINE_ID, hideAllFilter);
-    } else {
-      if (isolateMode === "solo") {
-        map.setFilter("land-fill", soloFilter);
-        map.setFilter("land-border", soloFilter);
-        map.setPaintProperty("land-fill", "fill-opacity", 1);
-        map.setPaintProperty("land-border", "line-opacity", 1);
-      } else {
-        map.setFilter("land-fill", null);
-        map.setFilter("land-border", null);
-        map.setPaintProperty("land-fill", "fill-opacity", 0.32);
-        map.setPaintProperty("land-border", "line-opacity", 0.36);
-      }
-      if (map.getLayer(SOLO_GLOW_ID)) map.setFilter(SOLO_GLOW_ID, soloFilter);
-      if (map.getLayer(CHOROPLETH_FILL_ID)) map.setFilter(CHOROPLETH_FILL_ID, soloFilter);
-      if (map.getLayer(CHOROPLETH_OUTLINE_ID)) map.setFilter(CHOROPLETH_OUTLINE_ID, soloFilter);
-    }
+      rafId = window.requestAnimationFrame(tick);
+    };
 
-    if (map.getLayer(ADMIN1_FILL_ID)) {
-      map.setPaintProperty(
-        ADMIN1_FILL_ID,
-        "fill-color",
-        buildAdmin1FillColor(isDark, focusedVisitors > 0, isFilteredToFocused, activeRegionId),
-      );
-    }
-    if (map.getLayer(ADMIN1_HOVER_OUTLINE_ID)) {
-      map.setFilter(ADMIN1_HOVER_OUTLINE_ID, ["==", ["get", "id"], activeRegionId]);
-      map.setPaintProperty(
-        ADMIN1_HOVER_OUTLINE_ID,
-        "line-color",
-        isFilteredToFocused ? (isDark ? "#fcd34d" : "#b45309") : isDark ? "#bfdbfe" : "#1d4ed8",
-      );
-    }
-    if (map.getLayer(ADMIN1_OUTER_ID)) {
-      map.setPaintProperty(
-        ADMIN1_OUTER_ID,
-        "line-color",
-        isFilteredToFocused ? (isDark ? "#fbbf24" : "#d97706") : isDark ? "#60a5fa" : "#2563eb",
-      );
-    }
-    if (map.getLayer(ADMIN1_GLOW_ID)) {
-      map.setPaintProperty(
-        ADMIN1_GLOW_ID,
-        "line-color",
-        isFilteredToFocused ? "#f59e0b" : isDark ? "#60a5fa" : "#3b82f6",
-      );
-    }
-    if (map.getLayer(ADMIN1_INTERNAL_ID)) {
-      map.setPaintProperty(
-        ADMIN1_INTERNAL_ID,
-        "line-color",
-        isFilteredToFocused ? (isDark ? "#fbbf24" : "#ffffff") : isDark ? "#93c5fd" : "#ffffff",
-      );
-    }
-  }, [map, isLoaded, focusedTarget, focusedVisitors, isFilteredToFocused, isolateMode, admin1, activeRegionId]);
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [map, isLoaded, mapMode, showFlightPaths, flightArcs]);
 
-  // 切换聚焦国家或返回全球时执行平滑视口缩放。
+  // 3D 地球柔和自转：拖拽、滚轮或悬停飞线时立即暂停，结束后延迟恢复。
   useEffect(() => {
-    if (!map || !isLoaded) return;
-    const nextKey = focusedTarget?.featureKey ?? null;
-    if (prevFocusedKeyRef.current === nextKey) return;
-    prevFocusedKeyRef.current = nextKey;
+    if (!map || !isLoaded || mapMode !== "world-3d" || !autoSpin || hasHoveredArc) return;
+    const reducedMotion =
+      typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (reducedMotion) return;
 
-    if (focusedTarget) {
-      map.fitBounds(focusedTarget.bounds, {
-        padding: { top: 32, bottom: 72, left: 32, right: 48 },
-        duration: 650,
-        maxZoom: 6.4,
-      });
-    } else {
-      map.flyTo({
-        center: GLOBAL_CENTER,
-        zoom: GLOBAL_ZOOM,
-        duration: 550,
-      });
-    }
-  }, [map, isLoaded, focusedTarget]);
+    let rafId = 0;
+    let lastTs = performance.now();
+    let interacting = false;
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    const spinStartAt = performance.now() + 900;
+
+    const pauseInteraction = () => {
+      interacting = true;
+      if (resumeTimer) {
+        clearTimeout(resumeTimer);
+        resumeTimer = null;
+      }
+    };
+
+    const scheduleResume = () => {
+      if (resumeTimer) clearTimeout(resumeTimer);
+      resumeTimer = setTimeout(() => {
+        interacting = false;
+        lastTs = performance.now();
+      }, 2400);
+    };
+
+    map.on("mousedown", pauseInteraction);
+    map.on("touchstart", pauseInteraction);
+    map.on("dragstart", pauseInteraction);
+    map.on("wheel", pauseInteraction);
+    map.on("mouseup", scheduleResume);
+    map.on("touchend", scheduleResume);
+    map.on("dragend", scheduleResume);
+    map.on("zoomend", scheduleResume);
+
+    const spin = (now: number) => {
+      const dtSec = Math.min(0.1, Math.max(0, (now - lastTs) / 1000));
+      lastTs = now;
+      if (now >= spinStartAt && !interacting && !map.isMoving()) {
+        const c = map.getCenter();
+        map.jumpTo({ center: [wrapLongitude(c.lng + dtSec * 3.0), c.lat] });
+      }
+      rafId = window.requestAnimationFrame(spin);
+    };
+
+    rafId = window.requestAnimationFrame(spin);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (resumeTimer) clearTimeout(resumeTimer);
+      map.off("mousedown", pauseInteraction);
+      map.off("touchstart", pauseInteraction);
+      map.off("dragstart", pauseInteraction);
+      map.off("wheel", pauseInteraction);
+      map.off("mouseup", scheduleResume);
+      map.off("touchend", scheduleResume);
+      map.off("dragend", scheduleResume);
+      map.off("zoomend", scheduleResume);
+    };
+  }, [map, isLoaded, mapMode, autoSpin, hasHoveredArc]);
 
   return null;
 }
 
-export function VisitorGeoMap({ items, totalVisitors, activeCountry, onSelectCountry }: VisitorGeoMapProps) {
+export function VisitorGeoMap({
+  items,
+  regionItems = [],
+  cityItems = [],
+  totalVisitors,
+  activeCountry,
+  activeRegion,
+  activeCity,
+  onSelectCountry,
+  onSelectRegion,
+  onSelectCity,
+}: VisitorGeoMapProps) {
   const activeUpper = activeCountry?.trim().toUpperCase();
-  const [focusedKey, setFocusedKey] = useState<string | null>(() => {
-    if (!activeUpper) return null;
-    return lookupCountryByAlpha2(activeUpper)?.numericId ?? null;
-  });
-  const [isolateMode, setIsolateMode] = useState<IsolateMode>("solo");
-  const [labelMode, setLabelMode] = useState<LabelMode>("admin1");
-  const [mapZoom, setMapZoom] = useState<number>(GLOBAL_ZOOM);
+  const isDark = useDocumentDarkTheme();
+  const [mapMode, setMapMode] = useState<GeoMapMode>(() => readInitialMapMode());
+  const [showProvinceLabels, setShowProvinceLabels] = useState(true);
+  const [showFlightPaths, setShowFlightPaths] = useState(true);
+  const [autoSpin, setAutoSpin] = useState(true);
+  const [mapZoom, setMapZoom] = useState<number>(WORLD_2D_ZOOM);
+
   const [hoverCountry, setHoverCountry] = useState<HoverCountryPreview | null>(null);
-  const [hoveredRegion, setHoveredRegion] = useState<Admin1RegionProps | null>(null);
-  const [pinnedRegion, setPinnedRegion] = useState<Admin1RegionProps | null>(null);
-  const [hoveredCity, setHoveredCity] = useState<HoveredCityPreview | null>(null);
+  const [hoveredProvince, setHoveredProvince] = useState<EnrichedChinaProvinceProps | null>(null);
+  const [hoveredArc, setHoveredArc] = useState<HoveredArcPreview | null>(null);
 
-  const [detailLoading, setDetailLoading] = useState(false);
-  const [admin1, setAdmin1] = useState<Admin1Bundle | null>(null);
-  const [hydrology, setHydrology] = useState<CountryHydrology | null>(null);
-  const [cities, setCities] = useState<CityPoint[]>([]);
+  const [chinaLoading, setChinaLoading] = useState(false);
+  const [chinaBundle, setChinaBundle] = useState<ChinaAdmin1Bundle | null>(null);
 
-  const prevActiveUpperRef = useRef<string | undefined>(activeUpper);
-
-  // 当外部国家排行卡片或筛选标签变化时同步地图聚焦状态。
-  useEffect(() => {
-    if (prevActiveUpperRef.current === activeUpper) return;
-    const prevCode = prevActiveUpperRef.current;
-    prevActiveUpperRef.current = activeUpper;
-
-    if (activeUpper) {
-      const geo = lookupCountryByAlpha2(activeUpper);
-      if (geo && FOCUS_TARGET_BY_KEY.has(geo.numericId)) {
-        setFocusedKey(geo.numericId);
-        setIsolateMode("solo");
+  const handleChangeMapMode = useCallback((next: GeoMapMode) => {
+    setMapMode(next);
+    setHoverCountry(null);
+    setHoveredProvince(null);
+    setHoveredArc(null);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(MAP_MODE_STORAGE_KEY, next);
+      } catch {
+        // 存储不可用时回退至内存态切换。
       }
-      return;
     }
+  }, []);
 
-    if (prevCode) {
-      const prevGeo = lookupCountryByAlpha2(prevCode);
-      setFocusedKey((curr) => (prevGeo && curr === prevGeo.numericId ? null : curr));
-    }
-  }, [activeUpper]);
-
-  const focusedTarget = useMemo(
-    () => (focusedKey ? (FOCUS_TARGET_BY_KEY.get(focusedKey) ?? null) : null),
-    [focusedKey],
-  );
-
-  // 按需懒加载聚焦国家的省/州行政边界、境内水系湖泊与核心城市数据。
+  // 按需懒加载中国省级行政区边界（进入 2D 中国时触发一次并缓存）。
   useEffect(() => {
-    setHoveredRegion(null);
-    setPinnedRegion(null);
-    setHoveredCity(null);
-
-    if (!focusedTarget) {
-      setAdmin1(null);
-      setHydrology(null);
-      setCities([]);
-      setDetailLoading(false);
-      return;
-    }
-
+    if (mapMode !== "china-2d" || chinaBundle) return;
     let cancelled = false;
-    const soloNumericIds = getSoloTerritoryKeys(focusedTarget.featureKey);
-    const hasSubRegions = Boolean(focusedTarget.code && hasAdmin1Support(focusedTarget.code));
-    setLabelMode((curr) => {
-      if (curr === "off") return "off";
-      return hasSubRegions ? "admin1" : "cities";
-    });
-    setDetailLoading(true);
-
-    void Promise.all([
-      focusedTarget.code ? loadAdmin1Bundle(focusedTarget.code) : Promise.resolve(null),
-      loadCountryHydrology(soloNumericIds),
-      focusedTarget.code ? loadCountryCities(focusedTarget.code) : Promise.resolve([]),
-    ])
-      .then(([a1, hydro, cityList]) => {
-        if (cancelled) return;
-        setAdmin1(a1);
-        setHydrology(hydro);
-        setCities(cityList);
+    setChinaLoading(true);
+    void loadChinaAdmin1Bundle()
+      .then((bundle) => {
+        if (!cancelled) setChinaBundle(bundle);
       })
       .finally(() => {
-        if (!cancelled) setDetailLoading(false);
+        if (!cancelled) setChinaLoading(false);
       });
-
     return () => {
       cancelled = true;
     };
-  }, [focusedTarget]);
+  }, [mapMode, chinaBundle]);
 
-  const handleBackToGlobal = useCallback(() => {
-    setFocusedKey(null);
-    setHoverCountry(null);
-    setHoveredRegion(null);
-    setPinnedRegion(null);
-    setHoveredCity(null);
-  }, []);
-
-  const handleFocusFeature = useCallback((featureKey: string) => {
-    if (!FOCUS_TARGET_BY_KEY.has(featureKey)) return;
-    setFocusedKey(featureKey);
-    setHoverCountry(null);
-  }, []);
-
-  const handlePinRegion = useCallback((region: Admin1RegionProps | null) => {
-    if (!region) {
-      setPinnedRegion(null);
-      return;
-    }
-    setPinnedRegion((prev) => (prev?.id === region.id ? null : region));
-  }, []);
-
-  // 聚焦单个国家版图时支持按 Escape 返回全球视图。
+  // 当右侧地理排行卡片选中中国的省/直辖市或境内城市筛选时，自动切至 2D 中国视图高亮对应省份。
+  const prevSubGeoRef = useRef<string>("");
   useEffect(() => {
-    if (!focusedKey) return;
-    const onKeyDown = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        handleBackToGlobal();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusedKey, handleBackToGlobal]);
+    const token = `${activeRegion ?? ""}|${activeCity ?? ""}`;
+    if (prevSubGeoRef.current === token) return;
+    prevSubGeoRef.current = token;
+    if (!activeRegion && !activeCity) return;
 
-  const soloKeySet = useMemo(
-    () => new Set(focusedTarget ? getSoloTerritoryKeys(focusedTarget.featureKey) : []),
-    [focusedTarget],
-  );
+    const hitCountry = activeCity
+      ? cityItems.find((c) => c.value === activeCity && c.country)?.country
+      : regionItems.find((r) => r.value === activeRegion && r.country)?.country;
+    if (hitCountry && CHINA_ISO_SET.has(hitCountry.trim().toUpperCase())) {
+      handleChangeMapMode("china-2d");
+    }
+  }, [activeRegion, activeCity, regionItems, cityItems, handleChangeMapMode]);
 
-  const { points, visitorsByKey, choroplethGeoJSON } = useMemo(() => {
+  // 合并国家维度热力数据，供 2D 世界与 3D 地球共用。
+  const { countryPoints, chinaVisitors, choroplethGeoJSON } = useMemo(() => {
     const resolved: ResolvedCountryPoint[] = [];
     const byNumeric = new Map<string, { code: string; visitors: number }>();
 
@@ -1046,467 +1127,631 @@ export function VisitorGeoMap({ items, totalVisitors, activeCountry, onSelectCou
         geo,
         visitors: item.visitors,
         sharePct: totalVisitors > 0 ? (item.visitors / totalVisitors) * 100 : 0,
-        ratio: 0,
       });
     }
 
     resolved.sort((a, b) => b.visitors - a.visitors);
     const maxV = Math.max(1, ...resolved.map((r) => r.visitors));
-    for (const r of resolved) {
-      r.ratio = r.visitors / maxV;
-    }
 
-    const focusedPrimaryVisitors = focusedTarget
-      ? (byNumeric.get(focusedTarget.featureKey)?.visitors ?? 0)
-      : 0;
-    const focusedPrimarySelected = Boolean(
-      activeUpper && focusedTarget?.code && focusedTarget.code === activeUpper,
-    );
+    let cnSum = 0;
+    for (const k of CHINA_NUMERIC_KEYS) {
+      cnSum += byNumeric.get(k)?.visitors ?? 0;
+    }
 
     const fc: FeatureCollection<Geometry, CountryFeatureProps> = {
       type: "FeatureCollection",
       features: BASE_WORLD_GEOJSON.features.map((f) => {
         const key = f.properties.featureKey;
         const hit = byNumeric.get(key);
-        const ownVisitors = hit?.visitors ?? 0;
-        const isInSolo = soloKeySet.has(key);
-        const effectiveVisitors = isInSolo && ownVisitors === 0 ? focusedPrimaryVisitors : ownVisitors;
+        const visitors = hit?.visitors ?? 0;
         const code = hit?.code ?? f.properties.code;
-        const isSelected = Boolean(activeUpper && code === activeUpper) || (isInSolo && focusedPrimarySelected);
+        const isSelected = Boolean(activeUpper && code === activeUpper);
         return {
           ...f,
           properties: {
             ...f.properties,
             code,
-            visitors: effectiveVisitors,
-            ratio: effectiveVisitors > 0 ? effectiveVisitors / maxV : 0,
+            visitors,
+            ratio: visitors > 0 ? visitors / maxV : 0,
             selected: isSelected ? 1 : 0,
-            focused: isInSolo ? 1 : 0,
           },
         };
       }),
     };
 
-    const countMap = new Map<string, number>();
-    for (const [k, v] of byNumeric) {
-      countMap.set(k, v.visitors);
+    return { countryPoints: resolved, chinaVisitors: cnSum, choroplethGeoJSON: fc };
+  }, [items, totalVisitors, activeUpper]);
+
+  // 合并中国真实省级访客分布（含每省主要城市摘要，供悬停信息栏展示）。
+  const { enrichedChinaRegions, activeProvinceCount } = useMemo(() => {
+    if (!chinaBundle) {
+      return {
+        enrichedChinaRegions: EMPTY_FC as FeatureCollection<Geometry, EnrichedChinaProvinceProps>,
+        activeProvinceCount: 0,
+      };
     }
 
-    return { points: resolved, visitorsByKey: countMap, choroplethGeoJSON: fc };
-  }, [items, totalVisitors, activeUpper, focusedTarget, soloKeySet]);
-
-  const focusedVisitors = useMemo(() => {
-    if (!focusedTarget) return 0;
-    let sum = 0;
-    for (const key of getSoloTerritoryKeys(focusedTarget.featureKey)) {
-      sum += visitorsByKey.get(key) ?? 0;
+    const normRegionMap = new Map<string, { visitors: number; rawValue: string }>();
+    for (const item of regionItems) {
+      const val = item.value?.trim();
+      if (!val || val === "(direct)" || item.visitors <= 0) continue;
+      const c = (item.country ?? "").trim().toUpperCase();
+      if (c && !CHINA_ISO_SET.has(c)) continue;
+      const key = normalizeProvinceName(val);
+      if (!key) continue;
+      const prev = normRegionMap.get(key);
+      normRegionMap.set(key, {
+        visitors: (prev?.visitors ?? 0) + item.visitors,
+        rawValue: prev ? prev.rawValue : val,
+      });
     }
-    return sum;
-  }, [focusedTarget, visitorsByKey]);
 
-  const focusedSharePct = totalVisitors > 0 ? (focusedVisitors / totalVisitors) * 100 : 0;
-  const isFilteredToFocused = Boolean(focusedTarget?.code && activeUpper === focusedTarget.code);
-  const citiesGeoJSON = useMemo(() => buildCitiesGeoJSON(cities), [cities]);
+    const citiesByProvince = new Map<string, { city: string; visitors: number }[]>();
+    for (const item of cityItems) {
+      const cityName = item.value?.trim();
+      const regionName = item.region?.trim();
+      if (!cityName || cityName === "(direct)" || !regionName || item.visitors <= 0) continue;
+      const c = (item.country ?? "").trim().toUpperCase();
+      if (c && !CHINA_ISO_SET.has(c)) continue;
+      const key = normalizeProvinceName(regionName);
+      if (!key) continue;
+      const list = citiesByProvince.get(key) ?? [];
+      list.push({ city: cityName, visitors: item.visitors });
+      citiesByProvince.set(key, list);
+    }
 
-  const activeRegion = hoveredRegion ?? pinnedRegion;
-  const activeRegionId = activeRegion?.id ?? "";
+    const activeRegionNorm = activeRegion ? normalizeProvinceName(activeRegion) : "";
+    let maxProvV = 0;
+    let hitCount = 0;
 
-  // 根据缩放层级对过密省/州标签（如美国东北部小州、港澳等）做空间避让，放大后自动补全显示。
-  const visibleAdmin1Labels = useMemo(() => {
-    if (!focusedTarget || !admin1 || labelMode !== "admin1") return [];
-    const bounds = focusedTarget.bounds;
-    const minDistDeg =
-      mapZoom >= 5.2
-        ? 0.35
-        : mapZoom >= 4.2
-          ? 1.0
-          : focusedTarget.code === "CN"
-            ? 1.15
-            : focusedTarget.code === "US"
-              ? 1.95
-              : 1.5;
+    const prelim = chinaBundle.regions.features.map((f) => {
+      const p = f.properties;
+      const candidates = [p.name, p.shortName, p.nameEn].map((c) => normalizeProvinceName(c)).filter(Boolean);
+      let visitors = 0;
+      let rawRegionKey = "";
+      let topCitiesLabel = "";
+      for (const cand of candidates) {
+        const hit = normRegionMap.get(cand);
+        if (hit) {
+          visitors = hit.visitors;
+          rawRegionKey = hit.rawValue;
+          const cList = citiesByProvince.get(cand);
+          if (cList && cList.length > 0) {
+            topCitiesLabel = [...cList]
+              .sort((a, b) => b.visitors - a.visitors)
+              .slice(0, 3)
+              .map((x) => `${x.city} ${formatExactNumber(x.visitors)}`)
+              .join("、");
+          }
+          break;
+        }
+      }
+      if (visitors > maxProvV) maxProvV = visitors;
+      if (visitors > 0) hitCount++;
+      const selected = activeRegionNorm !== "" && candidates.includes(activeRegionNorm) ? 1 : 0;
+      return { f, visitors, rawRegionKey, topCitiesLabel, selected };
+    });
 
-    const picked: Admin1RegionProps[] = [];
-    for (const feat of admin1.regions.features) {
+    const denom = Math.max(1, maxProvV);
+    const fc: FeatureCollection<Geometry, EnrichedChinaProvinceProps> = {
+      type: "FeatureCollection",
+      features: prelim.map(({ f, visitors, rawRegionKey, topCitiesLabel, selected }) => ({
+        ...f,
+        properties: {
+          ...f.properties,
+          visitors,
+          sharePct: totalVisitors > 0 ? (visitors / totalVisitors) * 100 : 0,
+          ratio: visitors > 0 ? visitors / denom : 0,
+          selected,
+          rawRegionKey,
+          topCitiesLabel,
+        },
+      })),
+    };
+
+    return { enrichedChinaRegions: fc, activeProvinceCount: hitCount };
+  }, [chinaBundle, regionItems, cityItems, activeRegion, totalVisitors]);
+
+  // 2D 中国省名标注：按缩放层级做空间避让，防止京津与港澳重影。
+  const visibleProvinceLabels = useMemo(() => {
+    if (mapMode !== "china-2d" || !showProvinceLabels || !chinaBundle) return [];
+    const minDistDeg = mapZoom >= 5.0 ? 0.35 : mapZoom >= 4.0 ? 0.95 : 1.15;
+    const picked: EnrichedChinaProvinceProps[] = [];
+    for (const feat of enrichedChinaRegions.features) {
       const p = feat.properties;
       if (!p.shortName) continue;
-      // 仅标注当前主领土包围盒内的行政区（例如美国主陆聚焦时避免阿拉斯加/夏威夷标签溢出）。
-      if (
-        p.lng < bounds[0][0] - 2 ||
-        p.lng > bounds[1][0] + 2 ||
-        p.lat < bounds[0][1] - 2 ||
-        p.lat > bounds[1][1] + 2
-      ) {
-        continue;
-      }
       if (picked.some((k) => Math.hypot(k.lng - p.lng, k.lat - p.lat) < minDistDeg)) {
         continue;
       }
       picked.push(p);
     }
     return picked;
-  }, [focusedTarget, admin1, labelMode, mapZoom]);
+  }, [mapMode, showProvinceLabels, chinaBundle, enrichedChinaRegions, mapZoom]);
 
-  const visibleCityLabels = useMemo(() => {
-    if (!focusedTarget || labelMode !== "cities") return [];
-    const bounds = focusedTarget.bounds;
-    const minDistDeg = mapZoom >= 5.0 ? 0.45 : mapZoom >= 4.0 ? 1.2 : 2.3;
-    const picked: CityPoint[] = [];
-    for (const c of cities) {
-      if (
-        c.lng < bounds[0][0] - 2 ||
-        c.lng > bounds[1][0] + 2 ||
-        c.lat < bounds[0][1] - 2 ||
-        c.lat > bounds[1][1] + 2
-      ) {
-        continue;
+  // 3D 地球 Flight Paths：依据真实 IP 归属地城市坐标（缺城市时回落国家坐标）生成航线与微光锚点。
+  const { activeHub, flightArcs, anchorGeoJSON, globeCenter } = useMemo(() => {
+    const nodes: FlightNodeInput[] = [];
+    const countriesWithCities = new Set<string>();
+
+    for (const item of cityItems) {
+      const cityName = item.value?.trim();
+      if (!cityName || cityName === "(direct)" || item.visitors <= 0) continue;
+      const lng = typeof item.longitude === "number" && Number.isFinite(item.longitude) ? item.longitude : NaN;
+      const lat = typeof item.latitude === "number" && Number.isFinite(item.latitude) ? item.latitude : NaN;
+      if (!Number.isFinite(lng) || !Number.isFinite(lat)) continue;
+
+      const countryCode = (item.country ?? "").trim().toUpperCase();
+      if (countryCode) countriesWithCities.add(countryCode);
+      const geo = countryCode ? lookupCountryByAlpha2(countryCode) : null;
+
+      nodes.push({
+        key: `${countryCode}-${item.region ?? ""}-${cityName}`,
+        name: cityName,
+        region: (item.region ?? "").trim(),
+        country: countryCode,
+        countryNumericId: geo?.numericId ?? "",
+        lng,
+        lat,
+        visitors: item.visitors,
+        sharePct: totalVisitors > 0 ? (item.visitors / totalVisitors) * 100 : 0,
+      });
+    }
+
+    for (const pt of countryPoints) {
+      if (countriesWithCities.has(pt.geo.code)) continue;
+      nodes.push({
+        key: `country-${pt.geo.code}`,
+        name: pt.geo.name,
+        region: "",
+        country: pt.geo.code,
+        countryNumericId: pt.geo.numericId,
+        lng: pt.geo.lng,
+        lat: pt.geo.lat,
+        visitors: pt.visitors,
+        sharePct: pt.sharePct,
+      });
+    }
+
+    nodes.sort((a, b) => b.visitors - a.visitors);
+    const hub = nodes[0] ?? null;
+    const arcs = buildVisitorFlightArcs(nodes, hub, 32);
+
+    const anchorKeys = new Set<string>();
+    const anchorFeatures: Feature<Point>[] = [];
+    if (hub && arcs.length > 0) {
+      anchorKeys.add(hub.key);
+      anchorFeatures.push({
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [hub.lng, hub.lat] },
+        properties: { key: hub.key, name: hub.name, isHub: 1 },
+      });
+      for (const arc of arcs) {
+        if (anchorKeys.has(arc.originKey)) continue;
+        anchorKeys.add(arc.originKey);
+        const node = nodes.find((n) => n.key === arc.originKey);
+        if (!node) continue;
+        anchorFeatures.push({
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [node.lng, node.lat] },
+          properties: { key: node.key, name: node.name, isHub: 0 },
+        });
       }
-      if (!c.isCapital && picked.some((p) => Math.hypot(p.lng - c.lng, p.lat - c.lat) < minDistDeg)) {
-        continue;
+    }
+
+    return {
+      activeHub: hub,
+      flightArcs: arcs,
+      anchorGeoJSON: { type: "FeatureCollection" as const, features: anchorFeatures },
+      globeCenter: computeGlobeCenter(nodes, GLOBE_DEFAULT_CENTER),
+    };
+  }, [cityItems, countryPoints, totalVisitors]);
+
+  const mapProjection = useMemo<ProjectionSpecification>(
+    () => ({ type: mapMode === "world-3d" ? "globe" : "mercator" }),
+    [mapMode],
+  );
+
+  // 缓存 Map.Arc 的样式对象引用，避免悬停重渲染时触发底层图层重建闪烁。
+  const arcGlowPaint = useMemo<NonNullable<LineLayerSpecification["paint"]>>(
+    () => ({
+      "line-color": isDark ? "#fb923c" : "#f97316",
+      "line-opacity": isDark ? 0.34 : 0.24,
+      "line-width": 6.5,
+      "line-blur": 4,
+    }),
+    [isDark],
+  );
+
+  const arcPaint = useMemo<NonNullable<LineLayerSpecification["paint"]>>(
+    () => ({
+      "line-color": isDark
+        ? ["interpolate", ["linear"], ["get", "ratio"], 0, "#fdba74", 0.5, "#fb923c", 1, "#f97316"]
+        : ["interpolate", ["linear"], ["get", "ratio"], 0, "#fb923c", 0.5, "#f97316", 1, "#ea580c"],
+      "line-opacity": isDark ? 0.9 : 0.86,
+      "line-width": ["interpolate", ["linear"], ["get", "ratio"], 0, 1.6, 1, 3.0],
+    }),
+    [isDark],
+  );
+
+  const arcHoverPaint = useMemo<NonNullable<LineLayerSpecification["paint"]>>(
+    () => ({
+      "line-color": isDark ? "#a78bfa" : "#7c3aed",
+      "line-opacity": 1,
+      "line-width": 4.2,
+    }),
+    [isDark],
+  );
+
+  const arcLayout = useMemo<NonNullable<LineLayerSpecification["layout"]>>(
+    () => ({
+      "line-cap": "round",
+      "line-join": "round",
+    }),
+    [],
+  );
+
+  const handleArcHover = useCallback((ev: MapArcEvent<VisitorFlightArc> | null) => {
+    if (!ev) {
+      setHoveredArc(null);
+      return;
+    }
+    setHoveredArc({
+      arc: ev.arc,
+      longitude: ev.longitude,
+      latitude: ev.latitude,
+    });
+  }, []);
+
+  const handleArcClick = useCallback(
+    (ev: MapArcEvent<VisitorFlightArc>) => {
+      setHoveredArc(null);
+      if (ev.arc.originCountry) {
+        onSelectCountry(ev.arc.originCountry);
+      } else if (ev.arc.originName) {
+        onSelectCity?.(ev.arc.originName);
       }
-      picked.push(c);
-    }
-    return picked;
-  }, [focusedTarget, cities, labelMode, mapZoom]);
+    },
+    [onSelectCountry, onSelectCity],
+  );
 
-  // 底部快捷切换列表：优先包含当前有流量的 Top 国家，并补充中/美/日/英常用详图国家。
-  const quickTargets = useMemo(() => {
-    const keys: string[] = [];
-    for (const pt of points.slice(0, 4)) {
-      if (!keys.includes(pt.geo.numericId)) keys.push(pt.geo.numericId);
-    }
-    for (const fallback of ["156", "840", "392", "826"]) {
-      if (keys.length >= 4) break;
-      if (!keys.includes(fallback)) keys.push(fallback);
-    }
-    return keys
-      .map((k) => FOCUS_TARGET_BY_KEY.get(k))
-      .filter((t): t is CountryFocusTarget => Boolean(t));
-  }, [points]);
+  const handleClickProvince = useCallback(
+    (prov: EnrichedChinaProvinceProps) => {
+      if (!onSelectRegion) return;
+      onSelectRegion(prov.rawRegionKey || prov.shortName);
+    },
+    [onSelectRegion],
+  );
 
-  const hasSubRegions = Boolean(admin1 && admin1.regionCount > 0);
+  const renderFlightArcs = mapMode === "world-3d" && showFlightPaths && flightArcs.length > 0;
+  const chinaSharePct = totalVisitors > 0 ? (chinaVisitors / totalVisitors) * 100 : 0;
+  const activeCountryName = activeUpper ? (lookupCountryByAlpha2(activeUpper)?.name ?? activeUpper) : "";
 
   return (
     <Widget>
       <Widget.Header className="flex-wrap gap-2 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          {focusedTarget ? (
+          {mapMode === "china-2d" ? (
             <>
-              <Button size="sm" variant="secondary" onPress={handleBackToGlobal}>
-                <ChevronLeftIcon className="h-3.5 w-3.5" />
-                <span>返回全球</span>
-              </Button>
-              <Widget.Title>
-                {focusedTarget.name}
-                {focusedTarget.code ? ` (${focusedTarget.code})` : ""}
-              </Widget.Title>
-              <Chip size="sm" variant="soft" color={focusedVisitors > 0 ? "accent" : "default"}>
+              <Widget.Title>中国访客分布</Widget.Title>
+              <Chip size="sm" variant="soft" color={chinaVisitors > 0 ? "accent" : "default"}>
                 <Chip.Label className="tabular-nums">
-                  {formatExactNumber(focusedVisitors)} 访客
-                  {focusedVisitors > 0 ? ` · ${formatPercent(focusedSharePct, 1)}` : ""}
+                  {formatExactNumber(chinaVisitors)} 访客
+                  {chinaVisitors > 0 ? ` · ${formatPercent(chinaSharePct, 1)}` : ""}
                 </Chip.Label>
               </Chip>
-              {hasSubRegions && (
-                <Chip size="sm" variant="soft" color="default">
-                  <Chip.Label className="tabular-nums">{admin1?.regionCount} 个一级行政区</Chip.Label>
-                </Chip>
-              )}
-              {detailLoading && <Spinner size="sm" color="accent" aria-label="加载行政区划详图" />}
-              {isFilteredToFocused && (
+              <Chip size="sm" variant="soft" color={activeProvinceCount > 0 ? "success" : "default"}>
+                <Chip.Label className="tabular-nums">
+                  {activeProvinceCount > 0
+                    ? `${activeProvinceCount} 个省/直辖市有访客`
+                    : `${chinaBundle?.regionCount ?? 34} 个省级行政区`}
+                </Chip.Label>
+              </Chip>
+              {chinaLoading && <Spinner size="sm" color="accent" aria-label="加载中国省级地图" />}
+              {activeRegion && (
                 <Chip size="sm" variant="soft" color="warning">
-                  <Chip.Label>整页已筛选</Chip.Label>
+                  <Chip.Label>已筛选：{activeRegion}</Chip.Label>
                 </Chip>
               )}
             </>
           ) : (
             <>
-              <Widget.Title>全球访客分布</Widget.Title>
-              <Chip size="sm" variant="soft" color={points.length > 0 ? "accent" : "default"}>
+              <Widget.Title>{mapMode === "world-3d" ? "全球访客 3D 地球" : "全球访客分布"}</Widget.Title>
+              <Chip size="sm" variant="soft" color={countryPoints.length > 0 ? "accent" : "default"}>
                 <Chip.Label className="tabular-nums">
-                  {points.length > 0 ? `${points.length} 个国家/地区有访客` : "暂无定位访客"}
+                  {countryPoints.length > 0
+                    ? `${countryPoints.length} 个国家/地区有访客`
+                    : "暂无定位访客"}
                 </Chip.Label>
               </Chip>
+              {renderFlightArcs && (
+                <Chip size="sm" variant="soft" color="warning">
+                  <Chip.Label className="tabular-nums">{flightArcs.length} 条流量飞线</Chip.Label>
+                </Chip>
+              )}
               {activeUpper && (
                 <Chip size="sm" variant="soft" color="warning">
-                  <Chip.Label>已筛选：{activeUpper}</Chip.Label>
+                  <Chip.Label>已筛选：{activeCountryName}</Chip.Label>
                 </Chip>
               )}
             </>
           )}
         </div>
 
-        {focusedTarget ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <ToggleButtonGroup
-              aria-label="切换地名标注层级"
-              size="sm"
-              selectionMode="single"
-              disallowEmptySelection
-              selectedKeys={new Set([labelMode])}
-              onSelectionChange={(keys) => {
-                const next = [...keys][0];
-                if (next === "admin1" || next === "cities" || next === "off") {
-                  setLabelMode(next);
-                }
-              }}
-            >
-              {hasSubRegions && <ToggleButton id="admin1">省/州名</ToggleButton>}
-              <ToggleButton id="cities">主要城市</ToggleButton>
-              <ToggleButton id="off">隐藏标注</ToggleButton>
-            </ToggleButtonGroup>
-
-            <ToggleButtonGroup
-              aria-label="切换版图显示模式"
-              size="sm"
-              selectionMode="single"
-              disallowEmptySelection
-              selectedKeys={new Set([isolateMode])}
-              onSelectionChange={(keys) => {
-                const next = [...keys][0];
-                if (next === "solo" || next === "context") {
-                  setIsolateMode(next);
-                }
-              }}
-            >
-              <ToggleButton id="solo">单独版图</ToggleButton>
-              <ToggleButton id="context">叠加周边</ToggleButton>
-            </ToggleButtonGroup>
-          </div>
-        ) : (
-          <Widget.Legend className="hidden sm:flex">
-            <Widget.LegendItem color="#93c5fd">低</Widget.LegendItem>
-            <Widget.LegendItem color="#3b82f6">中</Widget.LegendItem>
-            <Widget.LegendItem color="#1d4ed8">高</Widget.LegendItem>
+        <div className="flex flex-wrap items-center gap-2">
+          <Widget.Legend className="hidden lg:flex">
+            <Widget.LegendItem color="#c7d9fd">低</Widget.LegendItem>
+            <Widget.LegendItem color="#6b9cf8">中</Widget.LegendItem>
+            <Widget.LegendItem color="#2563eb">高</Widget.LegendItem>
+            {renderFlightArcs && <Widget.LegendItem color="#ea580c">流量飞线</Widget.LegendItem>}
           </Widget.Legend>
-        )}
+
+          {mapMode === "china-2d" && (
+            <ToggleButton
+              size="sm"
+              aria-label="开关省级名称标注"
+              isSelected={showProvinceLabels}
+              onChange={setShowProvinceLabels}
+            >
+              省名
+            </ToggleButton>
+          )}
+
+          {mapMode === "world-3d" && flightArcs.length > 0 && (
+            <ToggleButton
+              size="sm"
+              aria-label="开关 3D 访客飞线"
+              isSelected={showFlightPaths}
+              onChange={(selected) => {
+                setShowFlightPaths(selected);
+                if (!selected) setHoveredArc(null);
+              }}
+            >
+              飞线
+            </ToggleButton>
+          )}
+
+          <ToggleButtonGroup
+            aria-label="切换地图视图模式"
+            size="sm"
+            selectionMode="single"
+            disallowEmptySelection
+            selectedKeys={new Set([mapMode])}
+            onSelectionChange={(keys) => {
+              const next = [...keys][0];
+              if (next === "world-2d" || next === "china-2d" || next === "world-3d") {
+                handleChangeMapMode(next);
+              }
+            }}
+          >
+            <ToggleButton id="world-2d">2D 世界</ToggleButton>
+            <ToggleButton id="china-2d">2D 中国</ToggleButton>
+            <ToggleButton id="world-3d">3D 地球</ToggleButton>
+          </ToggleButtonGroup>
+        </div>
       </Widget.Header>
 
       <Widget.Content style={{ padding: 0 }}>
-        <div className="relative h-[430px] w-full">
+        <div
+          className={`relative h-[440px] w-full sm:h-[470px] ${
+            mapMode === "world-3d"
+              ? "bg-[radial-gradient(ellipse_at_center,#ffffff_0%,#f1f5f9_70%,#e2e8f0_100%)] dark:bg-[radial-gradient(ellipse_at_center,#101d35_0%,#090f1d_65%,#050811_100%)]"
+              : ""
+          }`}
+        >
           <GeoMap
             aria-label={
-              focusedTarget ? `${focusedTarget.name}行政区划与城市详图` : "全球访客地理分布矢量地图"
+              mapMode === "china-2d"
+                ? "中国省级行政区访客热力地图"
+                : mapMode === "world-3d"
+                  ? "全球访客 3D 地球与流量飞线地图"
+                  : "全球国家访客热力分布地图"
             }
             workerUrl={maplibreWorkerUrl}
             styles={{ light: LIGHT_MAP_STYLE, dark: DARK_MAP_STYLE }}
-            center={GLOBAL_CENTER}
-            zoom={GLOBAL_ZOOM}
+            projection={mapProjection}
+            center={WORLD_2D_CENTER}
+            zoom={WORLD_2D_ZOOM}
             minZoom={0.8}
-            maxZoom={8}
-            dragRotate={false}
-            pitchWithRotate={false}
+            maxZoom={7}
+            dragRotate={mapMode === "world-3d"}
+            pitchWithRotate={mapMode === "world-3d"}
             attributionControl={false}
             className="h-full w-full"
           >
             <VisitorMapController
+              mapMode={mapMode}
+              isDark={isDark}
               geojson={choroplethGeoJSON}
-              focusedTarget={focusedTarget}
-              focusedVisitors={focusedVisitors}
-              isFilteredToFocused={isFilteredToFocused}
-              isolateMode={isolateMode}
-              admin1={admin1}
-              hydrology={hydrology}
-              citiesGeoJSON={citiesGeoJSON}
-              activeRegionId={activeRegionId}
-              onFocusFeature={handleFocusFeature}
+              hoveredCountryKey={hoverCountry?.featureKey ?? ""}
+              chinaBundle={chinaBundle}
+              enrichedChinaRegions={enrichedChinaRegions}
+              hoveredProvinceId={hoveredProvince?.id ?? ""}
+              showFlightPaths={showFlightPaths}
+              flightArcs={flightArcs}
+              anchorGeoJSON={anchorGeoJSON}
+              autoSpin={autoSpin}
+              hasHoveredArc={Boolean(hoveredArc)}
+              globeCenter={globeCenter}
+              onSelectCountryCode={onSelectCountry}
               onHoverCountry={setHoverCountry}
-              onHoverRegion={setHoveredRegion}
-              onPinRegion={handlePinRegion}
-              onHoverCity={setHoveredCity}
+              onHoverProvince={setHoveredProvince}
+              onClickProvince={handleClickProvince}
               onZoomSettled={setMapZoom}
             />
 
-            {/* 全球模式展示国家级访客气泡；进入单国详图后隐藏气泡避免遮挡内部省/州边界与地名。 */}
-            {!focusedTarget &&
-              points.map((pt) => {
-                const isSelected = activeUpper === pt.geo.code;
-                const sizePx = Math.round(22 + pt.ratio * 14);
-                return (
-                  <GeoMap.Marker
-                    key={pt.geo.code}
-                    longitude={pt.geo.lng}
-                    latitude={pt.geo.lat}
-                    aria-label={`${pt.geo.name} ${formatExactNumber(pt.visitors)} 位访客`}
-                    onClick={(ev) => {
-                      ev.stopPropagation();
-                      handleFocusFeature(pt.geo.numericId);
-                    }}
-                  >
-                    <GeoMap.MarkerContent>
-                      <span
-                        style={{ width: sizePx, height: sizePx }}
-                        className={`flex items-center justify-center rounded-full text-[11px] font-semibold text-white shadow-md ring-2 transition-transform hover:scale-110 tabular-nums ${
-                          isSelected
-                            ? "bg-amber-500 ring-amber-200 dark:ring-amber-300"
-                            : "bg-blue-600/90 ring-white/80 dark:bg-blue-500/90 dark:ring-slate-900/80"
-                        }`}
-                      >
-                        {formatShortNumber(pt.visitors)}
-                      </span>
-                    </GeoMap.MarkerContent>
-                    <GeoMap.MarkerTooltip>
-                      <span className="tabular-nums">
-                        {pt.geo.name} ({pt.geo.code}) · {formatExactNumber(pt.visitors)} 访客 (
-                        {formatPercent(pt.sharePct, 1)}) · 点击展开行政详图
-                      </span>
-                    </GeoMap.MarkerTooltip>
-                  </GeoMap.Marker>
-                );
-              })}
+            {/* 3D 地球 Flight Paths：使用 HeroUI Pro Map.Arc 渲染底层辉光与交互式主航线（置于微光锚点之下）。 */}
+            {renderFlightArcs && (
+              <>
+                <GeoMap.Arc
+                  id="visitor-flight-glow"
+                  beforeId={FLIGHT_ANCHOR_GLOW_ID}
+                  data={flightArcs}
+                  curvature={FLIGHT_ARC_CURVATURE}
+                  samples={72}
+                  interactive={false}
+                  paint={arcGlowPaint}
+                  layout={arcLayout}
+                />
+                <GeoMap.Arc
+                  id="visitor-flight-paths"
+                  beforeId={FLIGHT_ANCHOR_GLOW_ID}
+                  data={flightArcs}
+                  curvature={FLIGHT_ARC_CURVATURE}
+                  samples={72}
+                  interactive
+                  paint={arcPaint}
+                  hoverPaint={arcHoverPaint}
+                  layout={arcLayout}
+                  onHover={handleArcHover}
+                  onClick={handleArcClick}
+                />
+              </>
+            )}
 
-            {/* 单国详图：省/州行政区名称标注（零外部 glyphs 字体依赖，自动适配浅深色描边）。 */}
-            {visibleAdmin1Labels.map((reg) => {
-              const isActive = reg.id === activeRegionId;
+            {/* 悬停任意 3D 飞线时弹出 HeroUI Pro Popup 展示起止城市与航距。 */}
+            {renderFlightArcs && hoveredArc && (
+              <GeoMap.Popup
+                longitude={hoveredArc.longitude}
+                latitude={hoveredArc.latitude}
+                offset={12}
+                closeButton={false}
+              >
+                <div className="min-w-[180px] space-y-1 text-xs">
+                  <div className="font-semibold text-foreground">
+                    {hoveredArc.arc.originName} → {hoveredArc.arc.hubName}
+                  </div>
+                  {(hoveredArc.arc.originRegion || hoveredArc.arc.originCountry) && (
+                    <div className="text-[11px] text-muted">
+                      {[hoveredArc.arc.originRegion, hoveredArc.arc.originCountry].filter(Boolean).join(" · ")}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-3 pt-0.5 tabular-nums text-foreground">
+                    <span>
+                      {formatExactNumber(hoveredArc.arc.visitors)} 访客 ({formatPercent(hoveredArc.arc.sharePct, 1)})
+                    </span>
+                    <span className="text-[11px] text-muted">
+                      约 {formatExactNumber(hoveredArc.arc.distanceKm)} km
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-muted">点击飞线按来源国家筛选</div>
+                </div>
+              </GeoMap.Popup>
+            )}
+
+            {/* 2D 中国视图：纯省级行政区名称标注（全局无数字气泡）。 */}
+            {visibleProvinceLabels.map((prov) => {
+              const isActive = prov.id === hoveredProvince?.id || prov.selected === 1;
+              const hasTraffic = prov.visitors > 0;
               return (
                 <GeoMap.Marker
-                  key={`reg-${reg.id}`}
-                  longitude={reg.lng}
-                  latitude={reg.lat}
+                  key={`cn-prov-${prov.id}`}
+                  longitude={prov.lng}
+                  latitude={prov.lat}
                   className="pointer-events-none"
                 >
                   <GeoMap.MarkerContent className="pointer-events-none">
                     <span
-                      className={`pointer-events-none select-none whitespace-nowrap text-[10px] font-medium leading-none tracking-tight ${
-                        isActive
-                          ? "font-semibold text-blue-950 dark:text-white"
-                          : "text-slate-800/90 dark:text-slate-100/90"
+                      className={`pointer-events-none select-none whitespace-nowrap text-[10px] leading-none tracking-tight ${
+                        isActive || hasTraffic
+                          ? "font-semibold text-slate-950 dark:text-white"
+                          : "font-medium text-slate-700/85 dark:text-slate-300/80"
                       }`}
                       style={{
                         textShadow:
-                          "0 0 3px var(--color-surface, #fff), 0 0 5px var(--color-surface, #fff), 0 1px 2px rgba(0,0,0,0.22)",
+                          "0 0 3px var(--color-surface, #fff), 0 0 5px var(--color-surface, #fff), 0 1px 2px rgba(0,0,0,0.2)",
                       }}
                     >
-                      {reg.shortName}
+                      {prov.shortName}
                     </span>
                   </GeoMap.MarkerContent>
                 </GeoMap.Marker>
               );
             })}
 
-            {/* 单国详图：首都与核心城市名称标注。 */}
-            {visibleCityLabels.map((city) => (
-              <GeoMap.Marker
-                key={`city-${city.nameZh}-${city.lng}`}
-                longitude={city.lng}
-                latitude={city.lat}
-                offset={[0, -10]}
-                className="pointer-events-none"
-              >
-                <GeoMap.MarkerContent className="pointer-events-none">
-                  <span
-                    className={`pointer-events-none select-none whitespace-nowrap rounded px-1 py-0.5 text-[10px] leading-none shadow-xs ${
-                      city.isCapital
-                        ? "bg-red-600/90 font-semibold text-white dark:bg-red-500/90"
-                        : "bg-surface/85 font-medium text-foreground ring-1 ring-separator/60 backdrop-blur-xs"
-                    }`}
-                  >
-                    {city.isCapital ? `★ ${city.nameZh}` : city.nameZh}
-                  </span>
-                </GeoMap.MarkerContent>
-              </GeoMap.Marker>
-            ))}
-
             <GeoMap.Controls position="bottom-right">
-              <GeoMap.ZoomControl zoomInLabel="放大地图" zoomOutLabel="缩小地图" />
-              <GeoMap.FullscreenControl label="全屏查看地图" />
+              <GeoMap.ZoomControl
+                className="rounded-xl border border-separator/70 bg-surface/90 shadow-sm backdrop-blur-md"
+                zoomInLabel="放大地图"
+                zoomOutLabel="缩小地图"
+              />
+              {mapMode === "world-3d" && (
+                <>
+                  <GeoMap.CompassControl
+                    className="rounded-xl border border-separator/70 bg-surface/90 shadow-sm backdrop-blur-md"
+                    label="重置正北视角"
+                  />
+                  <GeoMap.ControlGroup className="rounded-xl border border-separator/70 bg-surface/90 shadow-sm backdrop-blur-md">
+                    <GeoMap.ControlButton
+                      label={autoSpin ? "暂停地球自转" : "开启地球自转"}
+                      onPress={() => setAutoSpin((v) => !v)}
+                    >
+                      {autoSpin ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5" />}
+                    </GeoMap.ControlButton>
+                  </GeoMap.ControlGroup>
+                </>
+              )}
+              <GeoMap.FullscreenControl
+                className="rounded-xl border border-separator/70 bg-surface/90 shadow-sm backdrop-blur-md"
+                label="全屏查看地图"
+              />
             </GeoMap.Controls>
           </GeoMap>
 
-          {/* 底部悬浮交互栏：全球模式展示悬停国家与快捷入口，详图模式实时展示当前悬停省/州或城市与整页筛选动作。 */}
-          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex flex-wrap items-end justify-between gap-2 pr-14">
+          {/* 底部极简信息浮条：仅展示悬停数据与当前地理筛选清除入口。 */}
+          <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 flex items-end justify-between pr-14">
             <Surface
               variant="secondary"
-              className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-separator/70 bg-surface/90 px-3 py-2 text-xs shadow-sm backdrop-blur-md"
+              className="pointer-events-auto flex flex-wrap items-center gap-2 rounded-xl border border-separator/70 bg-surface/90 px-3 py-1.5 text-xs shadow-sm backdrop-blur-md"
             >
-              {focusedTarget ? (
-                <>
-                  <div className="flex items-center gap-1.5 font-medium text-foreground">
-                    <GlobeIcon className="h-3.5 w-3.5 text-accent" />
-                    {hoveredCity ? (
-                      <span>
-                        {hoveredCity.isCapital ? "首都：" : "城市："}
-                        {hoveredCity.nameZh}
-                        {hoveredCity.nameEn && hoveredCity.nameEn !== hoveredCity.nameZh
-                          ? ` (${hoveredCity.nameEn})`
-                          : ""}
-                      </span>
-                    ) : activeRegion ? (
-                      <span>
-                        {activeRegion.name}
-                        {activeRegion.capital ? ` · 省会：${activeRegion.capital}` : ""}
-                        {!activeRegion.capital && activeRegion.nameEn && activeRegion.nameEn !== activeRegion.name
-                          ? ` (${activeRegion.nameEn})`
-                          : ""}
-                      </span>
-                    ) : (
-                      <span>
-                        {focusedTarget.name}
-                        {focusedTarget.code ? ` · ${focusedTarget.code}` : ""}
-                      </span>
-                    )}
-                  </div>
-                  <span className="text-muted tabular-nums">
-                    {focusedVisitors > 0
-                      ? `${formatExactNumber(focusedVisitors)} 访客 (${formatPercent(focusedSharePct, 1)})`
-                      : "当前时间范围暂无访客"}
+              <div className="flex items-center gap-1.5 text-muted">
+                <GlobeIcon className="h-3.5 w-3.5 shrink-0 text-accent" />
+                {mapMode === "china-2d" ? (
+                  hoveredProvince ? (
+                    <span className="text-foreground tabular-nums">
+                      <span className="font-medium">{hoveredProvince.name}</span>
+                      {hoveredProvince.visitors > 0
+                        ? ` · ${formatExactNumber(hoveredProvince.visitors)} 访客 (${formatPercent(hoveredProvince.sharePct, 1)})`
+                        : " · 暂无访客"}
+                      {hoveredProvince.topCitiesLabel && (
+                        <span className="text-muted"> · {hoveredProvince.topCitiesLabel}</span>
+                      )}
+                      {onSelectRegion && <span className="text-muted"> · 点击筛选</span>}
+                    </span>
+                  ) : (
+                    <span>悬停查看各省/直辖市访客热力，点击按省筛选</span>
+                  )
+                ) : hoverCountry ? (
+                  <span className="text-foreground tabular-nums">
+                    <span className="font-medium">{hoverCountry.name}</span>
+                    {hoverCountry.code ? ` (${hoverCountry.code})` : ""}
+                    {hoverCountry.visitors > 0
+                      ? ` · ${formatExactNumber(hoverCountry.visitors)} 访客 (${formatPercent(hoverCountry.sharePct, 1)})`
+                      : " · 暂无访客"}
+                    {hoverCountry.code && <span className="text-muted"> · 点击筛选</span>}
                   </span>
-                  {focusedTarget.code && (
-                    <Button
-                      size="sm"
-                      variant={isFilteredToFocused ? "secondary" : "primary"}
-                      onPress={() => onSelectCountry(focusedTarget.code)}
-                    >
-                      <FilterIcon className="h-3.5 w-3.5" />
-                      <span>{isFilteredToFocused ? "取消国家筛选" : "按此国家筛选整页"}</span>
-                    </Button>
-                  )}
-                  <div className="hidden items-center gap-1 border-l border-separator/70 pl-2 sm:flex">
-                    <span className="text-muted">切换详图：</span>
-                    {quickTargets
-                      .filter((t) => t.featureKey !== focusedTarget.featureKey)
-                      .slice(0, 3)
-                      .map((target) => (
-                        <Button
-                          key={target.featureKey}
-                          size="sm"
-                          variant="ghost"
-                          onPress={() => handleFocusFeature(target.featureKey)}
-                        >
-                          {target.name}
-                        </Button>
-                      ))}
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="flex items-center gap-1.5 text-muted">
-                    <GlobeIcon className="h-3.5 w-3.5 text-accent" />
-                    {hoverCountry ? (
-                      <span className="text-foreground tabular-nums">
-                        {hoverCountry.name}
-                        {hoverCountry.code ? ` (${hoverCountry.code})` : ""}
-                        {hoverCountry.visitors > 0
-                          ? ` · ${formatExactNumber(hoverCountry.visitors)} 访客`
-                          : ""}
-                        <span className="text-muted"> · 点击展开省/州行政详图</span>
-                      </span>
-                    ) : (
-                      <span>点击地图上任意国家展开省/州行政详图</span>
-                    )}
-                  </div>
-                  <div className="hidden items-center gap-1 border-l border-separator/70 pl-2 sm:flex">
-                    {quickTargets.map((target) => (
-                      <Button
-                        key={target.featureKey}
-                        size="sm"
-                        variant="ghost"
-                        onPress={() => handleFocusFeature(target.featureKey)}
-                      >
-                        {target.name}
-                      </Button>
-                    ))}
-                  </div>
-                </>
+                ) : mapMode === "world-3d" && renderFlightArcs && activeHub ? (
+                  <span className="tabular-nums">
+                    汇聚中心：<span className="font-medium text-foreground">{activeHub.name}</span>（
+                    {flightArcs.length} 条飞线）· 拖拽旋转地球，悬停飞线查看航距
+                  </span>
+                ) : mapMode === "world-3d" ? (
+                  <span>拖拽旋转 3D 地球，点击国家按地区筛选</span>
+                ) : (
+                  <span>悬停查看各国访客分布，点击按国家筛选</span>
+                )}
+              </div>
+
+              {mapMode === "china-2d" && activeRegion && onSelectRegion && (
+                <Button size="sm" variant="ghost" onPress={() => onSelectRegion(activeRegion)}>
+                  <CloseIcon className="h-3.5 w-3.5" />
+                  <span>清除筛选</span>
+                </Button>
+              )}
+              {mapMode !== "china-2d" && activeUpper && (
+                <Button size="sm" variant="ghost" onPress={() => onSelectCountry(activeUpper)}>
+                  <CloseIcon className="h-3.5 w-3.5" />
+                  <span>清除筛选</span>
+                </Button>
               )}
             </Surface>
           </div>

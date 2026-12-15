@@ -8,6 +8,7 @@ import (
 
 	eventcmd "umami-go/internal/ingest/event/application/command"
 	eventdomain "umami-go/internal/ingest/event/domain"
+	eventgeoip "umami-go/internal/ingest/event/infrastructure/geoip"
 	eventrepo "umami-go/internal/ingest/event/infrastructure/repository"
 	eventwal "umami-go/internal/ingest/event/infrastructure/wal"
 	eventhttp "umami-go/internal/ingest/event/interfaces/http"
@@ -35,8 +36,11 @@ var Module = fx.Module("ingest.event",
 		func(buf eventdomain.EventBuffer, flushUC *eventcmd.FlushEvents) *eventworker.Flusher {
 			return eventworker.NewFlusher(buf, flushUC, 1000, 500*time.Millisecond)
 		},
-		func(websites eventdomain.WebsiteLookup, buf eventdomain.EventBuffer, env config.EnvConfig) *eventhttp.Handler {
-			return eventhttp.NewHandler(websites, buf, env.IngestSalt)
+		func(env config.EnvConfig) eventdomain.GeoLocator {
+			return eventgeoip.NewIPLocationResolver(env.IPLocationURL, env.IPLocationTimeout)
+		},
+		func(websites eventdomain.WebsiteLookup, buf eventdomain.EventBuffer, geo eventdomain.GeoLocator, env config.EnvConfig) *eventhttp.Handler {
+			return eventhttp.NewHandler(websites, buf, env.IngestSalt).WithGeoLocator(geo)
 		},
 	),
 	fx.Invoke((*eventhttp.Handler).RegisterRoutes),

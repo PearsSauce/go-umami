@@ -27,6 +27,8 @@ var allowedColumns = map[string]ColumnMeta{
 	"url_path":        {SQLIdent: "url_path", DimType: 6, IsEventDim: true},
 	"utm_source":      {SQLIdent: "utm_source", DimType: 7, IsEventDim: true},
 	"event_name":      {SQLIdent: "event_name", DimType: 8, IsEventDim: true},
+	"region":          {SQLIdent: "region", DimType: 9, IsEventDim: false},
+	"city":            {SQLIdent: "city", DimType: 10, IsEventDim: false},
 }
 
 // nestedQuantifierRe 拦截典型回溯炸弹模式，防止恶意正则触发 PostgreSQL POSIX ReDoS（总报告风险 #6）。
