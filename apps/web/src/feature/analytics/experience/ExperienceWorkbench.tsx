@@ -1,6 +1,8 @@
 import { CodeBlock } from "@heroui-pro/react/code-block";
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
+import { RadialChart } from "@heroui-pro/react/radial-chart";
+import { Timeline } from "@heroui-pro/react/timeline";
 import {
   Alert,
   Button,
@@ -65,6 +67,12 @@ function ratingChipColor(rating: "good" | "needs-improvement" | "poor"): "succes
   if (rating === "good") return "success";
   if (rating === "needs-improvement") return "warning";
   return "danger";
+}
+
+function ratingStrokeColor(rating: "good" | "needs-improvement" | "poor"): string {
+  if (rating === "good") return "#10b981";
+  if (rating === "needs-improvement") return "#f59e0b";
+  return "#ef4444";
 }
 
 function ratingLabel(rating: "good" | "needs-improvement" | "poor"): string {
@@ -795,8 +803,12 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                           <KPI.Title>最近版本</KPI.Title>
                         </KPI.Header>
                         <KPI.Content>
-                          <KPI.Value value={0} className="font-mono text-base">
-                            {() => selectedIssue.last_release || "—"}
+                          <KPI.Value value={0}>
+                            {() => (
+                              <span className="block truncate font-mono text-sm font-semibold leading-snug">
+                                {selectedIssue.last_release || "—"}
+                              </span>
+                            )}
                           </KPI.Value>
                         </KPI.Content>
                       </KPI>
@@ -818,16 +830,29 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
                     <div>
                       <div className="mb-2 text-xs font-medium text-muted">近期上报样本（{issueEvents.length}）</div>
-                      <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
-                        {issueEvents.slice(0, 6).map((ev) => (
-                          <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
-                            <span className="truncate font-mono text-foreground">{ev.url_path}</span>
-                            <span className="text-muted tabular-nums">
-                              {[ev.browser, ev.os, ev.release].filter(Boolean).join(" · ")} ·{" "}
-                              {formatDateTime(ev.occurred_at)}
-                            </span>
-                          </div>
-                        ))}
+                      <Surface variant="default" className="rounded-xl p-4 ring-1 ring-border/70">
+                        {issueEvents.length > 0 ? (
+                          <Timeline size="sm" density="compact" aria-label="错误上报时间线">
+                            {issueEvents.slice(0, 6).map((ev, idx) => (
+                              <Timeline.Item key={ev.id} status={idx === 0 ? "danger" : "muted"}>
+                                <Timeline.Marker>
+                                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                                </Timeline.Marker>
+                                <Timeline.Content>
+                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                    <span className="truncate font-mono text-foreground">{ev.url_path}</span>
+                                    <span className="text-muted tabular-nums">
+                                      {[ev.browser, ev.os, ev.release].filter(Boolean).join(" · ")} ·{" "}
+                                      {formatDateTime(ev.occurred_at)}
+                                    </span>
+                                  </div>
+                                </Timeline.Content>
+                              </Timeline.Item>
+                            ))}
+                          </Timeline>
+                        ) : (
+                          <EmptyState className="py-6 text-center text-xs text-muted">暂无近期错误上报明细</EmptyState>
+                        )}
                       </Surface>
                     </div>
                   </Card.Content>
@@ -867,28 +892,64 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              {(vitalsReport?.metrics ?? []).map((m) => (
-                <Card key={m.metric_name} className="tabular-nums">
-                  <Card.Content className="flex flex-col gap-2 py-4">
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-semibold text-muted">{m.metric_name}</span>
-                      <Chip color={ratingChipColor(m.p75_rating)} variant="soft" size="sm">
-                        <Chip.Label>{ratingLabel(m.p75_rating)}</Chip.Label>
-                      </Chip>
-                    </div>
-                    <div className="text-2xl font-bold tracking-tight text-foreground">
-                      {formatVitalValue(m.metric_name, m.p75)}
-                    </div>
-                    <div className="flex items-center justify-between text-[11px] text-muted">
-                      <span>P50 {formatVitalValue(m.metric_name, m.p50)}</span>
-                      <span>P95 {formatVitalValue(m.metric_name, m.p95)}</span>
-                    </div>
-                    <div className="text-[11px] text-muted">
-                      达标率 {formatPercent(m.good_rate, 1)} · {formatExactNumber(m.samples)} 样本
-                    </div>
-                  </Card.Content>
-                </Card>
-              ))}
+              {(vitalsReport?.metrics ?? []).map((m) => {
+                const gaugeColor = ratingStrokeColor(m.p75_rating);
+                const gaugeData = [{ name: m.metric_name, value: Math.max(0, Math.min(100, m.good_rate)), fill: gaugeColor }];
+                return (
+                  <Card key={m.metric_name} className="tabular-nums">
+                    <Card.Content className="flex flex-col gap-2 py-4">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-muted">{m.metric_name}</span>
+                        <Chip color={ratingChipColor(m.p75_rating)} variant="soft" size="sm">
+                          <Chip.Label>{ratingLabel(m.p75_rating)}</Chip.Label>
+                        </Chip>
+                      </div>
+
+                      <div className="relative mx-auto h-[96px] w-[96px]">
+                        <RadialChart
+                          aria-label={`${m.metric_name} 达标率`}
+                          data={gaugeData}
+                          height={96}
+                          innerRadius="68%"
+                          outerRadius="96%"
+                          barSize={8}
+                          startAngle={90}
+                          endAngle={-270}
+                        >
+                          <RadialChart.AngleAxis type="number" domain={[0, 100]} angleAxisId={0} tick={false} />
+                          <RadialChart.Bar background dataKey="value" cornerRadius={6} isAnimationActive={false} />
+                        </RadialChart>
+                        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+                          <span className="text-sm font-bold text-foreground">{formatPercent(m.good_rate, 0)}</span>
+                          <span className="text-[10px] text-muted">达标率</span>
+                        </div>
+                      </div>
+
+                      <div className="text-center text-xl font-bold tracking-tight text-foreground">
+                        {formatVitalValue(m.metric_name, m.p75)}
+                        <span className="ml-1 text-[11px] font-normal text-muted">P75</span>
+                      </div>
+                      <div className="flex flex-col gap-0.5 text-[11px] text-muted">
+                        <div className="flex items-center justify-between gap-2">
+                          <span>P50</span>
+                          <span className="whitespace-nowrap text-foreground">
+                            {formatVitalValue(m.metric_name, m.p50)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span>P95</span>
+                          <span className="whitespace-nowrap text-foreground">
+                            {formatVitalValue(m.metric_name, m.p95)}
+                          </span>
+                        </div>
+                      </div>
+                      <div className="border-t border-border/60 pt-1.5 text-center text-[11px] text-muted">
+                        {formatExactNumber(m.samples)} 样本
+                      </div>
+                    </Card.Content>
+                  </Card>
+                );
+              })}
               {(vitalsReport?.metrics.length ?? 0) === 0 && (
                 <Card className="col-span-full">
                   <Card.Content>

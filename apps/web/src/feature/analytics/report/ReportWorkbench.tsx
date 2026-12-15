@@ -1,3 +1,7 @@
+import { ChartTooltip } from "@heroui-pro/react/chart-tooltip";
+import { ComposedChart } from "@heroui-pro/react/composed-chart";
+import { LineChart } from "@heroui-pro/react/line-chart";
+import { PieChart } from "@heroui-pro/react/pie-chart";
 import {
   Alert,
   Button,
@@ -13,7 +17,7 @@ import {
   Tabs,
   TextField,
 } from "@heroui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   type AttributionResponse,
@@ -56,6 +60,126 @@ const LOOKBACK_OPTIONS = [
   { id: "30", label: "回溯 30 天" },
   { id: "90", label: "回溯 90 天" },
 ] as const;
+
+const ATTRIBUTION_PALETTE = [
+  "var(--umami-chart-uv)",
+  "#10b981",
+  "#f59e0b",
+  "#8b5cf6",
+  "#ec4899",
+  "#06b6d4",
+  "#f97316",
+] as const;
+
+interface ReportTooltipEntry {
+  color?: string;
+  dataKey?: string | number;
+  fill?: string;
+  name?: string;
+  payload?: Record<string, unknown>;
+  stroke?: string;
+  value?: number | string;
+}
+
+function FunnelTooltipContent({
+  active,
+  label,
+  payload,
+}: {
+  active?: boolean;
+  label?: string | number;
+  payload?: readonly ReportTooltipEntry[];
+}) {
+  if (!active || !payload?.length) return null;
+  const row = payload[0]?.payload;
+  const targetValue = typeof row?.target === "string" ? row.target : String(label ?? "");
+  const dropoff = typeof row?.dropoff === "number" ? row.dropoff : 0;
+
+  return (
+    <ChartTooltip active={active} indicator="dot">
+      <ChartTooltip.Header>
+        {String(label ?? "")} · {targetValue}
+      </ChartTooltip.Header>
+      {payload.map((entry, idx) => {
+        const isRate = entry.dataKey === "rate";
+        const num = typeof entry.value === "number" ? entry.value : Number(entry.value ?? 0);
+        return (
+          <ChartTooltip.Item key={`${String(entry.dataKey ?? idx)}-${idx}`}>
+            <ChartTooltip.Indicator color={entry.color || entry.fill || entry.stroke} />
+            <ChartTooltip.Label>{entry.name ?? String(entry.dataKey ?? "")}</ChartTooltip.Label>
+            <ChartTooltip.Value>{isRate ? formatPercent(num, 1) : formatExactNumber(num)}</ChartTooltip.Value>
+          </ChartTooltip.Item>
+        );
+      })}
+      {dropoff > 0 && (
+        <ChartTooltip.Item>
+          <ChartTooltip.Indicator color="#f59e0b" />
+          <ChartTooltip.Label>本步流失</ChartTooltip.Label>
+          <ChartTooltip.Value>{formatExactNumber(dropoff)}</ChartTooltip.Value>
+        </ChartTooltip.Item>
+      )}
+    </ChartTooltip>
+  );
+}
+
+function RetentionTooltipContent({
+  active,
+  label,
+  payload,
+}: {
+  active?: boolean;
+  label?: string | number;
+  payload?: readonly ReportTooltipEntry[];
+}) {
+  if (!active || !payload?.length) return null;
+  return (
+    <ChartTooltip active={active} indicator="line">
+      <ChartTooltip.Header>{String(label ?? "")}</ChartTooltip.Header>
+      {payload.map((entry, idx) => {
+        const num = typeof entry.value === "number" ? entry.value : Number(entry.value ?? 0);
+        return (
+          <ChartTooltip.Item key={`${String(entry.dataKey ?? idx)}-${idx}`}>
+            <ChartTooltip.Indicator color={entry.color || entry.stroke} />
+            <ChartTooltip.Label>{entry.name ?? String(entry.dataKey ?? "")}</ChartTooltip.Label>
+            <ChartTooltip.Value>{formatPercent(num, 1)}</ChartTooltip.Value>
+          </ChartTooltip.Item>
+        );
+      })}
+    </ChartTooltip>
+  );
+}
+
+function AttributionTooltipContent({
+  active,
+  payload,
+}: {
+  active?: boolean;
+  payload?: readonly ReportTooltipEntry[];
+}) {
+  if (!active || !payload?.length) return null;
+  const entry = payload[0];
+  const row = entry?.payload;
+  const channel = typeof row?.channel === "string" ? row.channel : String(entry?.name ?? "");
+  const conversions = typeof row?.conversions === "number" ? row.conversions : Number(entry?.value ?? 0);
+  const share = typeof row?.share === "number" ? row.share : 0;
+  const sliceColor = typeof row?.fill === "string" ? row.fill : entry?.color || entry?.fill;
+
+  return (
+    <ChartTooltip active={active} indicator="dot">
+      <ChartTooltip.Header>{channel}</ChartTooltip.Header>
+      <ChartTooltip.Item>
+        <ChartTooltip.Indicator color={sliceColor} />
+        <ChartTooltip.Label>转化访客</ChartTooltip.Label>
+        <ChartTooltip.Value>{formatExactNumber(conversions)}</ChartTooltip.Value>
+      </ChartTooltip.Item>
+      <ChartTooltip.Item>
+        <ChartTooltip.Indicator color={sliceColor} />
+        <ChartTooltip.Label>占比</ChartTooltip.Label>
+        <ChartTooltip.Value>{formatPercent(share, 1)}</ChartTooltip.Value>
+      </ChartTooltip.Item>
+    </ChartTooltip>
+  );
+}
 
 export function ReportWorkbench({
   token,
@@ -161,6 +285,62 @@ export function ReportWorkbench({
   useEffect(() => {
     void loadAttribution();
   }, [loadAttribution]);
+
+  const funnelChartData = useMemo<Record<string, string | number>[]>(() => {
+    if (!funnelData?.steps.length) return [];
+    return funnelData.steps.map((s) => ({
+      label: `步骤 ${s.step}`,
+      target: s.value,
+      visitors: s.visitors,
+      rate: Number(s.overall_conversion_rate.toFixed(1)),
+      dropoff: s.dropoff,
+    }));
+  }, [funnelData]);
+
+  const retentionCurveData = useMemo<Record<string, string | number>[]>(() => {
+    const rows = retentionData?.rows ?? [];
+    if (rows.length === 0) return [];
+    const latestRow = rows[rows.length - 1];
+    const points: Record<string, string | number>[] = [];
+    for (let day = 0; day <= 7; day++) {
+      let totalCohort = 0;
+      let totalRetained = 0;
+      for (const row of rows) {
+        const cell = row.retention.find((c) => c.day_offset === day);
+        if (cell) {
+          totalCohort += row.cohort_size;
+          totalRetained += cell.visitors;
+        }
+      }
+      if (totalCohort === 0) continue;
+      const avgRate = Number(((totalRetained / totalCohort) * 100).toFixed(1));
+      const latestCell = latestRow.retention.find((c) => c.day_offset === day);
+      const point: Record<string, string | number> = {
+        day: `第 ${day} 天`,
+        avgRate,
+      };
+      if (latestCell && rows.length > 1) {
+        point.latestRate = Number(latestCell.rate.toFixed(1));
+      }
+      points.push(point);
+    }
+    return points;
+  }, [retentionData]);
+
+  const hasLatestCohortCurve = useMemo(
+    () => retentionCurveData.some((pt) => typeof pt.latestRate === "number"),
+    [retentionCurveData],
+  );
+
+  const attributionSlices = useMemo(() => {
+    const items = attrData?.items ?? [];
+    return items.map((item, idx) => ({
+      channel: item.channel,
+      conversions: item.conversions,
+      share: item.share,
+      fill: ATTRIBUTION_PALETTE[idx % ATTRIBUTION_PALETTE.length],
+    }));
+  }, [attrData]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -344,37 +524,98 @@ export function ReportWorkbench({
                   转化窗口：{windowMinutes >= 1440 ? `${Math.round(windowMinutes / 1440)} 天` : `${windowMinutes} 分钟`}
                 </span>
               </Card.Header>
-              <Card.Content className="flex flex-col gap-4">
-                {funnelData?.steps.map((s) => {
-                  const widthPct = Math.max(3, Math.min(100, s.overall_conversion_rate));
-                  return (
-                    <div key={s.step} className="flex flex-col gap-1.5">
-                      <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
-                        <div className="flex items-center gap-2">
-                          <Chip size="sm" variant="soft" color="accent">
-                            <Chip.Label className="tabular-nums">{s.step}</Chip.Label>
-                          </Chip>
-                          <span className="font-medium text-foreground">{s.value}</span>
-                          <Chip size="sm" variant="soft" color="default">
-                            <Chip.Label>{s.type === "event" ? "事件" : "页面"}</Chip.Label>
-                          </Chip>
-                        </div>
-                        <div className="flex items-center gap-3 text-xs tabular-nums">
-                          <span className="font-semibold text-foreground">{formatExactNumber(s.visitors)} 访客</span>
-                          <span className="text-emerald-600 dark:text-emerald-400">
-                            总转化 {formatPercent(s.overall_conversion_rate, 1)}
-                          </span>
-                          {s.step > 1 && <span className="text-muted">流失 {formatExactNumber(s.dropoff)}</span>}
-                        </div>
-                      </div>
-                      <ProgressBar aria-label={`步骤 ${s.step} 转化率`} value={widthPct} color="accent" size="md">
-                        <ProgressBar.Track className="h-2.5">
-                          <ProgressBar.Fill />
-                        </ProgressBar.Track>
-                      </ProgressBar>
+              <Card.Content className="flex flex-col gap-5">
+                {funnelChartData.length > 0 && (
+                  <div className="flex flex-col gap-2">
+                    <div className="flex flex-wrap items-center gap-4 text-xs text-muted">
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-2.5 w-2.5 rounded-sm" style={{ backgroundColor: "var(--umami-chart-uv)" }} />
+                        <span className="text-foreground">步骤访客数</span>
+                      </span>
+                      <span className="inline-flex items-center gap-1.5">
+                        <span className="h-0.5 w-3 rounded-full bg-emerald-500" />
+                        <span className="text-foreground">累计转化率 (%)</span>
+                      </span>
                     </div>
-                  );
-                })}
+                    <ComposedChart
+                      aria-label="漏斗步骤访客与累计转化率组合图"
+                      data={funnelChartData}
+                      height={220}
+                      margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                    >
+                      <ComposedChart.Grid strokeDasharray="3 3" vertical={false} />
+                      <ComposedChart.XAxis dataKey="label" />
+                      <ComposedChart.YAxis yAxisId="visitors" width={40} allowDecimals={false} />
+                      <ComposedChart.YAxis
+                        yAxisId="rate"
+                        orientation="right"
+                        width={42}
+                        domain={[0, 100]}
+                        tickFormatter={(v) => `${v}%`}
+                      />
+                      <ComposedChart.Tooltip
+                        content={(props) => (
+                          <FunnelTooltipContent
+                            active={props.active}
+                            label={props.label}
+                            payload={props.payload as readonly ReportTooltipEntry[] | undefined}
+                          />
+                        )}
+                      />
+                      <ComposedChart.Bar
+                        yAxisId="visitors"
+                        dataKey="visitors"
+                        name="访客数"
+                        fill="var(--umami-chart-uv)"
+                        radius={[6, 6, 0, 0]}
+                        maxBarSize={44}
+                      />
+                      <ComposedChart.Line
+                        yAxisId="rate"
+                        type="monotone"
+                        dataKey="rate"
+                        name="总转化率"
+                        stroke="#10b981"
+                        strokeWidth={2.5}
+                        dot={{ r: 4 }}
+                        activeDot={{ r: 5 }}
+                      />
+                    </ComposedChart>
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-4">
+                  {funnelData?.steps.map((s) => {
+                    const widthPct = Math.max(3, Math.min(100, s.overall_conversion_rate));
+                    return (
+                      <div key={s.step} className="flex flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[13px]">
+                          <div className="flex items-center gap-2">
+                            <Chip size="sm" variant="soft" color="accent">
+                              <Chip.Label className="tabular-nums">{s.step}</Chip.Label>
+                            </Chip>
+                            <span className="font-medium text-foreground">{s.value}</span>
+                            <Chip size="sm" variant="soft" color="default">
+                              <Chip.Label>{s.type === "event" ? "事件" : "页面"}</Chip.Label>
+                            </Chip>
+                          </div>
+                          <div className="flex items-center gap-3 text-xs tabular-nums">
+                            <span className="font-semibold text-foreground">{formatExactNumber(s.visitors)} 访客</span>
+                            <span className="text-emerald-600 dark:text-emerald-400">
+                              总转化 {formatPercent(s.overall_conversion_rate, 1)}
+                            </span>
+                            {s.step > 1 && <span className="text-muted">流失 {formatExactNumber(s.dropoff)}</span>}
+                          </div>
+                        </div>
+                        <ProgressBar aria-label={`步骤 ${s.step} 转化率`} value={widthPct} color="accent" size="md">
+                          <ProgressBar.Track className="h-2.5">
+                            <ProgressBar.Fill />
+                          </ProgressBar.Track>
+                        </ProgressBar>
+                      </div>
+                    );
+                  })}
+                </div>
                 {!funnelLoading && (!funnelData || funnelData.steps.length === 0) && (
                   <EmptyState className="py-12 text-center text-xs text-muted">暂无漏斗结果</EmptyState>
                 )}
@@ -414,7 +655,7 @@ export function ReportWorkbench({
                 </Select.Popover>
               </Select>
             </Card.Header>
-            <Card.Content>
+            <Card.Content className="flex flex-col gap-5">
               {retentionLoading && !retentionData ? (
                 <EmptyState className="flex flex-col items-center justify-center gap-2.5 py-12 text-xs text-muted">
                   <Spinner size="md" color="accent" aria-label="计算留存矩阵" />
@@ -423,7 +664,64 @@ export function ReportWorkbench({
               ) : !retentionData || retentionData.rows.length === 0 ? (
                 <EmptyState className="py-12 text-center text-xs text-muted">当前时间范围内暂无留存队列数据</EmptyState>
               ) : (
-                <Table>
+                <>
+                  {retentionCurveData.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <div className="flex flex-wrap items-center gap-4 text-xs text-muted">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="h-0.5 w-3 rounded-full" style={{ backgroundColor: "var(--umami-chart-uv)" }} />
+                          <span className="text-foreground">加权平均留存率</span>
+                        </span>
+                        {hasLatestCohortCurve && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-0.5 w-3 rounded-full bg-emerald-500" />
+                            <span className="text-foreground">最新队列留存率</span>
+                          </span>
+                        )}
+                      </div>
+                      <LineChart
+                        aria-label="7 日留存衰减趋势图"
+                        data={retentionCurveData}
+                        height={210}
+                        margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+                      >
+                        <LineChart.Grid strokeDasharray="3 3" vertical={false} />
+                        <LineChart.XAxis dataKey="day" />
+                        <LineChart.YAxis width={42} domain={[0, 100]} tickFormatter={(v) => `${v}%`} />
+                        <LineChart.Tooltip
+                          content={(props) => (
+                            <RetentionTooltipContent
+                              active={props.active}
+                              label={props.label}
+                              payload={props.payload as readonly ReportTooltipEntry[] | undefined}
+                            />
+                          )}
+                        />
+                        <LineChart.Line
+                          type="monotone"
+                          dataKey="avgRate"
+                          name="加权平均留存"
+                          stroke="var(--umami-chart-uv)"
+                          strokeWidth={2.5}
+                          dot={{ r: 3.5 }}
+                          activeDot={{ r: 5 }}
+                        />
+                        {hasLatestCohortCurve && (
+                          <LineChart.Line
+                            type="monotone"
+                            dataKey="latestRate"
+                            name="最新队列"
+                            stroke="#10b981"
+                            strokeWidth={2}
+                            strokeDasharray="4 4"
+                            dot={{ r: 3 }}
+                          />
+                        )}
+                      </LineChart>
+                    </div>
+                  )}
+
+                  <Table>
                   <Table.ScrollContainer>
                     <Table.Content aria-label="留存队列热力表" className="text-xs tabular-nums">
                       <Table.Header>
@@ -473,6 +771,7 @@ export function ReportWorkbench({
                     </Table.Content>
                   </Table.ScrollContainer>
                 </Table>
+                </>
               )}
             </Card.Content>
           </Card>
@@ -600,28 +899,78 @@ export function ReportWorkbench({
               </div>
             </Card.Header>
 
-            <Card.Content className="flex flex-col gap-3">
-              {attrData?.items.map((item) => (
-                <div key={item.channel} className="flex flex-col gap-1.5 text-[13px]">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="font-medium text-foreground">{item.channel}</span>
-                    <span className="flex items-center gap-3 tabular-nums">
-                      <span className="font-semibold text-foreground">{formatExactNumber(item.conversions)} 次转化</span>
-                      <span className="w-12 text-right text-xs text-muted">{formatPercent(item.share, 1)}</span>
-                    </span>
+            <Card.Content>
+              {attributionSlices.length > 0 ? (
+                <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
+                  <div className="relative lg:col-span-5">
+                    <PieChart aria-label="渠道归因占比环形图" height={250}>
+                      <PieChart.Tooltip
+                        content={(props) => (
+                          <AttributionTooltipContent
+                            active={props.active}
+                            payload={props.payload as readonly ReportTooltipEntry[] | undefined}
+                          />
+                        )}
+                      />
+                      <PieChart.Pie
+                        data={attributionSlices}
+                        dataKey="conversions"
+                        nameKey="channel"
+                        innerRadius={62}
+                        outerRadius={96}
+                        paddingAngle={2}
+                        strokeWidth={0}
+                      >
+                        {attributionSlices.map((slice) => (
+                          <PieChart.Cell key={slice.channel} fill={slice.fill} />
+                        ))}
+                      </PieChart.Pie>
+                    </PieChart>
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center tabular-nums">
+                      <span className="text-[11px] text-muted">总转化</span>
+                      <span className="text-2xl font-bold tracking-tight text-foreground">
+                        {formatExactNumber(attrData?.total_conversions ?? 0)}
+                      </span>
+                    </div>
                   </div>
-                  <ProgressBar aria-label={`${item.channel} 归因占比`} value={Math.max(3, item.share)} color="accent" size="sm">
-                    <ProgressBar.Track className="h-1.5">
-                      <ProgressBar.Fill />
-                    </ProgressBar.Track>
-                  </ProgressBar>
+
+                  <div className="flex flex-col gap-3 lg:col-span-7">
+                    {attributionSlices.map((item) => (
+                      <div key={item.channel} className="flex flex-col gap-1.5 text-[13px]">
+                        <div className="flex items-center justify-between gap-3">
+                          <span className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: item.fill }}
+                            />
+                            <span className="truncate">{item.channel}</span>
+                          </span>
+                          <span className="flex shrink-0 items-center gap-3 tabular-nums">
+                            <span className="font-semibold text-foreground">
+                              {formatExactNumber(item.conversions)} 次转化
+                            </span>
+                            <span className="w-12 text-right text-xs text-muted">{formatPercent(item.share, 1)}</span>
+                          </span>
+                        </div>
+                        <ProgressBar
+                          aria-label={`${item.channel} 归因占比`}
+                          value={Math.max(3, item.share)}
+                          color="accent"
+                          size="sm"
+                        >
+                          <ProgressBar.Track className="h-1.5">
+                            <ProgressBar.Fill />
+                          </ProgressBar.Track>
+                        </ProgressBar>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-              ))}
-              {attrData && attrData.items.length === 0 && (
+              ) : attrData ? (
                 <EmptyState className="py-12 text-center text-xs text-muted">
                   当前时间范围内暂无匹配目标的转化记录
                 </EmptyState>
-              )}
+              ) : null}
             </Card.Content>
           </Card>
         </Tabs.Panel>

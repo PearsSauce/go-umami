@@ -3,18 +3,30 @@
 @import "@heroui/styles";
 @import "@heroui-pro/react/css/components/bar-chart.css";
 @import "@heroui-pro/react/css/components/area-chart.css";
+@import "@heroui-pro/react/css/components/composed-chart.css";
+@import "@heroui-pro/react/css/components/line-chart.css";
+@import "@heroui-pro/react/css/components/pie-chart.css";
+@import "@heroui-pro/react/css/components/radial-chart.css";
 @import "@heroui-pro/react/css/components/chart-tooltip.css";
 @import "@heroui-pro/react/css/components/kpi.css";
 @import "@heroui-pro/react/css/components/kpi-group.css";
 @import "@heroui-pro/react/css/components/number-value.css";
 @import "@heroui-pro/react/css/components/trend-chip.css";
 @import "@heroui-pro/react/css/components/code-block.css";
+@import "@heroui-pro/react/css/components/timeline.css";
 
-/* 沿用 HeroUI v3 与 HeroUI Pro 原生 oklch 设计令牌与内置动效，校准品牌主色与图表色阶。 */
+/* 沿用 HeroUI v3 与 HeroUI Pro 原生 oklch 设计令牌与内置动效，校准品牌主色、图表色阶与 Timeline 语义令牌。 */
 :root {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
   --accent: oklch(0.59 0.185 254);
   --accent-foreground: oklch(0.99 0 0);
+  --color-accent: var(--accent);
+  --color-border: var(--border);
+  --color-muted: var(--muted);
+  --color-separator: var(--separator);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-danger: var(--danger);
   --chart-1: oklch(from var(--accent) calc(l - 0.24) c h);
   --chart-2: oklch(from var(--accent) calc(l - 0.12) c h);
   --chart-3: var(--accent);

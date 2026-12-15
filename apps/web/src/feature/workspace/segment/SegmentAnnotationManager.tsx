@@ -1,3 +1,4 @@
+import { Timeline } from "@heroui-pro/react/timeline";
 import {
   Alert,
   Button,
@@ -340,30 +341,40 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
               </div>
             </Surface>
 
-            <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
-              {annotations.map((a) => (
-                <div key={a.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Chip size="sm" variant="soft" color="warning">
-                        <Chip.Label className="font-mono">{a.event_date}</Chip.Label>
-                      </Chip>
-                      <span className="truncate font-medium text-foreground">{a.title}</span>
-                    </div>
-                    {a.note && <div className="mt-1 truncate text-muted">{a.note}</div>}
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="danger-soft"
-                    isDisabled={busy}
-                    onPress={() => void handleDeleteAnnotation(a.id)}
-                  >
-                    删除
-                  </Button>
-                </div>
-              ))}
-              {annotations.length === 0 && (
-                <EmptyState className="py-10 text-center text-xs text-muted">暂无时间线标注</EmptyState>
+            <Surface variant="default" className="rounded-xl p-4 ring-1 ring-border/70">
+              {annotations.length > 0 ? (
+                <Timeline size="sm" density="comfortable" aria-label="版本与活动里程碑时间线">
+                  {annotations.map((a, idx) => (
+                    <Timeline.Item key={a.id} status={idx === 0 ? "current" : "warning"}>
+                      <Timeline.Marker>
+                        <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                      </Timeline.Marker>
+                      <Timeline.Content>
+                        <div className="flex items-start justify-between gap-3 text-xs">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Chip size="sm" variant="soft" color="warning">
+                                <Chip.Label className="font-mono tabular-nums">{a.event_date}</Chip.Label>
+                              </Chip>
+                              <span className="truncate font-medium text-foreground">{a.title}</span>
+                            </div>
+                            {a.note && <div className="mt-1.5 text-muted">{a.note}</div>}
+                          </div>
+                          <Button
+                            size="sm"
+                            variant="danger-soft"
+                            isDisabled={busy}
+                            onPress={() => void handleDeleteAnnotation(a.id)}
+                          >
+                            删除
+                          </Button>
+                        </div>
+                      </Timeline.Content>
+                    </Timeline.Item>
+                  ))}
+                </Timeline>
+              ) : (
+                <EmptyState className="py-8 text-center text-xs text-muted">暂无时间线标注</EmptyState>
               )}
             </Surface>
           </Card.Content>

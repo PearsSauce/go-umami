@@ -1,5 +1,6 @@
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
+import { Timeline } from "@heroui-pro/react/timeline";
 import {
   Alert,
   Button,
@@ -158,29 +159,42 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
           <Card.Header className="border-b border-border/70 px-5 py-3.5">
             <Card.Title className="text-sm">最新动态</Card.Title>
           </Card.Header>
-          <Card.Content className="divide-y divide-border/60 p-0">
-            {events.map((ev) => (
-              <div key={ev.event_id} className="flex items-center justify-between gap-3 px-5 py-3 text-[13px]">
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <Chip size="sm" variant="soft" color={ev.event_type === 2 ? "warning" : "accent"}>
-                    <Chip.Label>{ev.event_type === 2 ? "事件" : "浏览"}</Chip.Label>
-                  </Chip>
-                  <div className="min-w-0">
-                    <div className="truncate font-medium text-foreground">
-                      {ev.event_name ? `触发事件 ${ev.event_name}` : ev.url_path}
-                    </div>
-                    <div className="truncate text-xs text-muted">
-                      {ev.url_path} · {ev.browser || "未知浏览器"} · {ev.os || "未知系统"}
-                    </div>
-                  </div>
-                </div>
-                <span className="shrink-0 text-xs text-muted tabular-nums">
-                  {formatRelativeTime(ev.created_at, Date.now(), website.ReportTimezone || "Asia/Shanghai")}
-                </span>
-              </div>
-            ))}
-            {events.length === 0 && (
-              <EmptyState className="py-14 text-center text-xs text-muted">
+          <Card.Content className="p-5">
+            {events.length > 0 ? (
+              <Timeline size="sm" density="compact" aria-label="实时访问时间线">
+                {events.map((ev, idx) => {
+                  const status = ev.event_type === 2 ? "warning" : idx === 0 ? "current" : "success";
+                  return (
+                    <Timeline.Item key={ev.event_id} status={status}>
+                      <Timeline.Marker>
+                        <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                      </Timeline.Marker>
+                      <Timeline.Content>
+                        <div className="flex items-start justify-between gap-3 text-[13px]">
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Chip size="sm" variant="soft" color={ev.event_type === 2 ? "warning" : "accent"}>
+                                <Chip.Label>{ev.event_type === 2 ? "事件" : "浏览"}</Chip.Label>
+                              </Chip>
+                              <span className="truncate font-medium text-foreground">
+                                {ev.event_name ? `触发事件 ${ev.event_name}` : ev.url_path}
+                              </span>
+                            </div>
+                            <div className="truncate text-xs text-muted">
+                              {ev.url_path} · {ev.browser || "未知浏览器"} · {ev.os || "未知系统"}
+                            </div>
+                          </div>
+                          <span className="shrink-0 pt-0.5 text-xs text-muted tabular-nums">
+                            {formatRelativeTime(ev.created_at, Date.now(), website.ReportTimezone || "Asia/Shanghai")}
+                          </span>
+                        </div>
+                      </Timeline.Content>
+                    </Timeline.Item>
+                  );
+                })}
+              </Timeline>
+            ) : (
+              <EmptyState className="py-12 text-center text-xs text-muted">
                 近 24 小时暂无实时访问动态
               </EmptyState>
             )}
