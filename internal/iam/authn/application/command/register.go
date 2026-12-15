@@ -7,9 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-
 	authndomain "umami-go/internal/iam/authn/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -79,7 +78,7 @@ func (uc *Register) Handle(ctx context.Context, in RegisterInput) (LoginOutput, 
 		clientID = defaultClientID
 	}
 
-	userID, err := uuid.NewV7()
+	userID, err := idgen.NewV7()
 	if err != nil {
 		return LoginOutput{}, fmt.Errorf("generate user uuid v7: %w", err)
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	authndomain "umami-go/internal/iam/authn/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -138,7 +139,7 @@ func (uc *Refresh) purgeReplayedSessionOutsideTx(ctx context.Context, principalI
 		if uc.audits != nil {
 			uid := principalID
 			return uc.audits.RecordAttempt(txCtx, authndomain.AuthAuditRecord{
-				ID:             uuid.New(),
+				ID:             idgen.MustNewV7(),
 				PrincipalID:    &uid,
 				IdentifierHash: hashIdentifier(sessionNo),
 				Action:         "replay_detected",

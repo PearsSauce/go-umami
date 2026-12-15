@@ -143,10 +143,17 @@ func TestPhase3WorkspaceLinkAndBoardEndToEndPG18(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := teamcmd.NewManageMembers(txMgr, tRepo, fxapp.NewTeamUserDirectoryAdapter(uRepo)).AddByUsername(ctx, teamcmd.AddMemberInput{
+	if teamView.ID.Version() != 7 {
+		t.Fatalf("expected team ID to be UUID v7, got v%d (%s)", teamView.ID.Version(), teamView.ID)
+	}
+	addedMember, err := teamcmd.NewManageMembers(txMgr, tRepo, fxapp.NewTeamUserDirectoryAdapter(uRepo)).AddByUsername(ctx, teamcmd.AddMemberInput{
 		ActorID: ownerAID, TeamID: teamView.ID, Username: "ws_viewer_a", Role: string(teamdomain.RoleViewOnly),
-	}); err != nil {
+	})
+	if err != nil {
 		t.Fatal(err)
+	}
+	if addedMember.ID.Version() != 7 {
+		t.Fatalf("expected team member ID to be UUID v7, got v%d (%s)", addedMember.ID.Version(), addedMember.ID)
 	}
 
 	siteA, err := websitecmd.NewCreateWebsite(txMgr, wRepo, fxapp.NewWebsiteTeamPermissionAdapter(tRepo)).Handle(ctx, websitecmd.CreateWebsiteInput{
@@ -154,6 +161,9 @@ func TestPhase3WorkspaceLinkAndBoardEndToEndPG18(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if siteA.ID.Version() != 7 {
+		t.Fatalf("expected website ID to be UUID v7, got v%d (%s)", siteA.ID.Version(), siteA.ID)
 	}
 
 	ownerATok, _ := loginUC.Handle(ctx, authncmd.LoginInput{Username: "ws_owner_a", Password: "WsPass2026!"})
@@ -176,6 +186,9 @@ func TestPhase3WorkspaceLinkAndBoardEndToEndPG18(t *testing.T) {
 	}
 	var shortLink linkdomain.Link
 	_ = json.Unmarshal(createLinkRec.Body.Bytes(), &shortLink)
+	if shortLink.ID.Version() != 7 {
+		t.Fatalf("expected short link ID to be UUID v7, got v%d (%s)", shortLink.ID.Version(), shortLink.ID)
+	}
 
 	if dupRec := doJSON(e, http.MethodPost, linkBase, `{"kind":"link","name":"重复短码","slug":"promo-2026","target_url":"https://umami.is/"}`, ownerATok.AccessToken); dupRec.Code != http.StatusConflict {
 		t.Fatalf("expected 409 on duplicate slug, got %d", dupRec.Code)
@@ -187,6 +200,9 @@ func TestPhase3WorkspaceLinkAndBoardEndToEndPG18(t *testing.T) {
 	}
 	var pixel linkdomain.Link
 	_ = json.Unmarshal(createPixRec.Body.Bytes(), &pixel)
+	if pixel.ID.Version() != 7 {
+		t.Fatalf("expected pixel ID to be UUID v7, got v%d (%s)", pixel.ID.Version(), pixel.ID)
+	}
 
 	// 4. 公开命中测试：/q/promo-2026 返回 302 + Location；/p/mail-open 返回 200 image/gif 43 字节。
 	reqQ := httptest.NewRequest(http.MethodGet, "/q/promo-2026", nil)
@@ -215,8 +231,8 @@ func TestPhase3WorkspaceLinkAndBoardEndToEndPG18(t *testing.T) {
 		Items []linkdomain.LinkHit `json:"items"`
 	}
 	_ = json.Unmarshal(hitsRec.Body.Bytes(), &hitsResp)
-	if len(hitsResp.Items) != 1 || hitsResp.Items[0].ReferrerDomain != "news.example.com" {
-		t.Fatalf("expected 1 hit with referrer news.example.com, got %+v", hitsResp.Items)
+	if len(hitsResp.Items) != 1 || hitsResp.Items[0].ReferrerDomain != "news.example.com" || hitsResp.Items[0].ID.Version() != 7 {
+		t.Fatalf("expected 1 UUID v7 hit with referrer news.example.com, got %+v", hitsResp.Items)
 	}
 
 	if rec := doJSON(e, http.MethodPost, linkBase, `{"kind":"pixel","name":"无权"}`, viewerATok.AccessToken); rec.Code != http.StatusForbidden {
@@ -258,6 +274,9 @@ func TestPhase3WorkspaceLinkAndBoardEndToEndPG18(t *testing.T) {
 	}
 	var createdBoard boarddomain.Board
 	_ = json.Unmarshal(createBoardRec.Body.Bytes(), &createdBoard)
+	if createdBoard.ID.Version() != 7 {
+		t.Fatalf("expected board ID to be UUID v7, got v%d (%s)", createdBoard.ID.Version(), createdBoard.ID)
+	}
 	if len(createdBoard.Widgets) != 2 {
 		t.Fatalf("expected 2 widgets, got %d", len(createdBoard.Widgets))
 	}

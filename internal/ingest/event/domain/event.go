@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"umami-go/shared/common/idgen"
 )
 
 const (
@@ -131,7 +133,7 @@ func NormalizeEvent(in RawCollectInput) (NormalizedEvent, error) {
 	}
 
 	return NormalizedEvent{
-		EventID:        uuid.New(),
+		EventID:        idgen.MustNewV7(),
 		WebsiteID:      in.WebsiteID,
 		SaltPeriod:     saltPeriod,
 		SessionID:      sessionID,

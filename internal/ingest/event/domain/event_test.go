@@ -80,6 +80,9 @@ func TestNormalizeEventGuardrailsAndDeterministicSession(t *testing.T) {
 	if ev1.Browser != "chrome" || ev1.OS != "Mac OS" || ev1.Device != "desktop" {
 		t.Fatalf("unexpected UA parse: browser=%s os=%s device=%s", ev1.Browser, ev1.OS, ev1.Device)
 	}
+	if ev1.EventID.Version() != 7 || ev2.EventID.Version() != 7 {
+		t.Fatalf("expected UUID v7 event IDs, got v%d and v%d", ev1.EventID.Version(), ev2.EventID.Version())
+	}
 	if ev1.SessionID != ev2.SessionID || ev1.VisitID != ev2.VisitID {
 		t.Fatalf("expected deterministic session/visit IDs within same hour")
 	}

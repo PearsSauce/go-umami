@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	recordingdomain "umami-go/internal/ingest/recording/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/blobstore"
 	"umami-go/shared/infrastructure/database"
 )
@@ -42,7 +43,7 @@ func (uc *FlushRecording) HandleReplayBatch(ctx context.Context, chunks []record
 	now := time.Now().UTC()
 	persisted := 0
 	for siteID, siteChunks := range bySite {
-		objectKey := recordingdomain.ReplayPackObjectKey(siteID, now, uuid.New())
+		objectKey := recordingdomain.ReplayPackObjectKey(siteID, now, idgen.MustNewV7())
 		packBytes, indices, err := recordingdomain.PackWebsiteChunks(siteID, objectKey, siteChunks, now)
 		if err != nil {
 			return persisted, err
@@ -88,7 +89,7 @@ func (uc *FlushRecording) HandleHeatmapSnapshots(ctx context.Context, snaps []re
 		if err != nil {
 			return persisted, err
 		}
-		snapID := uuid.New()
+		snapID := idgen.MustNewV7()
 		objectKey := recordingdomain.HeatmapSnapshotObjectKey(snap.WebsiteID, snap.CapturedAt, snapID)
 		if _, err := uc.blobs.Put(ctx, objectKey, bytes.NewReader(compressed)); err != nil {
 			return persisted, fmt.Errorf("put heatmap snapshot blob: %w", err)

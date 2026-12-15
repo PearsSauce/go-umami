@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	teamdomain "umami-go/internal/iam/team/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -39,7 +40,7 @@ func (uc *JoinTeam) Handle(ctx context.Context, input JoinTeamInput) (teamdomain
 			return err
 		}
 		if err := uc.teams.AddMember(txCtx, teamdomain.TeamMember{
-			ID:        uuid.New(),
+			ID:        idgen.MustNewV7(),
 			TeamID:    team.ID,
 			UserID:    input.ActorID,
 			Role:      teamdomain.RoleMember,

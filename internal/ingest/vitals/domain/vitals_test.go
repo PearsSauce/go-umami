@@ -72,6 +72,9 @@ func TestBuildVitalRecordNormalizesURLAndWindow(t *testing.T) {
 	if rec.URLPath != "/pricing" || rec.MetricName != "LCP" || rec.Rating != "good" {
 		t.Fatalf("unexpected normalized record: %+v", rec)
 	}
+	if rec.ID.Version() != 7 || rec.SessionID.Version() != 7 {
+		t.Fatalf("expected UUID v7 vital record/session IDs, got id=v%d sess=v%d", rec.ID.Version(), rec.SessionID.Version())
+	}
 	if !rec.CreatedAt.Equal(now) {
 		t.Fatalf("expected out-of-window timestamp clamped to now, got %v", rec.CreatedAt)
 	}

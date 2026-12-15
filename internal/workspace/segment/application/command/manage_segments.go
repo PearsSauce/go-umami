@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	segmentdomain "umami-go/internal/workspace/segment/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -43,7 +44,7 @@ func NewManageSegments(
 
 func (uc *ManageSegments) HandleCreateSegment(ctx context.Context, in CreateSegmentInput) (segmentdomain.Segment, error) {
 	now := time.Now().UTC()
-	seg, err := segmentdomain.NewSegment(uuid.New(), in.WebsiteID, in.PrincipalID, in.Kind, in.Name, in.Parameters, now)
+	seg, err := segmentdomain.NewSegment(idgen.MustNewV7(), in.WebsiteID, in.PrincipalID, in.Kind, in.Name, in.Parameters, now)
 	if err != nil {
 		return segmentdomain.Segment{}, err
 	}
@@ -77,7 +78,7 @@ func (uc *ManageSegments) HandleDeleteSegment(ctx context.Context, principalID, 
 
 func (uc *ManageSegments) HandleCreateAnnotation(ctx context.Context, in CreateAnnotationInput) (segmentdomain.Annotation, error) {
 	now := time.Now().UTC()
-	ann, parsedDate, err := segmentdomain.NewAnnotation(uuid.New(), in.WebsiteID, in.PrincipalID, in.EventDate, in.Title, in.Note, now)
+	ann, parsedDate, err := segmentdomain.NewAnnotation(idgen.MustNewV7(), in.WebsiteID, in.PrincipalID, in.EventDate, in.Title, in.Note, now)
 	if err != nil {
 		return segmentdomain.Annotation{}, err
 	}

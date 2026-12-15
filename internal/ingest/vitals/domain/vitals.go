@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"umami-go/shared/common/idgen"
 )
 
 const (
@@ -132,7 +134,7 @@ func BuildVitalRecord(in VitalInput, now time.Time) (VitalRecord, error) {
 	}
 	sessID := in.SessionID
 	if sessID == uuid.Nil {
-		sessID = uuid.New()
+		sessID = idgen.MustNewV7()
 	}
 	createdAt := in.CreatedAt.UTC()
 	if createdAt.IsZero() || createdAt.After(now.UTC().Add(5*time.Minute)) || createdAt.Before(now.UTC().Add(-30*24*time.Hour)) {
@@ -156,7 +158,7 @@ func BuildVitalRecord(in VitalInput, now time.Time) (VitalRecord, error) {
 	}
 
 	return VitalRecord{
-		ID:             uuid.New(),
+		ID:             idgen.MustNewV7(),
 		WebsiteID:      in.WebsiteID,
 		SessionID:      sessID,
 		URLPath:        normalizeURLPath(in.URLPath),

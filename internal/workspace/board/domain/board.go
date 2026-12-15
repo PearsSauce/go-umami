@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"umami-go/shared/common/idgen"
 )
 
 const (
@@ -124,7 +126,7 @@ func ValidateWidgets(raw []WidgetConfig) ([]WidgetConfig, error) {
 		}
 		id := strings.TrimSpace(w.ID)
 		if id == "" {
-			id = "w_" + uuid.New().String()[:8]
+			id = "w_" + idgen.MustNewV7().String()
 		}
 		if len(id) > 64 || seenID[id] {
 			return nil, ErrInvalidWidgets

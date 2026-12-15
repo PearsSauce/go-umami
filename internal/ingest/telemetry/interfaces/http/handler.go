@@ -12,6 +12,7 @@ import (
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	teleworker "umami-go/internal/ingest/telemetry/interfaces/worker"
 	"umami-go/shared/common/apperr"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/http/response"
 )
 
@@ -90,7 +91,7 @@ func (h *Handler) ReportError(c *echo.Context) error {
 
 	sessID, err := uuid.Parse(strings.TrimSpace(req.SessionID))
 	if err != nil {
-		sessID = uuid.New()
+		sessID = idgen.MustNewV7()
 	}
 	var occurredAt time.Time
 	if req.OccurredAt > 0 {

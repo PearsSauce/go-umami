@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	teamdomain "umami-go/internal/iam/team/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -75,7 +76,7 @@ func (uc *ManageMembers) AddByUsername(ctx context.Context, input AddMemberInput
 			return teamdomain.ErrTargetUserNotFound
 		}
 		member := teamdomain.TeamMember{
-			ID:        uuid.New(),
+			ID:        idgen.MustNewV7(),
 			TeamID:    input.TeamID,
 			UserID:    targetUser.ID,
 			Role:      role,

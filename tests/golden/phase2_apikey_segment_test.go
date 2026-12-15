@@ -205,7 +205,7 @@ func TestPhase2APIKeyAndSegmentAnnotationEndToEndPG18(t *testing.T) {
 		t.Fatalf("issue api key failed: %d %s", issueRec.Code, issueRec.Body.String())
 	}
 	var issued apikeydomain.IssuedAPIKey
-	if err := json.Unmarshal(issueRec.Body.Bytes(), &issued); err != nil || !strings.HasPrefix(issued.RawKey, "umk_") {
+	if err := json.Unmarshal(issueRec.Body.Bytes(), &issued); err != nil || !strings.HasPrefix(issued.RawKey, "umk_") || issued.Key.ID.Version() != 7 {
 		t.Fatalf("unexpected issued key: %+v err=%v", issued, err)
 	}
 	listKeysRec := doJSON(e, http.MethodGet, "/v1/iam/apikey/me", "", ownerTok.AccessToken)
@@ -258,6 +258,9 @@ func TestPhase2APIKeyAndSegmentAnnotationEndToEndPG18(t *testing.T) {
 	if err := json.Unmarshal(segRec.Body.Bytes(), &createdSeg); err != nil {
 		t.Fatal(err)
 	}
+	if createdSeg.ID.Version() != 7 {
+		t.Fatalf("expected segment ID to be UUID v7, got v%d (%s)", createdSeg.ID.Version(), createdSeg.ID)
+	}
 
 	cohortRec := doJSON(e, http.MethodPost, fmt.Sprintf("/v1/workspace/segment/me/%s/segments", site.ID),
 		`{"kind":"cohort","name":"Launch Cohort","parameters":{"filters":[{"column":"utm_source","op":"eq","value":"github"}]}}`, ownerTok.AccessToken)
@@ -273,6 +276,9 @@ func TestPhase2APIKeyAndSegmentAnnotationEndToEndPG18(t *testing.T) {
 	var createdAnn segmentdomain.Annotation
 	if err := json.Unmarshal(annRec.Body.Bytes(), &createdAnn); err != nil {
 		t.Fatal(err)
+	}
+	if createdAnn.ID.Version() != 7 {
+		t.Fatalf("expected annotation ID to be UUID v7, got v%d (%s)", createdAnn.ID.Version(), createdAnn.ID)
 	}
 
 	// viewer (team-view-only) 可读分段与标注，但写操作必须返回 403；outsider 读写一律 403。

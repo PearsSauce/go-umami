@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"umami-go/shared/common/idgen"
 )
 
 const (
@@ -180,7 +182,7 @@ func BuildErrorRecord(in ErrorInput, now time.Time) (ErrorRecord, error) {
 
 	sessID := in.SessionID
 	if sessID == uuid.Nil {
-		sessID = uuid.New()
+		sessID = idgen.MustNewV7()
 	}
 	occurredAt := in.OccurredAt.UTC()
 	if occurredAt.IsZero() || occurredAt.After(now.UTC().Add(5*time.Minute)) || occurredAt.Before(now.UTC().Add(-30*24*time.Hour)) {
@@ -201,7 +203,7 @@ func BuildErrorRecord(in ErrorInput, now time.Time) (ErrorRecord, error) {
 	}
 
 	return ErrorRecord{
-		ID:              uuid.New(),
+		ID:              idgen.MustNewV7(),
 		WebsiteID:       in.WebsiteID,
 		SessionID:       sessID,
 		Fingerprint:     fp,

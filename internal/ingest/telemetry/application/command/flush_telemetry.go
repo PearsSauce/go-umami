@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	teledomain "umami-go/internal/ingest/telemetry/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -80,7 +81,7 @@ func (c *FlushTelemetry) Handle(ctx context.Context, batch []teledomain.ErrorRec
 			}
 
 			issue, err := c.repo.UpsertErrorIssue(txCtx, teledomain.UpsertIssueInput{
-				ID:              uuid.New(),
+				ID:              idgen.MustNewV7(),
 				WebsiteID:       first.WebsiteID,
 				Fingerprint:     first.Fingerprint,
 				Name:            first.Name,

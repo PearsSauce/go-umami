@@ -11,6 +11,7 @@ import (
 
 	secdomain "umami-go/internal/iam/security/domain"
 	"umami-go/internal/iam/security/infrastructure/repository/db"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -107,7 +108,7 @@ func (r *SecurityRepo) ReplaceRecoveryCodes(ctx context.Context, userID uuid.UUI
 	ts := createdAt.UTC()
 	for _, h := range hashes {
 		if err := q.InsertRecoveryCode(ctx, db.InsertRecoveryCodeParams{
-			ID:        uuid.New(),
+			ID:        idgen.MustNewV7(),
 			UserID:    userID,
 			CodeHash:  h,
 			CreatedAt: ts,

@@ -12,6 +12,7 @@ import (
 	recordingdomain "umami-go/internal/ingest/recording/domain"
 	recordingworker "umami-go/internal/ingest/recording/interfaces/worker"
 	"umami-go/shared/common/apperr"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/http/response"
 )
 
@@ -108,7 +109,7 @@ func (h *Handler) Record(c *echo.Context) error {
 func (h *Handler) acceptReplay(c *echo.Context, siteID uuid.UUID, req recordReq, now time.Time) error {
 	sessID, err := uuid.Parse(strings.TrimSpace(req.SessionID))
 	if err != nil {
-		sessID = uuid.New()
+		sessID = idgen.MustNewV7()
 	}
 	if len(req.Events) == 0 {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, recordingdomain.ErrInvalidPayload))
@@ -163,7 +164,7 @@ func (h *Handler) acceptHeatmap(c *echo.Context, siteID uuid.UUID, req recordReq
 			ts = time.UnixMilli(rc.TS).UTC()
 		}
 		clicks = append(clicks, recordingdomain.HeatmapClick{
-			ID:        uuid.New(),
+			ID:        idgen.MustNewV7(),
 			WebsiteID: siteID,
 			URLPath:   rc.URL,
 			RX:        rc.RX,

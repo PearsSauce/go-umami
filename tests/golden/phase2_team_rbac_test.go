@@ -184,7 +184,7 @@ func TestPhase2TeamCollaborationAndMultiTenantRBACPG18(t *testing.T) {
 	if err := json.Unmarshal(createTeamRec.Body.Bytes(), &teamView); err != nil {
 		t.Fatal(err)
 	}
-	if teamView.Role != teamdomain.RoleOwner || teamView.AccessCode == "" {
+	if teamView.Role != teamdomain.RoleOwner || teamView.AccessCode == "" || teamView.ID.Version() != 7 {
 		t.Fatalf("unexpected team create result: %+v", teamView)
 	}
 	teamID := teamView.ID

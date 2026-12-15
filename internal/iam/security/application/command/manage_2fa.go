@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	secdomain "umami-go/internal/iam/security/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -139,7 +140,7 @@ func (c *Manage2FA) HandleIssueStepUp(ctx context.Context, userID uuid.UUID, raw
 		if vErr := c.verifyFactorInTx(txCtx, userID, method, rawCode, now); vErr != nil {
 			return vErr
 		}
-		return c.repo.InsertStepUpTicket(txCtx, uuid.New(), userID, scene, tokenHash, method, expiresAt, now)
+		return c.repo.InsertStepUpTicket(txCtx, idgen.MustNewV7(), userID, scene, tokenHash, method, expiresAt, now)
 	}); err != nil {
 		return secdomain.StepUpTicket{}, err
 	}

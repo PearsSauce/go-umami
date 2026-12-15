@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"umami-go/shared/common/idgen"
 )
 
 const (
@@ -118,7 +120,7 @@ func PackWebsiteChunks(websiteID uuid.UUID, objectKey string, chunks []ReplayEnv
 		packBuf.Write(compressed)
 
 		indices = append(indices, PackedChunkIndex{
-			ID:         uuid.New(),
+			ID:         idgen.MustNewV7(),
 			WebsiteID:  ch.WebsiteID,
 			SessionID:  ch.SessionID,
 			ChunkIndex: ch.ChunkIndex,

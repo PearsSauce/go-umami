@@ -43,6 +43,9 @@ func TestPackWebsiteChunksPerSiteIsolationAndRangeIntegrity(t *testing.T) {
 	// 按索引区间直接切片即可独立 gzip 解压还原原始分片（验证零解压 Range 透传前提）。
 	for i, want := range []string{string(payload1), string(payload2)} {
 		idx := indices[i]
+		if idx.ID.Version() != 7 {
+			t.Fatalf("chunk %d expected UUID v7 index ID, got v%d (%s)", i, idx.ID.Version(), idx.ID)
+		}
 		slice := packBytes[idx.ByteOffset : idx.ByteOffset+idx.ByteLength]
 		gz, err := gzip.NewReader(bytes.NewReader(slice))
 		if err != nil {

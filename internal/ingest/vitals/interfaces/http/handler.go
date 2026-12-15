@@ -12,6 +12,7 @@ import (
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	vitalsworker "umami-go/internal/ingest/vitals/interfaces/worker"
 	"umami-go/shared/common/apperr"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/http/response"
 )
 
@@ -81,7 +82,7 @@ func (h *Handler) ReportVitals(c *echo.Context) error {
 
 	sessID, err := uuid.Parse(strings.TrimSpace(req.SessionID))
 	if err != nil {
-		sessID = uuid.New()
+		sessID = idgen.MustNewV7()
 	}
 	now := time.Now().UTC()
 

@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	teamdomain "umami-go/internal/iam/team/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -31,7 +32,7 @@ func (uc *CreateTeam) Handle(ctx context.Context, input CreateTeamInput) (teamdo
 		return teamdomain.TeamMembershipView{}, err
 	}
 	now := time.Now().UTC()
-	team, err := teamdomain.NewTeam(uuid.New(), input.Name, code, now)
+	team, err := teamdomain.NewTeam(idgen.MustNewV7(), input.Name, code, now)
 	if err != nil {
 		return teamdomain.TeamMembershipView{}, err
 	}
@@ -41,7 +42,7 @@ func (uc *CreateTeam) Handle(ctx context.Context, input CreateTeamInput) (teamdo
 			return err
 		}
 		return uc.teams.AddMember(txCtx, teamdomain.TeamMember{
-			ID:        uuid.New(),
+			ID:        idgen.MustNewV7(),
 			TeamID:    team.ID,
 			UserID:    input.ActorID,
 			Role:      teamdomain.RoleOwner,

@@ -43,6 +43,9 @@ func TestStackNormalizationProducesStableFingerprintAcrossBuilds(t *testing.T) {
 		t.Fatalf("expected identical fingerprint across build hashes and dynamic IDs:\nA=%s (%s)\nB=%s (%s)",
 			recA.Fingerprint, recA.NormalizedStack, recB.Fingerprint, recB.NormalizedStack)
 	}
+	if recA.ID.Version() != 7 || recA.SessionID.Version() != 7 || recB.ID.Version() != 7 {
+		t.Fatalf("expected UUID v7 error record/session IDs, got recA=%d sessA=%d recB=%d", recA.ID.Version(), recA.SessionID.Version(), recB.ID.Version())
+	}
 	if recA.URLPath != "/checkout" {
 		t.Fatalf("expected normalized path /checkout, got %q", recA.URLPath)
 	}

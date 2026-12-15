@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	websitedomain "umami-go/internal/workspace/website/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -37,7 +38,7 @@ func NewCreateWebsite(
 
 func (uc *CreateWebsite) Handle(ctx context.Context, in CreateWebsiteInput) (websitedomain.Website, error) {
 	site, err := websitedomain.NewWebsite(
-		uuid.New(),
+		idgen.MustNewV7(),
 		in.UserID,
 		in.TeamID,
 		in.Name,

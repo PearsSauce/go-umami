@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	authndomain "umami-go/internal/iam/authn/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -189,7 +190,7 @@ func (uc *Login) Handle(ctx context.Context, in LoginInput) (LoginOutput, error)
 	if errors.Is(err, errCredentialMismatch) {
 		if shouldAudit {
 			uc.recordAuditOutsideTx(ctx, authndomain.AuthAuditRecord{
-				ID:             uuid.New(),
+				ID:             idgen.MustNewV7(),
 				PrincipalID:    auditUID,
 				IdentifierHash: idHash,
 				Action:         "login",
@@ -207,7 +208,7 @@ func (uc *Login) Handle(ctx context.Context, in LoginInput) (LoginOutput, error)
 	}
 
 	uc.recordAuditOutsideTx(ctx, authndomain.AuthAuditRecord{
-		ID:             uuid.New(),
+		ID:             idgen.MustNewV7(),
 		PrincipalID:    auditUID,
 		IdentifierHash: idHash,
 		Action:         "login",

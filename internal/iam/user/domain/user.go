@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"umami-go/shared/common/idgen"
 )
 
 const (
@@ -68,7 +70,7 @@ func (u User) View() UserView {
 
 // NewUserID 生成符合 RFC 9562 的时间有序 UUID v7，提升 PostgreSQL 主键 B-Tree 写入局部性。
 func NewUserID() (uuid.UUID, error) {
-	return uuid.NewV7()
+	return idgen.NewV7()
 }
 
 // NormalizeUsername 校验并规范化用户名（3..64 位，允许字母、数字与 . _ @ -）。

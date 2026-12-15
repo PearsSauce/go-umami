@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	linkdomain "umami-go/internal/workspace/link/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -64,7 +65,7 @@ func (c *ManageLinks) HandleCreateLink(ctx context.Context, in CreateLinkInput) 
 			return linkdomain.ErrWebsiteForbidden
 		}
 		item, cErr := c.repo.CreateLink(txCtx, linkdomain.Link{
-			ID:        uuid.New(),
+			ID:        idgen.MustNewV7(),
 			WebsiteID: in.WebsiteID,
 			Kind:      kind,
 			Name:      name,
@@ -185,7 +186,7 @@ func (c *ManageLinks) HandleHitAndResolve(
 			return err
 		}
 		if err := c.repo.InsertLinkHit(txCtx, linkdomain.LinkHit{
-			ID:             uuid.New(),
+			ID:             idgen.MustNewV7(),
 			LinkID:         item.ID,
 			WebsiteID:      item.WebsiteID,
 			ReferrerDomain: linkdomain.ExtractReferrerDomain(rawReferer),

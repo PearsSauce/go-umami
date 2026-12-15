@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	apikeydomain "umami-go/internal/iam/apikey/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -39,7 +40,7 @@ func (uc *CreateAPIKey) Handle(ctx context.Context, in CreateAPIKeyInput) (apike
 	}
 
 	key := apikeydomain.APIKey{
-		ID:        uuid.New(),
+		ID:        idgen.MustNewV7(),
 		UserID:    in.UserID,
 		Name:      name,
 		KeyPrefix: prefix,

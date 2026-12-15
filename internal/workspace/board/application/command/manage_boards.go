@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	boarddomain "umami-go/internal/workspace/board/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -55,7 +56,7 @@ func (c *ManageBoards) HandleCreateBoard(ctx context.Context, in CreateBoardInpu
 			return boarddomain.ErrWebsiteForbidden
 		}
 		item, cErr := c.repo.CreateBoard(txCtx, boarddomain.Board{
-			ID:          uuid.New(),
+			ID:          idgen.MustNewV7(),
 			WebsiteID:   in.WebsiteID,
 			Name:        name,
 			Description: desc,

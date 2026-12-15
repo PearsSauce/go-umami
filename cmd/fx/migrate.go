@@ -31,6 +31,7 @@ import (
 	workspacesegment "umami-go/internal/workspace/segment"
 	workspacewebsite "umami-go/internal/workspace/website"
 	websitedomain "umami-go/internal/workspace/website/domain"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -174,7 +175,7 @@ func BootstrapAdminAndDemo(
 			return nil
 		}
 		now := time.Now().UTC()
-		site, err := websitedomain.NewWebsite(uuid.New(), adminID, nil, "Umami Go 演示站点", "demo.umami.local", "Asia/Shanghai", now)
+		site, err := websitedomain.NewWebsite(idgen.MustNewV7(), adminID, nil, "Umami Go 演示站点", "demo.umami.local", "Asia/Shanghai", now)
 		if err != nil {
 			return err
 		}
@@ -197,7 +198,10 @@ func BootstrapAdminAndDemo(
 
 	now := time.Now().UTC()
 	saltPeriod := eventdomain.MonthSaltPeriod(now)
-	visitors := []uuid.UUID{uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New(), uuid.New()}
+	visitors := []uuid.UUID{
+		idgen.MustNewV7(), idgen.MustNewV7(), idgen.MustNewV7(), idgen.MustNewV7(),
+		idgen.MustNewV7(), idgen.MustNewV7(), idgen.MustNewV7(),
+	}
 	paths := []string{"/", "/pricing", "/docs/getting-started", "/blog/timescaledb-uv", "/features"}
 	refs := []string{"", "github.com", "news.ycombinator.com", "google.com", ""}
 	browsers := []string{"chrome", "safari", "firefox", "edge-chromium"}
@@ -221,7 +225,7 @@ func BootstrapAdminAndDemo(
 				evName = "cta_signup"
 			}
 			seedEvents = append(seedEvents, eventdomain.NormalizedEvent{
-				EventID:        uuid.New(),
+				EventID:        idgen.MustNewV7(),
 				WebsiteID:      demoSiteID,
 				SaltPeriod:     saltPeriod,
 				SessionID:      v,
