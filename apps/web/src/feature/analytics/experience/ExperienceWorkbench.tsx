@@ -2,6 +2,7 @@ import { CodeBlock } from "@heroui-pro/react/code-block";
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import { RadialChart } from "@heroui-pro/react/radial-chart";
+import { Resizable } from "@heroui-pro/react/resizable";
 import { Timeline } from "@heroui-pro/react/timeline";
 import {
   Alert,
@@ -94,6 +95,9 @@ function issueStatusLabel(status: "open" | "resolved" | "ignored"): string {
 }
 
 export function ExperienceWorkbench({ token, websiteId, websiteName }: ExperienceWorkbenchProps) {
+  const [isDesktop, setIsDesktop] = useState<boolean>(() =>
+    typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
+  );
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -116,6 +120,14 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
   const [vitalsReport, setVitalsReport] = useState<VitalsReportResponse | null>(null);
   const [vitalsPathFilter, setVitalsPathFilter] = useState<string>("");
+
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (ev: MediaQueryListEvent) => setIsDesktop(ev.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   const loadReplays = useCallback(async () => {
     if (!websiteId) return;
@@ -486,6 +498,264 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? null;
 
+  const replayListCard = (
+    <Card className="flex h-full flex-col overflow-hidden p-0">
+      <Card.Header className="flex flex-row items-center justify-between border-b border-border/70 px-4 py-3">
+        <Card.Title className="text-sm">录屏会话</Card.Title>
+        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedReplay()}>
+          {busy && <Spinner size="sm" color="current" />}
+          <span>载入样本</span>
+        </Button>
+      </Card.Header>
+      <Card.Content className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5">
+        {sessions.map((s) => {
+          const active = s.session_id === selectedSessionId;
+          return (
+            <Button
+              key={s.session_id}
+              fullWidth
+              variant={active ? "secondary" : "ghost"}
+              onPress={() => setSelectedSessionId(s.session_id)}
+              className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="truncate font-medium text-foreground">{s.entry_url}</span>
+                <span className="shrink-0 text-[11px] text-muted tabular-nums">{s.chunk_count} 分片</span>
+              </div>
+              <span className="font-mono text-[11px] text-muted tabular-nums">
+                {s.session_id.slice(0, 8)} · {formatExactNumber(s.event_count)} 事件 · {formatBytes(s.total_bytes)}
+              </span>
+            </Button>
+          );
+        })}
+        {sessions.length === 0 && (
+          <EmptyState className="py-12 text-center text-xs text-muted">暂无录屏会话</EmptyState>
+        )}
+      </Card.Content>
+    </Card>
+  );
+
+  const replayPlayerCard = (
+    <Card className="flex h-full flex-col">
+      <Card.Header>
+        <Card.Title className="text-sm">会话回放播放器</Card.Title>
+        <Card.Description>
+          已启用隔离沙箱渲染与脚本净化保护{sanitizeStats ? ` · ${chunkCountLoaded} 个分片已加载` : ""}
+        </Card.Description>
+      </Card.Header>
+      <Card.Content className="flex-1 overflow-y-auto">
+        {sanitizedEvents.length >= 2 ? (
+          <Surface
+            variant="secondary"
+            className="flex min-h-[390px] w-full items-center justify-center overflow-x-auto rounded-xl p-3"
+          >
+            <div ref={playerHostRef} className="w-full" />
+          </Surface>
+        ) : (
+          <EmptyState className="flex min-h-[300px] items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted">
+            选择左侧录屏会话以启动回放
+          </EmptyState>
+        )}
+      </Card.Content>
+    </Card>
+  );
+
+  const errorListCard = (
+    <Card className="flex h-full flex-col overflow-hidden p-0">
+      <Card.Header className="flex flex-col gap-3 border-b border-border/70 p-4">
+        <div className="flex items-center justify-between">
+          <Card.Title className="text-sm">错误聚合</Card.Title>
+          <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedErrors()}>
+            {busy && <Spinner size="sm" color="current" />}
+            <span>载入样本</span>
+          </Button>
+        </div>
+        <ToggleButtonGroup
+          fullWidth
+          size="sm"
+          selectionMode="single"
+          disallowEmptySelection
+          selectedKeys={new Set([issueFilter])}
+          onSelectionChange={(keys) => {
+            const first = [...keys][0];
+            if (first) setIssueFilter(String(first) as "all" | "open" | "resolved" | "ignored");
+          }}
+        >
+          {(["all", "open", "resolved", "ignored"] as const).map((st) => (
+            <ToggleButton key={st} id={st}>
+              {st === "all" ? "全部" : issueStatusLabel(st)}
+            </ToggleButton>
+          ))}
+        </ToggleButtonGroup>
+      </Card.Header>
+      <Card.Content className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5">
+        {issues.map((issue) => {
+          const active = issue.id === selectedIssueId;
+          return (
+            <Button
+              key={issue.id}
+              fullWidth
+              variant={active ? "secondary" : "ghost"}
+              onPress={() => setSelectedIssueId(issue.id)}
+              className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-semibold text-foreground">{issue.name}</span>
+                <Chip color={issueStatusColor(issue.status)} variant="soft" size="sm">
+                  <Chip.Label>{issueStatusLabel(issue.status)}</Chip.Label>
+                </Chip>
+              </div>
+              <span className="line-clamp-2 text-[11px] font-normal text-muted">{issue.message}</span>
+              <div className="flex items-center justify-between text-[11px] font-normal text-muted tabular-nums">
+                <span className="truncate">{issue.last_url_path}</span>
+                <span>{issue.occurrences} 次</span>
+              </div>
+            </Button>
+          );
+        })}
+        {issues.length === 0 && (
+          <EmptyState className="py-12 text-center text-xs text-muted">暂无错误记录</EmptyState>
+        )}
+      </Card.Content>
+    </Card>
+  );
+
+  const errorDetailCard = (
+    <Card className="flex h-full flex-col">
+      {selectedIssue ? (
+        <>
+          <Card.Header className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <Card.Title className="font-mono text-sm">{selectedIssue.name}</Card.Title>
+              <Card.Description>{selectedIssue.message}</Card.Description>
+            </div>
+            <div className="flex items-center gap-1.5">
+              {selectedIssue.status !== "resolved" && (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  isDisabled={busy}
+                  onPress={() => void handleUpdateIssueStatus(selectedIssue.id, "resolved")}
+                >
+                  标记解决
+                </Button>
+              )}
+              {selectedIssue.status !== "ignored" && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={busy}
+                  onPress={() => void handleUpdateIssueStatus(selectedIssue.id, "ignored")}
+                >
+                  忽略
+                </Button>
+              )}
+              {selectedIssue.status !== "open" && (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  isDisabled={busy}
+                  onPress={() => void handleUpdateIssueStatus(selectedIssue.id, "open")}
+                >
+                  重新打开
+                </Button>
+              )}
+            </div>
+          </Card.Header>
+
+          <Card.Content className="flex flex-1 flex-col gap-4 overflow-y-auto">
+            <KPIGroup aria-label="错误影响指标">
+              <KPI>
+                <KPI.Header>
+                  <KPI.Title>发生次数</KPI.Title>
+                </KPI.Header>
+                <KPI.Content>
+                  <KPI.Value value={selectedIssue.occurrences} className="tabular-nums">
+                    {() => formatExactNumber(selectedIssue.occurrences)}
+                  </KPI.Value>
+                </KPI.Content>
+              </KPI>
+              <KPIGroup.Separator />
+              <KPI>
+                <KPI.Header>
+                  <KPI.Title>影响会话</KPI.Title>
+                </KPI.Header>
+                <KPI.Content>
+                  <KPI.Value value={selectedIssue.affected_sessions} className="tabular-nums">
+                    {() => formatExactNumber(selectedIssue.affected_sessions)}
+                  </KPI.Value>
+                </KPI.Content>
+              </KPI>
+              <KPIGroup.Separator />
+              <KPI>
+                <KPI.Header>
+                  <KPI.Title>最近版本</KPI.Title>
+                </KPI.Header>
+                <KPI.Content>
+                  <KPI.Value value={0}>
+                    {() => (
+                      <span className="block truncate font-mono text-sm font-semibold leading-snug">
+                        {selectedIssue.last_release || "—"}
+                      </span>
+                    )}
+                  </KPI.Value>
+                </KPI.Content>
+              </KPI>
+            </KPIGroup>
+
+            <CodeBlock className="my-0">
+              <CodeBlock.Header>
+                <span className="text-xs font-medium text-muted">归一化堆栈</span>
+                <CodeBlock.CopyButton
+                  code={selectedIssue.normalized_stack || "(无堆栈信息)"}
+                  aria-label="复制归一化堆栈"
+                />
+              </CodeBlock.Header>
+              <CodeBlock.Code
+                code={selectedIssue.normalized_stack || "(无堆栈信息)"}
+                language={selectedIssue.normalized_stack ? "javascript" : "plaintext"}
+              />
+            </CodeBlock>
+
+            <div>
+              <div className="mb-2 text-xs font-medium text-muted">近期上报样本（{issueEvents.length}）</div>
+              <Surface variant="default" className="rounded-xl p-4 ring-1 ring-border/70">
+                {issueEvents.length > 0 ? (
+                  <Timeline size="sm" density="compact" aria-label="错误上报时间线">
+                    {issueEvents.slice(0, 6).map((ev, idx) => (
+                      <Timeline.Item key={ev.id} status={idx === 0 ? "danger" : "muted"}>
+                        <Timeline.Marker>
+                          <span className="h-1.5 w-1.5 rounded-full bg-current" />
+                        </Timeline.Marker>
+                        <Timeline.Content>
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="truncate font-mono text-foreground">{ev.url_path}</span>
+                            <span className="text-muted tabular-nums">
+                              {[ev.browser, ev.os, ev.release].filter(Boolean).join(" · ")} ·{" "}
+                              {formatDateTime(ev.occurred_at)}
+                            </span>
+                          </div>
+                        </Timeline.Content>
+                      </Timeline.Item>
+                    ))}
+                  </Timeline>
+                ) : (
+                  <EmptyState className="py-6 text-center text-xs text-muted">暂无近期错误上报明细</EmptyState>
+                )}
+              </Surface>
+            </div>
+          </Card.Content>
+        </>
+      ) : (
+        <Card.Content>
+          <EmptyState className="flex min-h-[260px] items-center justify-center text-xs text-muted">
+            选择左侧错误问题查看堆栈与影响范围
+          </EmptyState>
+        </Card.Content>
+      )}
+    </Card>
+  );
+
   return (
     <div className="flex flex-col gap-6">
       <div>
@@ -534,66 +804,24 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
         {/* 1. 会话录屏 */}
         <Tabs.Panel id="replay" className="pt-5">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            <Card className="overflow-hidden p-0">
-              <Card.Header className="flex flex-row items-center justify-between border-b border-border/70 px-4 py-3">
-                <Card.Title className="text-sm">录屏会话</Card.Title>
-                <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedReplay()}>
-                  {busy && <Spinner size="sm" color="current" />}
-                  <span>载入样本</span>
-                </Button>
-              </Card.Header>
-              <Card.Content className="flex flex-col gap-1 p-2.5">
-                {sessions.map((s) => {
-                  const active = s.session_id === selectedSessionId;
-                  return (
-                    <Button
-                      key={s.session_id}
-                      fullWidth
-                      variant={active ? "secondary" : "ghost"}
-                      onPress={() => setSelectedSessionId(s.session_id)}
-                      className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="truncate font-medium text-foreground">{s.entry_url}</span>
-                        <span className="shrink-0 text-[11px] text-muted tabular-nums">{s.chunk_count} 分片</span>
-                      </div>
-                      <span className="font-mono text-[11px] text-muted tabular-nums">
-                        {s.session_id.slice(0, 8)} · {formatExactNumber(s.event_count)} 事件 ·{" "}
-                        {formatBytes(s.total_bytes)}
-                      </span>
-                    </Button>
-                  );
-                })}
-                {sessions.length === 0 && (
-                  <EmptyState className="py-12 text-center text-xs text-muted">暂无录屏会话</EmptyState>
-                )}
-              </Card.Content>
-            </Card>
-
-            <Card className="lg:col-span-2">
-              <Card.Header>
-                <Card.Title className="text-sm">会话回放播放器</Card.Title>
-                <Card.Description>
-                  已启用隔离沙箱渲染与脚本净化保护{sanitizeStats ? ` · ${chunkCountLoaded} 个分片已加载` : ""}
-                </Card.Description>
-              </Card.Header>
-              <Card.Content>
-                {sanitizedEvents.length >= 2 ? (
-                  <Surface
-                    variant="secondary"
-                    className="flex min-h-[390px] w-full items-center justify-center overflow-x-auto rounded-xl p-3"
-                  >
-                    <div ref={playerHostRef} className="w-full" />
-                  </Surface>
-                ) : (
-                  <EmptyState className="flex min-h-[300px] items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted">
-                    选择左侧录屏会话以启动回放
-                  </EmptyState>
-                )}
-              </Card.Content>
-            </Card>
-          </div>
+          {isDesktop ? (
+            <div className="h-[540px]">
+              <Resizable autoSaveId="umami-experience-replay-split" orientation="horizontal">
+                <Resizable.Panel id="replay-list" defaultSize={32} minSize={22} maxSize={48} className="pr-2.5">
+                  {replayListCard}
+                </Resizable.Panel>
+                <Resizable.Handle type="drag" aria-label="拖拽调整录屏列表与播放器宽度" />
+                <Resizable.Panel id="replay-player" defaultSize={68} minSize={52} className="pl-2.5">
+                  {replayPlayerCard}
+                </Resizable.Panel>
+              </Resizable>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-5">
+              {replayListCard}
+              {replayPlayerCard}
+            </div>
+          )}
         </Tabs.Panel>
 
         {/* 2. 点击热图 */}
@@ -673,199 +901,24 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
         {/* 3. 错误监控 */}
         <Tabs.Panel id="errors" className="pt-5">
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-            <Card className="overflow-hidden p-0">
-              <Card.Header className="flex flex-col gap-3 border-b border-border/70 p-4">
-                <div className="flex items-center justify-between">
-                  <Card.Title className="text-sm">错误聚合</Card.Title>
-                  <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedErrors()}>
-                    {busy && <Spinner size="sm" color="current" />}
-                    <span>载入样本</span>
-                  </Button>
-                </div>
-                <ToggleButtonGroup
-                  fullWidth
-                  size="sm"
-                  selectionMode="single"
-                  disallowEmptySelection
-                  selectedKeys={new Set([issueFilter])}
-                  onSelectionChange={(keys) => {
-                    const first = [...keys][0];
-                    if (first) setIssueFilter(String(first) as "all" | "open" | "resolved" | "ignored");
-                  }}
-                >
-                  {(["all", "open", "resolved", "ignored"] as const).map((st) => (
-                    <ToggleButton key={st} id={st}>
-                      {st === "all" ? "全部" : issueStatusLabel(st)}
-                    </ToggleButton>
-                  ))}
-                </ToggleButtonGroup>
-              </Card.Header>
-              <Card.Content className="flex flex-col gap-1 p-2.5">
-                {issues.map((issue) => {
-                  const active = issue.id === selectedIssueId;
-                  return (
-                    <Button
-                      key={issue.id}
-                      fullWidth
-                      variant={active ? "secondary" : "ghost"}
-                      onPress={() => setSelectedIssueId(issue.id)}
-                      className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-semibold text-foreground">{issue.name}</span>
-                        <Chip color={issueStatusColor(issue.status)} variant="soft" size="sm">
-                          <Chip.Label>{issueStatusLabel(issue.status)}</Chip.Label>
-                        </Chip>
-                      </div>
-                      <span className="line-clamp-2 text-[11px] font-normal text-muted">{issue.message}</span>
-                      <div className="flex items-center justify-between text-[11px] font-normal text-muted tabular-nums">
-                        <span className="truncate">{issue.last_url_path}</span>
-                        <span>{issue.occurrences} 次</span>
-                      </div>
-                    </Button>
-                  );
-                })}
-                {issues.length === 0 && (
-                  <EmptyState className="py-12 text-center text-xs text-muted">暂无错误记录</EmptyState>
-                )}
-              </Card.Content>
-            </Card>
-
-            <Card className="lg:col-span-2">
-              {selectedIssue ? (
-                <>
-                  <Card.Header className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <Card.Title className="font-mono text-sm">{selectedIssue.name}</Card.Title>
-                      <Card.Description>{selectedIssue.message}</Card.Description>
-                    </div>
-                    <div className="flex items-center gap-1.5">
-                      {selectedIssue.status !== "resolved" && (
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          isDisabled={busy}
-                          onPress={() => void handleUpdateIssueStatus(selectedIssue.id, "resolved")}
-                        >
-                          标记解决
-                        </Button>
-                      )}
-                      {selectedIssue.status !== "ignored" && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          isDisabled={busy}
-                          onPress={() => void handleUpdateIssueStatus(selectedIssue.id, "ignored")}
-                        >
-                          忽略
-                        </Button>
-                      )}
-                      {selectedIssue.status !== "open" && (
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          isDisabled={busy}
-                          onPress={() => void handleUpdateIssueStatus(selectedIssue.id, "open")}
-                        >
-                          重新打开
-                        </Button>
-                      )}
-                    </div>
-                  </Card.Header>
-
-                  <Card.Content className="flex flex-col gap-4">
-                    <KPIGroup aria-label="错误影响指标">
-                      <KPI>
-                        <KPI.Header>
-                          <KPI.Title>发生次数</KPI.Title>
-                        </KPI.Header>
-                        <KPI.Content>
-                          <KPI.Value value={selectedIssue.occurrences} className="tabular-nums">
-                            {() => formatExactNumber(selectedIssue.occurrences)}
-                          </KPI.Value>
-                        </KPI.Content>
-                      </KPI>
-                      <KPIGroup.Separator />
-                      <KPI>
-                        <KPI.Header>
-                          <KPI.Title>影响会话</KPI.Title>
-                        </KPI.Header>
-                        <KPI.Content>
-                          <KPI.Value value={selectedIssue.affected_sessions} className="tabular-nums">
-                            {() => formatExactNumber(selectedIssue.affected_sessions)}
-                          </KPI.Value>
-                        </KPI.Content>
-                      </KPI>
-                      <KPIGroup.Separator />
-                      <KPI>
-                        <KPI.Header>
-                          <KPI.Title>最近版本</KPI.Title>
-                        </KPI.Header>
-                        <KPI.Content>
-                          <KPI.Value value={0}>
-                            {() => (
-                              <span className="block truncate font-mono text-sm font-semibold leading-snug">
-                                {selectedIssue.last_release || "—"}
-                              </span>
-                            )}
-                          </KPI.Value>
-                        </KPI.Content>
-                      </KPI>
-                    </KPIGroup>
-
-                    <CodeBlock className="my-0">
-                      <CodeBlock.Header>
-                        <span className="text-xs font-medium text-muted">归一化堆栈</span>
-                        <CodeBlock.CopyButton
-                          code={selectedIssue.normalized_stack || "(无堆栈信息)"}
-                          aria-label="复制归一化堆栈"
-                        />
-                      </CodeBlock.Header>
-                      <CodeBlock.Code
-                        code={selectedIssue.normalized_stack || "(无堆栈信息)"}
-                        language={selectedIssue.normalized_stack ? "javascript" : "plaintext"}
-                      />
-                    </CodeBlock>
-
-                    <div>
-                      <div className="mb-2 text-xs font-medium text-muted">近期上报样本（{issueEvents.length}）</div>
-                      <Surface variant="default" className="rounded-xl p-4 ring-1 ring-border/70">
-                        {issueEvents.length > 0 ? (
-                          <Timeline size="sm" density="compact" aria-label="错误上报时间线">
-                            {issueEvents.slice(0, 6).map((ev, idx) => (
-                              <Timeline.Item key={ev.id} status={idx === 0 ? "danger" : "muted"}>
-                                <Timeline.Marker>
-                                  <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                                </Timeline.Marker>
-                                <Timeline.Content>
-                                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                                    <span className="truncate font-mono text-foreground">{ev.url_path}</span>
-                                    <span className="text-muted tabular-nums">
-                                      {[ev.browser, ev.os, ev.release].filter(Boolean).join(" · ")} ·{" "}
-                                      {formatDateTime(ev.occurred_at)}
-                                    </span>
-                                  </div>
-                                </Timeline.Content>
-                              </Timeline.Item>
-                            ))}
-                          </Timeline>
-                        ) : (
-                          <EmptyState className="py-6 text-center text-xs text-muted">暂无近期错误上报明细</EmptyState>
-                        )}
-                      </Surface>
-                    </div>
-                  </Card.Content>
-                </>
-              ) : (
-                <Card.Content>
-                  <EmptyState className="flex min-h-[260px] items-center justify-center text-xs text-muted">
-                    选择左侧错误问题查看堆栈与影响范围
-                  </EmptyState>
-                </Card.Content>
-              )}
-            </Card>
-          </div>
+          {isDesktop ? (
+            <div className="h-[600px]">
+              <Resizable autoSaveId="umami-experience-errors-split" orientation="horizontal">
+                <Resizable.Panel id="error-list" defaultSize={34} minSize={24} maxSize={50} className="pr-2.5">
+                  {errorListCard}
+                </Resizable.Panel>
+                <Resizable.Handle type="drag" aria-label="拖拽调整错误列表与堆栈详情宽度" />
+                <Resizable.Panel id="error-detail" defaultSize={66} minSize={50} className="pl-2.5">
+                  {errorDetailCard}
+                </Resizable.Panel>
+              </Resizable>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-5">
+              {errorListCard}
+              {errorDetailCard}
+            </div>
+          )}
         </Tabs.Panel>
 
         {/* 4. 性能指标 */}

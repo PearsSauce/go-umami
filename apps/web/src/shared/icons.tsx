@@ -244,3 +244,12 @@ export function UserShieldIcon({ className = "h-4 w-4", ...props }: IconProps) {
     </svg>
   );
 }
+
+export function SearchIcon({ className = "h-4 w-4", ...props }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true" {...props}>
+      <circle cx="11" cy="11" r="7.5" />
+      <path d="m20 20-3.8-3.8" />
+    </svg>
+  );
+}

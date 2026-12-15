@@ -467,6 +467,8 @@ export function App() {
         username={session.username}
         userRole={session.role}
         dark={dark}
+        datePreset={datePreset}
+        onDatePresetChange={setDatePreset}
         onToggleDark={() => setDark((d) => !d)}
         onLogout={() => void handleLogout()}
         onNavigate={navigate}

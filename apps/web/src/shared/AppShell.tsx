@@ -1,7 +1,10 @@
-import { Avatar, Button, Drawer, ListBox, Select, Tooltip } from "@heroui/react";
-import { useState, type ReactNode } from "react";
+import { Command } from "@heroui-pro/react/command";
+import { Sidebar, useSidebar } from "@heroui-pro/react/sidebar";
+import { Avatar, Button, Kbd, ListBox, Select, Tooltip } from "@heroui/react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 
 import type { SystemRole, WebsiteItem } from "./apiClient";
+import { DATE_RANGE_OPTIONS, type DateRangePreset } from "./dateRange";
 import {
   ActivityIcon,
   BoardIcon,
@@ -13,11 +16,11 @@ import {
   GlobeIcon,
   LinkIcon,
   LogoutIcon,
-  MenuIcon,
   MonitorPlayIcon,
   MoonIcon,
   PixelIcon,
   ReportIcon,
+  SearchIcon,
   SettingsIcon,
   SunIcon,
   UmamiLogoIcon,
@@ -48,6 +51,8 @@ export interface AppShellProps {
   username: string;
   userRole: SystemRole;
   dark: boolean;
+  datePreset?: DateRangePreset;
+  onDatePresetChange?: (preset: DateRangePreset) => void;
   onToggleDark: () => void;
   onLogout: () => void;
   onNavigate: (next: AppRoute) => void;
@@ -81,266 +86,459 @@ const WEBSITE_NAV: { id: WebsiteSubTab; label: string; icon: typeof ChartBarIcon
   { id: "settings", label: "网站设置", icon: SettingsIcon },
 ];
 
-export function AppShell({
+interface AppShellInnerProps extends AppShellProps {
+  commandOpen: boolean;
+  onCommandOpenChange: (open: boolean) => void;
+}
+
+function AppShellInner({
   route,
   websites,
   username,
   userRole,
   dark,
+  datePreset,
+  onDatePresetChange,
   onToggleDark,
   onLogout,
   onNavigate,
+  commandOpen,
+  onCommandOpenChange,
   children,
-}: AppShellProps) {
-  const [mobileOpen, setMobileOpen] = useState(false);
+}: AppShellInnerProps) {
+  const { isOpen, isMobile, toggleSidebar, setMobileOpen } = useSidebar();
+  const [cmdQuery, setCmdQuery] = useState("");
 
+  const expanded = isMobile || isOpen;
   const inWebsite = route.section === "websites" && Boolean(route.websiteId);
   const activeWebsite = websites.find((w) => w.ID === route.websiteId) ?? null;
+  const fallbackWebsite = activeWebsite ?? websites[0] ?? null;
   const visibleGlobalNav = GLOBAL_NAV.filter((item) => !item.adminOnly || userRole === "admin");
 
-  const go = (next: AppRoute) => {
-    setMobileOpen(false);
-    onNavigate(next);
-  };
+  const go = useCallback(
+    (next: AppRoute) => {
+      setMobileOpen(false);
+      onNavigate(next);
+    },
+    [onNavigate, setMobileOpen],
+  );
 
-  const renderSidebarContent = () => (
-    <div className="flex h-full flex-col justify-between bg-background">
-      <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex h-16 items-center px-3">
+  const handleCommandOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) {
+        setCmdQuery("");
+      }
+      onCommandOpenChange(nextOpen);
+    },
+    [onCommandOpenChange],
+  );
+
+  const handleCommandAction = useCallback(
+    (rawKey: string) => {
+      handleCommandOpenChange(false);
+
+      if (rawKey.startsWith("site:")) {
+        const siteId = rawKey.slice("site:".length);
+        go({ section: "websites", websiteId: siteId, websiteTab: "overview" });
+        return;
+      }
+
+      if (rawKey.startsWith("tab:")) {
+        const tab = rawKey.slice("tab:".length) as WebsiteSubTab;
+        if (fallbackWebsite) {
+          go({ section: "websites", websiteId: fallbackWebsite.ID, websiteTab: tab });
+        }
+        return;
+      }
+
+      if (rawKey.startsWith("global:")) {
+        const section = rawKey.slice("global:".length) as GlobalSection;
+        go({ section });
+        return;
+      }
+
+      if (rawKey.startsWith("range:")) {
+        const preset = rawKey.slice("range:".length) as DateRangePreset;
+        onDatePresetChange?.(preset);
+        return;
+      }
+
+      if (rawKey === "action:theme") {
+        onToggleDark();
+        return;
+      }
+
+      if (rawKey === "action:sidebar") {
+        toggleSidebar();
+        return;
+      }
+
+      if (rawKey === "action:logout") {
+        onLogout();
+      }
+    },
+    [fallbackWebsite, go, handleCommandOpenChange, onDatePresetChange, onLogout, onToggleDark, toggleSidebar],
+  );
+
+  const renderNavigationBody = () => (
+    <>
+      <Sidebar.Header>
+        <div className="flex w-full items-center justify-between gap-1">
           <Button
             variant="ghost"
             onPress={() => go({ section: "websites" })}
-            className="h-10 gap-2.5 px-2 text-foreground"
+            aria-label="返回网站列表"
+            className={`h-9 text-foreground ${expanded ? "gap-2 px-1.5" : "w-9 min-w-0 justify-center p-0"}`}
           >
-            <UmamiLogoIcon className="h-6 w-6" />
-            <span className="text-[18px] font-bold tracking-tight">umami</span>
+            <UmamiLogoIcon className="h-5 w-5 shrink-0" />
+            <span data-sidebar="label" className="text-[17px] font-bold tracking-tight">
+              umami
+            </span>
           </Button>
+          {expanded && !isMobile && (
+            <Tooltip delay={0}>
+              <Sidebar.Trigger aria-label="折叠侧边栏 (⌘B)" />
+              <Tooltip.Content>
+                <p>折叠侧边栏 (⌘B)</p>
+              </Tooltip.Content>
+            </Tooltip>
+          )}
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-3 py-1" aria-label="主导航">
-          {inWebsite && activeWebsite ? (
-            <div className="flex flex-col gap-5">
-              <div className="flex flex-col gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onPress={() => go({ section: "websites" })}
-                  className="h-8 justify-start gap-1.5 px-2 text-xs font-medium text-muted"
-                >
-                  <ChevronLeftIcon className="h-3.5 w-3.5" />
-                  <span>所有网站</span>
-                </Button>
+        {expanded ? (
+          <Button
+            fullWidth
+            size="sm"
+            variant="secondary"
+            onPress={() => handleCommandOpenChange(true)}
+            aria-label="打开快捷命令面板 (⌘K)"
+            className="h-8 justify-between px-2.5 text-xs font-normal text-muted"
+          >
+            <span className="inline-flex items-center gap-2">
+              <SearchIcon className="h-3.5 w-3.5 shrink-0" />
+              <span>快速跳转...</span>
+            </span>
+            <Kbd>
+              <Kbd.Abbr keyValue="command" />
+              <Kbd.Content>K</Kbd.Content>
+            </Kbd>
+          </Button>
+        ) : (
+          <div className="flex flex-col items-center gap-1">
+            <Tooltip delay={0}>
+              <Sidebar.Trigger aria-label="展开侧边栏 (⌘B)" />
+              <Tooltip.Content placement="right">
+                <p>展开侧边栏 (⌘B)</p>
+              </Tooltip.Content>
+            </Tooltip>
+            <Tooltip delay={0}>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                onPress={() => handleCommandOpenChange(true)}
+                aria-label="打开快捷命令面板 (⌘K)"
+              >
+                <SearchIcon className="h-4 w-4" />
+              </Button>
+              <Tooltip.Content placement="right">
+                <p>快捷命令面板 (⌘K)</p>
+              </Tooltip.Content>
+            </Tooltip>
+          </div>
+        )}
+      </Sidebar.Header>
 
-                <Select
-                  aria-label="切换网站"
-                  fullWidth
-                  variant="secondary"
-                  value={activeWebsite.ID}
-                  onChange={(k) => {
-                    if (k != null) {
-                      go({
-                        section: "websites",
-                        websiteId: String(k),
-                        websiteTab: route.websiteTab ?? "overview",
-                      });
-                    }
-                  }}
+      <Sidebar.Content>
+        {inWebsite && activeWebsite ? (
+          <>
+            <Sidebar.Group>
+              <Sidebar.Menu aria-label="返回站点列表">
+                <Sidebar.MenuItem
+                  id="back-websites"
+                  textValue="所有网站"
+                  tooltip="所有网站"
+                  onAction={() => go({ section: "websites" })}
                 >
-                  <Select.Trigger>
-                    <Select.Value />
-                    <Select.Indicator />
-                  </Select.Trigger>
-                  <Select.Popover>
-                    <ListBox>
-                      {websites.map((w) => (
-                        <ListBox.Item key={w.ID} id={w.ID} textValue={w.Name}>
-                          {w.Name}
-                          <ListBox.ItemIndicator />
-                        </ListBox.Item>
-                      ))}
-                    </ListBox>
-                  </Select.Popover>
-                </Select>
-              </div>
+                  <Sidebar.MenuIcon>
+                    <ChevronLeftIcon className="h-4 w-4" />
+                  </Sidebar.MenuIcon>
+                  <Sidebar.MenuLabel>所有网站</Sidebar.MenuLabel>
+                </Sidebar.MenuItem>
+              </Sidebar.Menu>
 
-              <div className="flex flex-col gap-1">
+              {expanded && (
+                <div className="px-1 pt-1">
+                  <Select
+                    aria-label="切换网站"
+                    fullWidth
+                    variant="secondary"
+                    value={activeWebsite.ID}
+                    onChange={(k) => {
+                      if (k != null) {
+                        go({
+                          section: "websites",
+                          websiteId: String(k),
+                          websiteTab: route.websiteTab ?? "overview",
+                        });
+                      }
+                    }}
+                  >
+                    <Select.Trigger>
+                      <Select.Value />
+                      <Select.Indicator />
+                    </Select.Trigger>
+                    <Select.Popover>
+                      <ListBox>
+                        {websites.map((w) => (
+                          <ListBox.Item key={w.ID} id={w.ID} textValue={w.Name}>
+                            {w.Name}
+                            <ListBox.ItemIndicator />
+                          </ListBox.Item>
+                        ))}
+                      </ListBox>
+                    </Select.Popover>
+                  </Select>
+                </div>
+              )}
+            </Sidebar.Group>
+
+            <Sidebar.Group>
+              <Sidebar.GroupLabel>站点分析</Sidebar.GroupLabel>
+              <Sidebar.Menu aria-label="站点分析导航">
                 {WEBSITE_NAV.map((item) => {
                   const Icon = item.icon;
                   const active = (route.websiteTab ?? "overview") === item.id;
                   return (
-                    <Button
+                    <Sidebar.MenuItem
                       key={item.id}
-                      fullWidth
-                      size="sm"
-                      variant={active ? "secondary" : "ghost"}
-                      onPress={() =>
+                      id={`site-nav-${item.id}`}
+                      textValue={item.label}
+                      tooltip={item.label}
+                      isCurrent={active}
+                      onAction={() =>
                         go({
                           section: "websites",
                           websiteId: activeWebsite.ID,
                           websiteTab: item.id,
                         })
                       }
-                      className={`h-9 justify-start gap-2.5 px-3 text-[13.5px] ${
-                        active ? "font-medium text-foreground" : "font-normal text-muted"
-                      }`}
                     >
-                      <Icon className={`h-4 w-4 shrink-0 ${active ? "text-accent" : "text-muted"}`} />
-                      <span>{item.label}</span>
-                    </Button>
+                      <Sidebar.MenuIcon>
+                        <Icon className={active ? "text-accent" : undefined} />
+                      </Sidebar.MenuIcon>
+                      <Sidebar.MenuLabel>{item.label}</Sidebar.MenuLabel>
+                    </Sidebar.MenuItem>
                   );
                 })}
-              </div>
+              </Sidebar.Menu>
+            </Sidebar.Group>
 
-              <div className="flex flex-col gap-1 pt-2">
-                <div className="px-3 pb-1 text-[11px] font-medium text-muted">工作区</div>
+            <Sidebar.Separator />
+
+            <Sidebar.Group>
+              <Sidebar.GroupLabel>工作区</Sidebar.GroupLabel>
+              <Sidebar.Menu aria-label="工作区导航">
                 {visibleGlobalNav
                   .filter((g) => g.id !== "websites")
                   .map((item) => {
                     const Icon = item.icon;
                     return (
-                      <Button
+                      <Sidebar.MenuItem
                         key={item.id}
-                        fullWidth
-                        size="sm"
-                        variant="ghost"
-                        onPress={() => go({ section: item.id })}
-                        className="h-8 justify-start gap-2.5 px-3 text-[13px] font-normal text-muted"
+                        id={`ws-nav-${item.id}`}
+                        textValue={item.label}
+                        tooltip={item.label}
+                        onAction={() => go({ section: item.id })}
                       >
-                        <Icon className="h-3.5 w-3.5 shrink-0" />
-                        <span>{item.label}</span>
-                      </Button>
+                        <Sidebar.MenuIcon>
+                          <Icon />
+                        </Sidebar.MenuIcon>
+                        <Sidebar.MenuLabel>{item.label}</Sidebar.MenuLabel>
+                      </Sidebar.MenuItem>
                     );
                   })}
-              </div>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-6">
-              <div className="flex flex-col gap-1">
+              </Sidebar.Menu>
+            </Sidebar.Group>
+          </>
+        ) : (
+          <>
+            <Sidebar.Group>
+              <Sidebar.GroupLabel>工作区</Sidebar.GroupLabel>
+              <Sidebar.Menu aria-label="主导航">
                 {visibleGlobalNav.map((item) => {
                   const Icon = item.icon;
                   const active = route.section === item.id;
                   return (
-                    <Button
+                    <Sidebar.MenuItem
                       key={item.id}
-                      fullWidth
-                      size="sm"
-                      variant={active ? "secondary" : "ghost"}
-                      onPress={() => go({ section: item.id })}
-                      className={`h-9 justify-start gap-2.5 px-3 text-[13.5px] ${
-                        active ? "font-medium text-foreground" : "font-normal text-muted"
-                      }`}
+                      id={`global-nav-${item.id}`}
+                      textValue={item.label}
+                      tooltip={item.label}
+                      isCurrent={active}
+                      onAction={() => go({ section: item.id })}
                     >
-                      <Icon className={`h-4 w-4 shrink-0 ${active ? "text-accent" : "text-muted"}`} />
-                      <span>{item.label}</span>
-                    </Button>
+                      <Sidebar.MenuIcon>
+                        <Icon className={active ? "text-accent" : undefined} />
+                      </Sidebar.MenuIcon>
+                      <Sidebar.MenuLabel>{item.label}</Sidebar.MenuLabel>
+                    </Sidebar.MenuItem>
                   );
                 })}
+              </Sidebar.Menu>
+            </Sidebar.Group>
+
+            {websites.length > 0 && (
+              <>
+                <Sidebar.Separator />
+                <Sidebar.Group>
+                  <Sidebar.GroupLabel>快捷访问</Sidebar.GroupLabel>
+                  <Sidebar.Menu aria-label="站点快捷访问">
+                    {websites.slice(0, 6).map((site) => (
+                      <Sidebar.MenuItem
+                        key={site.ID}
+                        id={`quick-site-${site.ID}`}
+                        textValue={site.Name}
+                        tooltip={site.Name}
+                        onAction={() =>
+                          go({
+                            section: "websites",
+                            websiteId: site.ID,
+                            websiteTab: "overview",
+                          })
+                        }
+                      >
+                        <Sidebar.MenuIcon>
+                          <span className="h-2 w-2 rounded-full bg-accent" />
+                        </Sidebar.MenuIcon>
+                        <Sidebar.MenuLabel>{site.Name}</Sidebar.MenuLabel>
+                      </Sidebar.MenuItem>
+                    ))}
+                  </Sidebar.Menu>
+                </Sidebar.Group>
+              </>
+            )}
+          </>
+        )}
+      </Sidebar.Content>
+
+      <Sidebar.Footer>
+        {expanded ? (
+          <div className="flex items-center justify-between gap-1.5">
+            <Button
+              variant="ghost"
+              onPress={() => go({ section: "settings" })}
+              className="h-auto min-w-0 flex-1 justify-start gap-2.5 px-1.5 py-1 text-left"
+            >
+              <Avatar size="sm" color="accent" variant="soft">
+                <Avatar.Fallback>{username.slice(0, 1).toUpperCase() || "U"}</Avatar.Fallback>
+              </Avatar>
+              <div className="min-w-0">
+                <div className="truncate text-[13px] font-medium leading-tight text-foreground">{username}</div>
+                <div className="truncate text-[11px] leading-tight text-muted">{ROLE_DISPLAY[userRole]}</div>
               </div>
+            </Button>
 
-              {websites.length > 0 && (
-                <div className="flex flex-col gap-1">
-                  <div className="px-3 pb-1 text-[11px] font-medium text-muted">快捷访问</div>
-                  {websites.slice(0, 6).map((site) => (
-                    <Button
-                      key={site.ID}
-                      fullWidth
-                      size="sm"
-                      variant="ghost"
-                      onPress={() =>
-                        go({
-                          section: "websites",
-                          websiteId: site.ID,
-                          websiteTab: "overview",
-                        })
-                      }
-                      className="h-8 justify-start gap-2.5 px-3 text-[13px] font-normal text-muted"
-                    >
-                      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" />
-                      <span className="truncate">{site.Name}</span>
-                    </Button>
-                  ))}
-                </div>
-              )}
+            <div className="flex items-center gap-0.5">
+              <Tooltip delay={0}>
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  onPress={onToggleDark}
+                  aria-label={dark ? "切换浅色主题" : "切换深色主题"}
+                >
+                  {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
+                </Button>
+                <Tooltip.Content>
+                  <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
+                </Tooltip.Content>
+              </Tooltip>
+
+              <Tooltip delay={0}>
+                <Button isIconOnly size="sm" variant="ghost" onPress={onLogout} aria-label="退出登录">
+                  <LogoutIcon className="h-4 w-4" />
+                </Button>
+                <Tooltip.Content>
+                  <p>退出登录</p>
+                </Tooltip.Content>
+              </Tooltip>
             </div>
-          )}
-        </nav>
-      </div>
-
-      <div className="flex items-center justify-between gap-1.5 px-3 py-3.5">
-        <Button
-          variant="ghost"
-          onPress={() => go({ section: "settings" })}
-          className="h-auto min-w-0 flex-1 justify-start gap-2.5 px-2 py-1.5 text-left"
-        >
-          <Avatar size="sm" color="accent" variant="soft">
-            <Avatar.Fallback>{username.slice(0, 1).toUpperCase() || "U"}</Avatar.Fallback>
-          </Avatar>
-          <div className="min-w-0">
-            <div className="truncate text-[13px] font-medium leading-tight text-foreground">{username}</div>
-            <div className="truncate text-[11px] leading-tight text-muted">{ROLE_DISPLAY[userRole]}</div>
           </div>
-        </Button>
-
-        <div className="flex items-center gap-0.5">
-          <Tooltip delay={0}>
-            <Button
-              isIconOnly
-              size="sm"
-              variant="ghost"
-              onPress={onToggleDark}
-              aria-label={dark ? "切换浅色主题" : "切换深色主题"}
-            >
-              {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
-            </Button>
-            <Tooltip.Content>
-              <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
-            </Tooltip.Content>
-          </Tooltip>
-
-          <Tooltip delay={0}>
-            <Button
-              isIconOnly
-              size="sm"
-              variant="ghost"
-              onPress={onLogout}
-              aria-label="退出登录"
-            >
-              <LogoutIcon className="h-4 w-4" />
-            </Button>
-            <Tooltip.Content>
-              <p>退出登录</p>
-            </Tooltip.Content>
-          </Tooltip>
-        </div>
-      </div>
-    </div>
+        ) : (
+          <div className="flex flex-col items-center gap-1.5">
+            <Tooltip delay={0}>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                onPress={() => go({ section: "settings" })}
+                aria-label="个人设置"
+              >
+                <Avatar size="sm" color="accent" variant="soft">
+                  <Avatar.Fallback>{username.slice(0, 1).toUpperCase() || "U"}</Avatar.Fallback>
+                </Avatar>
+              </Button>
+              <Tooltip.Content placement="right">
+                <p>
+                  {username} ({ROLE_DISPLAY[userRole]})
+                </p>
+              </Tooltip.Content>
+            </Tooltip>
+            <Tooltip delay={0}>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                onPress={onToggleDark}
+                aria-label={dark ? "切换浅色主题" : "切换深色主题"}
+              >
+                {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
+              </Button>
+              <Tooltip.Content placement="right">
+                <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
+              </Tooltip.Content>
+            </Tooltip>
+            <Tooltip delay={0}>
+              <Button isIconOnly size="sm" variant="ghost" onPress={onLogout} aria-label="退出登录">
+                <LogoutIcon className="h-4 w-4" />
+              </Button>
+              <Tooltip.Content placement="right">
+                <p>退出登录</p>
+              </Tooltip.Content>
+            </Tooltip>
+          </div>
+        )}
+      </Sidebar.Footer>
+    </>
   );
 
   return (
-    <div className="flex min-h-screen w-full bg-background text-foreground">
-      <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 border-r border-border/70 lg:block">
-        {renderSidebarContent()}
-      </aside>
+    <>
+      <Sidebar>
+        {renderNavigationBody()}
+        <Sidebar.Rail aria-label="切换侧边栏宽度" />
+      </Sidebar>
 
-      <Drawer.Backdrop isOpen={mobileOpen} onOpenChange={setMobileOpen}>
-        <Drawer.Content placement="left" className="w-[264px] max-w-[85vw] p-0">
-          <Drawer.Dialog aria-label="导航菜单" className="h-full p-0">
-            <Drawer.CloseTrigger className="right-3 top-3" />
-            <Drawer.Body className="h-full p-0">{renderSidebarContent()}</Drawer.Body>
-          </Drawer.Dialog>
-        </Drawer.Content>
-      </Drawer.Backdrop>
+      <Sidebar.Mobile aria-label="移动端导航菜单">{renderNavigationBody()}</Sidebar.Mobile>
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border/70 bg-background/90 px-4 backdrop-blur-sm lg:hidden">
-          <Button isIconOnly size="sm" variant="ghost" aria-label="打开导航菜单" onPress={() => setMobileOpen(true)}>
-            <MenuIcon className="h-5 w-5" />
-          </Button>
+      <Sidebar.Main className="bg-background text-foreground">
+        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border/70 bg-background/90 px-4 backdrop-blur-sm md:hidden">
+          <Sidebar.Trigger aria-label="打开导航菜单" />
           <div className="flex items-center gap-2 font-bold tracking-tight">
             <UmamiLogoIcon className="h-5 w-5" />
             <span>umami</span>
           </div>
-          <Tooltip delay={0}>
+          <div className="flex items-center gap-1">
+            <Button
+              isIconOnly
+              size="sm"
+              variant="ghost"
+              aria-label="打开快捷命令面板"
+              onPress={() => handleCommandOpenChange(true)}
+            >
+              <SearchIcon className="h-4 w-4" />
+            </Button>
             <Button
               isIconOnly
               size="sm"
@@ -350,14 +548,161 @@ export function AppShell({
             >
               {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
             </Button>
-            <Tooltip.Content>
-              <p>{dark ? "切换浅色主题" : "切换深色主题"}</p>
-            </Tooltip.Content>
-          </Tooltip>
+          </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1280px] flex-1 px-5 py-8 sm:px-8">{children}</main>
-      </div>
-    </div>
+        <div className="mx-auto w-full max-w-[1280px] flex-1 px-5 py-8 sm:px-8">{children}</div>
+      </Sidebar.Main>
+
+      <Command>
+        <Command.Backdrop isOpen={commandOpen} onOpenChange={handleCommandOpenChange} variant="blur">
+          <Command.Container size="md">
+            <Command.Dialog
+              aria-label="快捷命令面板"
+              inputValue={cmdQuery}
+              onInputChange={setCmdQuery}
+            >
+              <Command.InputGroup>
+                <Command.InputGroup.Prefix>
+                  <SearchIcon className="h-4 w-4" />
+                </Command.InputGroup.Prefix>
+                <Command.InputGroup.Input placeholder="搜索网站、页面、时间范围或快捷操作..." />
+                <Command.InputGroup.ClearButton />
+              </Command.InputGroup>
+
+              <Command.List
+                onAction={(key) => handleCommandAction(String(key))}
+                renderEmptyState={() => "未找到匹配的命令或网站"}
+              >
+                {websites.length > 0 && (
+                  <Command.Group heading="网站">
+                    {websites.map((site) => (
+                      <Command.Item
+                        key={`site:${site.ID}`}
+                        id={`site:${site.ID}`}
+                        textValue={`${site.Name} ${site.Domain} 网站`}
+                      >
+                        <GlobeIcon className="h-4 w-4" />
+                        <span className="truncate">{site.Name}</span>
+                        <span className="ml-auto truncate text-xs text-muted">{site.Domain}</span>
+                      </Command.Item>
+                    ))}
+                  </Command.Group>
+                )}
+
+                {fallbackWebsite && (
+                  <>
+                    <Command.Separator />
+                    <Command.Group heading={`站点视图 · ${fallbackWebsite.Name}`}>
+                      {WEBSITE_NAV.map((tab) => {
+                        const Icon = tab.icon;
+                        return (
+                          <Command.Item
+                            key={`tab:${tab.id}`}
+                            id={`tab:${tab.id}`}
+                            textValue={`${tab.label} ${fallbackWebsite.Name} ${tab.id}`}
+                          >
+                            <Icon className="h-4 w-4" />
+                            <span>{tab.label}</span>
+                            <span className="ml-auto text-xs text-muted">{fallbackWebsite.Name}</span>
+                          </Command.Item>
+                        );
+                      })}
+                    </Command.Group>
+                  </>
+                )}
+
+                <Command.Separator />
+                <Command.Group heading="工作区导航">
+                  {visibleGlobalNav.map((nav) => {
+                    const Icon = nav.icon;
+                    return (
+                      <Command.Item
+                        key={`global:${nav.id}`}
+                        id={`global:${nav.id}`}
+                        textValue={`${nav.label} ${nav.id}`}
+                      >
+                        <Icon className="h-4 w-4" />
+                        <span>{nav.label}</span>
+                      </Command.Item>
+                    );
+                  })}
+                </Command.Group>
+
+                {onDatePresetChange && (
+                  <>
+                    <Command.Separator />
+                    <Command.Group heading="时间范围">
+                      {DATE_RANGE_OPTIONS.map((opt) => (
+                        <Command.Item
+                          key={`range:${opt.id}`}
+                          id={`range:${opt.id}`}
+                          textValue={`时间范围 ${opt.label} ${opt.id}`}
+                        >
+                          <ClockIcon className="h-4 w-4" />
+                          <span>{opt.label}</span>
+                          {datePreset === opt.id && <span className="ml-auto text-xs text-accent">当前</span>}
+                        </Command.Item>
+                      ))}
+                    </Command.Group>
+                  </>
+                )}
+
+                <Command.Separator />
+                <Command.Group heading="界面与账号操作">
+                  <Command.Item id="action:theme" textValue="切换主题 浅色 深色 theme dark light">
+                    {dark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
+                    <span>{dark ? "切换至浅色主题" : "切换至深色主题"}</span>
+                  </Command.Item>
+                  <Command.Item id="action:sidebar" textValue="折叠 展开 侧边栏 sidebar">
+                    <BoardIcon className="h-4 w-4" />
+                    <span>{isOpen ? "折叠侧边栏为图标轨" : "展开完整侧边栏"}</span>
+                    <kbd>⌘B</kbd>
+                  </Command.Item>
+                  <Command.Item id="action:logout" textValue="退出登录 logout sign out">
+                    <LogoutIcon className="h-4 w-4" />
+                    <span>退出当前账号登录</span>
+                  </Command.Item>
+                </Command.Group>
+              </Command.List>
+
+              <Command.Footer>
+                <span>↑↓ 选择</span>
+                <span>↵ 执行</span>
+                <span className="ml-auto">⌘K 呼出 · ESC 关闭</span>
+              </Command.Footer>
+            </Command.Dialog>
+          </Command.Container>
+        </Command.Backdrop>
+      </Command>
+    </>
+  );
+}
+
+function readInitialSidebarOpen(): boolean {
+  if (typeof document === "undefined") return true;
+  const match = /(?:^|;\s*)sidebar_state=(true|false)/.exec(document.cookie);
+  return match ? match[1] === "true" : true;
+}
+
+export function AppShell(props: AppShellProps) {
+  const [commandOpen, setCommandOpen] = useState(false);
+  const [initialOpen] = useState<boolean>(readInitialSidebarOpen);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setCommandOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  return (
+    <Sidebar.Provider collapsible="icon" toggleShortcut="mod+b" defaultOpen={initialOpen}>
+      <AppShellInner {...props} commandOpen={commandOpen} onCommandOpenChange={setCommandOpen} />
+    </Sidebar.Provider>
   );
 }

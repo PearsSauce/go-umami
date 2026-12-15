@@ -14,16 +14,26 @@
 @import "@heroui-pro/react/css/components/trend-chip.css";
 @import "@heroui-pro/react/css/components/code-block.css";
 @import "@heroui-pro/react/css/components/timeline.css";
+@import "@heroui-pro/react/css/components/sidebar.css";
+@import "@heroui-pro/react/css/components/command.css";
+@import "@heroui-pro/react/css/components/resizable.css";
 
-/* 沿用 HeroUI v3 与 HeroUI Pro 原生 oklch 设计令牌与内置动效，校准品牌主色、图表色阶与 Timeline 语义令牌。 */
+/* 沿用 HeroUI v3 与 HeroUI Pro 原生 oklch 设计令牌与内置动效，桥接 Pro 组件引用的 --color-* 语义令牌。 */
 :root {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
   --accent: oklch(0.59 0.185 254);
   --accent-foreground: oklch(0.99 0 0);
+  --color-foreground: var(--foreground);
+  --color-default: var(--default);
+  --color-default-hover: var(--default-hover);
+  --color-default-foreground: var(--default-foreground);
   --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
   --color-border: var(--border);
   --color-muted: var(--muted);
   --color-separator: var(--separator);
+  --color-separator-secondary: var(--border);
+  --color-separator-tertiary: var(--border);
   --color-success: var(--success);
   --color-warning: var(--warning);
   --color-danger: var(--danger);
