@@ -135,12 +135,17 @@ func TestEmbeddedScriptsAndImmutableAssetsAndAPI404Guard(t *testing.T) {
 		t.Fatalf("expected 304 for matching ETag, got %d", rec304.Code)
 	}
 
-	// 2. /assets/* 带 immutable 强缓存
+	// 2. /assets/* 带 immutable 强缓存与无凭据 ACAO=*
 	reqAsset := httptest.NewRequest(http.MethodGet, "/assets/app-123.js", nil)
+	reqAsset.Header.Set("Origin", "http://analytics.local")
 	recAsset := httptest.NewRecorder()
 	e.ServeHTTP(recAsset, reqAsset)
 	if recAsset.Code != http.StatusOK || !strings.Contains(recAsset.Header().Get("Cache-Control"), "immutable") {
 		t.Fatalf("unexpected asset response: code=%d cc=%q", recAsset.Code, recAsset.Header().Get("Cache-Control"))
+	}
+	if recAsset.Header().Get("Access-Control-Allow-Origin") != "*" || recAsset.Header().Get("Access-Control-Allow-Credentials") != "" {
+		t.Fatalf("expected anonymous ACAO=* on /assets/*, got acao=%q acac=%q",
+			recAsset.Header().Get("Access-Control-Allow-Origin"), recAsset.Header().Get("Access-Control-Allow-Credentials"))
 	}
 
 	// 3. 未命中 /v1/* 与 /api/* 绝不回退 HTML，必须返回 JSON 404

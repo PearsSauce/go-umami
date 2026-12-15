@@ -106,3 +106,49 @@ func TestPublicIngestCORSWorksEvenWhenGlobalCORSOriginsEmpty(t *testing.T) {
 			rec.Code, rec.Header().Get("Access-Control-Allow-Origin"))
 	}
 }
+
+func TestPublicStaticAssetsSkipCredentialedConsoleCORS(t *testing.T) {
+	e := NewEcho(config.EnvConfig{
+		CORSAllowedOrigins: []string{"https://tj.tqq.me"},
+	})
+	serveStatic := func(c *echo.Context) error {
+		c.Response().Header().Set("Access-Control-Allow-Origin", "*")
+		return c.String(http.StatusOK, "export default 1;")
+	}
+	e.GET("/assets/*", serveStatic)
+	e.GET("/script.js", serveStatic)
+	e.GET("/v1/iam/user/me", func(c *echo.Context) error {
+		return c.JSON(http.StatusOK, map[string]bool{"ok": true})
+	})
+
+	// QQ iOS WKWebView 跨协议（http:// -> https://）或 Origin: null 及同源 https:// 加载模块脚本时，
+	// 均必须得到合法的无凭据 ACAO=*，绝不可混入 Allow-Credentials: true。
+	for _, path := range []string{"/assets/LoginPage-test.js", "/script.js"} {
+		for _, origin := range []string{"http://tj.tqq.me", "null", "https://tj.tqq.me"} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req.Header.Set("Origin", origin)
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("%s (origin=%s): expected 200, got %d", path, origin, rec.Code)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+				t.Fatalf("%s (origin=%s): expected ACAO=*, got %q", path, origin, got)
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Credentials"); got != "" {
+				t.Fatalf("%s (origin=%s): static asset must never carry Allow-Credentials, got %q", path, origin, got)
+			}
+		}
+	}
+
+	// 控制台 /v1/* 仍严禁放行 http:// 或 null 来源。
+	for _, origin := range []string{"http://tj.tqq.me", "null"} {
+		req := httptest.NewRequest(http.MethodGet, "/v1/iam/user/me", nil)
+		req.Header.Set("Origin", origin)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("/v1/* must reject origin=%s, got ACAO=%q", origin, got)
+		}
+	}
+}

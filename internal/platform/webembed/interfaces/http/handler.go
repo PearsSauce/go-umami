@@ -201,6 +201,9 @@ func (h *Handler) serveDistFile(c *echo.Context, filePath, cacheControl string) 
 	hdr.Set("ETag", etag)
 	hdr.Set("Cache-Control", cacheControl)
 	hdr.Set("X-Content-Type-Options", "nosniff")
+	// 静态构建产物（JS/CSS/字体等）无敏感数据且由 Vite 以 ES Module CORS 模式加载；
+	// 显式放行无凭据 *，避免内置 WebView（如 QQ WKWebView）在 http→https 跳转或 Origin: null 下触发模块 CORS 拦截。
+	hdr.Set("Access-Control-Allow-Origin", "*")
 	if strings.TrimSpace(c.Request().Header.Get("If-None-Match")) == etag {
 		return c.NoContent(http.StatusNotModified)
 	}

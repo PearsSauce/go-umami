@@ -2,6 +2,7 @@ package fxapp
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/labstack/echo/v5"
 	"github.com/labstack/echo/v5/middleware"
@@ -33,6 +34,13 @@ var publicIngestCORSPaths = map[string]bool{
 
 func isPublicIngestCORSPath(reqPath string) bool {
 	return publicIngestCORSPaths[reqPath]
+}
+
+// isPublicStaticCORSPath 标识内置公开无凭据静态构建资产（/assets/* 与 /script.js）。
+// 该类路由由 webembed 自行输出 Access-Control-Allow-Origin: *，必须跳过控制台带凭据 CORS 中间件，
+// 防止同源访问时同时出现 ACAO=* 与 Allow-Credentials=true 导致浏览器拒绝加载，或非白名单 Origin 缺失 ACAO。
+func isPublicStaticCORSPath(reqPath string) bool {
+	return reqPath == "/script.js" || strings.HasPrefix(reqPath, "/assets/")
 }
 
 // publicIngestCORSMiddleware 为公开匿名采集面提供无凭据跨域放行与预检缓存（24h），
@@ -67,7 +75,8 @@ func NewEcho(env config.EnvConfig) *echo.Echo {
 	if len(env.CORSAllowedOrigins) > 0 {
 		e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
 			Skipper: func(c *echo.Context) bool {
-				return isPublicIngestCORSPath(c.Request().URL.Path)
+				p := c.Request().URL.Path
+				return isPublicIngestCORSPath(p) || isPublicStaticCORSPath(p)
 			},
 			AllowOrigins:     env.CORSAllowedOrigins,
 			AllowMethods:     []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},

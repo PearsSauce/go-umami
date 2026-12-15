@@ -17,7 +17,7 @@ interface ErrorBoundaryState {
 
 function isChunkLoadError(err: Error): boolean {
   const msg = `${err.name} ${err.message}`;
-  return /ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module|Importing a module script failed/i.test(
+  return /ChunkLoadError|Loading chunk|Failed to fetch dynamically imported module|Importing a module script failed|Cross-origin script load denied/i.test(
     msg,
   );
 }
