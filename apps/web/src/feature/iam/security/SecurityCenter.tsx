@@ -10,6 +10,7 @@ import {
   Spinner,
   Surface,
   TextField,
+  toast,
 } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -23,6 +24,9 @@ import {
   type StepUpTicketResponse,
   type TOTPEnrollmentResponse,
 } from "../../../shared/apiClient";
+import { copyToClipboard } from "../../../shared/clipboard";
+import { ConfirmDialog } from "../../../shared/ConfirmDialog";
+import { CopyIcon } from "../../../shared/icons";
 
 export interface SecurityCenterProps {
   token: string;
@@ -42,8 +46,8 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
   const [issuedTicket, setIssuedTicket] = useState<StepUpTicketResponse | null>(null);
 
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [disableConfirmOpen, setDisableConfirmOpen] = useState(false);
 
   const loadStatus = useCallback(async () => {
     try {
@@ -65,7 +69,9 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
       const res = await enrollSecurityTOTP(token, username);
       setEnrollment(res);
       setRecoveryCodes([]);
-      setNotice("请在验证器应用中录入下方密钥，并输入 6 位验证码完成绑定。");
+      toast.info("已生成绑定密钥", {
+        description: "请在验证器应用中录入密钥，并输入 6 位动态码完成绑定。",
+      });
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : "发起双因素绑定失败");
@@ -80,7 +86,9 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
     try {
       const res = await enableSecurityTOTP(token, enableCode);
       setRecoveryCodes(res.recovery_codes);
-      setNotice("双因素认证已启用，请妥善保存下方一次性恢复码。");
+      toast.success("双因素认证已启用", {
+        description: "请妥善保存页面展示的一次性恢复码。",
+      });
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : "验证码核验失败");
@@ -100,7 +108,9 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
       });
       setIssuedTicket(res);
       onStepUpIssued?.(res);
-      setNotice("已生成一次性高危操作验证凭证（有效期 5 分钟）。");
+      toast.success("已生成一次性高危操作验证凭证", {
+        description: "有效期 5 分钟，已自动同步至系统配置页。",
+      });
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : "二次验证失败");
@@ -121,7 +131,8 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
       setIssuedTicket(null);
       setEnrollment(null);
       setRecoveryCodes([]);
-      setNotice("双因素认证已停用。");
+      setDisableConfirmOpen(false);
+      toast.success("双因素认证已停用");
       await loadStatus();
     } catch (err) {
       setError(err instanceof Error ? err.message : "停用双因素认证失败");
@@ -132,14 +143,6 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
 
   return (
     <div className="flex flex-col gap-5">
-      {notice && (
-        <Alert status="accent">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       {error && (
         <Alert status="danger">
           <Alert.Indicator />
@@ -179,7 +182,17 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
             {enrollment && !status?.enabled && (
               <Surface variant="secondary" className="flex flex-col gap-3 rounded-xl p-4 text-xs">
                 <div>
-                  <div className="text-muted">绑定密钥</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-muted">绑定密钥</span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onPress={() => void copyToClipboard(enrollment.secret, "2FA 绑定密钥已复制")}
+                    >
+                      <CopyIcon className="h-3.5 w-3.5" />
+                      <span>复制密钥</span>
+                    </Button>
+                  </div>
                   <Surface variant="default" className="mt-1 break-all rounded-lg p-2.5 font-mono text-foreground">
                     {enrollment.secret}
                   </Surface>
@@ -206,7 +219,17 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
               <Alert status="success">
                 <Alert.Indicator />
                 <Alert.Content className="flex w-full flex-col gap-2">
-                  <Alert.Title>一次性恢复码（请妥善离线保存）</Alert.Title>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <Alert.Title>一次性恢复码（请妥善离线保存）</Alert.Title>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onPress={() => void copyToClipboard(recoveryCodes.join("\n"), "全部恢复码已复制")}
+                    >
+                      <CopyIcon className="h-3.5 w-3.5" />
+                      <span>复制全部</span>
+                    </Button>
+                  </div>
                   <div className="grid grid-cols-2 gap-1.5 font-mono text-xs text-foreground">
                     {recoveryCodes.map((c) => (
                       <Surface key={c} variant="default" className="rounded-lg px-2.5 py-1 text-center">
@@ -305,8 +328,8 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
                 </Surface>
                 {issuedTicket.scene === "me.iam.security.write" && (
                   <div>
-                    <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => void handleDisable2FA()}>
-                      确认停用双因素认证
+                    <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => setDisableConfirmOpen(true)}>
+                      停用双因素认证
                     </Button>
                   </div>
                 )}
@@ -315,6 +338,16 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
           </Card.Content>
         </Card>
       </div>
+
+      <ConfirmDialog
+        isOpen={disableConfirmOpen}
+        title="确认停用双因素认证"
+        description={`停用后，账号「${username}」将不再受 TOTP 动态码与恢复码保护，确定继续吗？`}
+        confirmLabel="确认停用"
+        isPending={busy}
+        onConfirm={handleDisable2FA}
+        onClose={() => setDisableConfirmOpen(false)}
+      />
     </div>
   );
 }

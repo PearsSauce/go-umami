@@ -107,6 +107,10 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
     void loadShare(timezone);
   }, [timezone, loadShare]);
 
+  useEffect(() => {
+    document.title = data ? `${data.website.name} · 公开统计 - Umami` : "公开统计 - Umami";
+  }, [data]);
+
   const toggleGeoFilter = useCallback((key: ShareGeoTab, value: string) => {
     const clean = value.trim();
     if (!clean || clean === "(direct)") return;

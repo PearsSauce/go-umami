@@ -21,6 +21,7 @@ import {
   Tabs,
   ToggleButton,
   ToggleButtonGroup,
+  toast,
 } from "@heroui/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import rrwebPlayer from "rrweb-player";
@@ -100,7 +101,6 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
   );
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -335,7 +335,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         events: stream,
       });
       window.setTimeout(() => {
-        setNotice("演示录屏样本已生成。");
+        toast.success("演示录屏样本已生成");
         void loadReplays().then(() => {
           if (res.session_id) setSelectedSessionId(res.session_id);
         });
@@ -411,7 +411,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         ],
       });
       window.setTimeout(() => {
-        setNotice("演示热图快照与点击数据已生成。");
+        toast.success("演示热图快照与点击数据已生成");
         void loadHeatmap("/pricing");
         setBusy(false);
       }, 900);
@@ -453,7 +453,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         device: "desktop",
       });
       window.setTimeout(() => {
-        setNotice("演示错误样本已写入。");
+        toast.success("演示错误样本已写入");
         void loadErrors();
         setBusy(false);
       }, 800);
@@ -501,14 +501,13 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     if (!websiteId || checkedIssueIds.size === 0) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const targetIds = [...checkedIssueIds];
       const results = await Promise.all(targetIds.map((id) => updateErrorIssueStatus(token, websiteId, id, status)));
       const statusMap = new Map(results.map((r) => [r.id, r.status]));
       setIssues((prev) => prev.map((it) => (statusMap.has(it.id) ? { ...it, status: statusMap.get(it.id)! } : it)));
       setCheckedIssueIds(new Set());
-      setNotice(`已批量将 ${results.length} 项错误更新为「${issueStatusLabel(status)}」。`);
+      toast.success(`已批量将 ${results.length} 项错误更新为「${issueStatusLabel(status)}」`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "批量更新错误状态失败");
     } finally {
@@ -537,7 +536,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         ],
       });
       window.setTimeout(() => {
-        setNotice("演示性能指标样本已写入。");
+        toast.success("演示性能指标样本已写入");
         void loadVitals();
         setBusy(false);
       }, 800);
@@ -848,14 +847,6 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
         <p className="mt-0.5 text-xs text-muted">{websiteName} · 会话录屏回放、点击热图、前端错误与 Core Web Vitals</p>
       </div>
 
-      {notice && (
-        <Alert status="accent">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       {error && (
         <Alert status="danger">
           <Alert.Indicator />

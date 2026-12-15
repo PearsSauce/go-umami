@@ -391,6 +391,34 @@ func assertExactMatchesRawSQL(t *testing.T, ctx context.Context, pool *pgxpool.P
 	if got.Pageviews != wantPV || got.Visitors != wantUV {
 		t.Fatalf("route=%s mismatch: got pv=%d uv=%d, want pv=%d uv=%d", got.RouteUsed, got.Pageviews, got.Visitors, wantPV, wantUV)
 	}
+
+	var wantVisits, wantBounces, wantDurSec int64
+	visitSQL := fmt.Sprintf(`
+		SELECT
+			COALESCE(COUNT(*), 0)::bigint,
+			COALESCE(COUNT(*) FILTER (WHERE pv_count <= 1), 0)::bigint,
+			ROUND(COALESCE(SUM(EXTRACT(EPOCH FROM (max_ts - min_ts))), 0))::bigint
+		FROM (
+			SELECT
+				visit_id,
+				COUNT(*) FILTER (WHERE event_type = 1) AS pv_count,
+				MIN(created_at) AS min_ts,
+				MAX(created_at) AS max_ts
+			FROM ingest_website_events
+			WHERE website_id = $1
+			  AND created_at >= $2::timestamptz
+			  AND created_at < $3::timestamptz
+			  %s
+			GROUP BY visit_id
+		) v
+	`, extraWhere)
+	if err := pool.QueryRow(ctx, visitSQL, siteID, startRFC, endRFC).Scan(&wantVisits, &wantBounces, &wantDurSec); err != nil {
+		t.Fatalf("ground-truth visit SQL failed: %v", err)
+	}
+	if got.Visits != wantVisits || got.Bounces != wantBounces || got.TotalDurationSec != wantDurSec {
+		t.Fatalf("route=%s visit mismatch: got visits=%d bounces=%d dur=%d, want visits=%d bounces=%d dur=%d",
+			got.RouteUsed, got.Visits, got.Bounces, got.TotalDurationSec, wantVisits, wantBounces, wantDurSec)
+	}
 }
 
 func assertDailySeriesMatchesRawSQL(t *testing.T, ctx context.Context, pool *pgxpool.Pool, siteID uuid.UUID, tz, startRFC, endRFC string, got []overviewdomain.TimeSeriesPoint) {

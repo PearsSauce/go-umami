@@ -19,6 +19,8 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
+  toast,
 } from "@heroui/react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
@@ -42,6 +44,7 @@ import {
   type WebsiteItem,
   type WorkspaceBoardItem,
 } from "../../../shared/apiClient";
+import { ConfirmDialog } from "../../../shared/ConfirmDialog";
 import { formatExactNumber, formatVitalValue } from "../../../shared/dateRange";
 import { PlusIcon } from "../../../shared/icons";
 
@@ -96,6 +99,8 @@ export function BoardBuilder({
   const [newBoardDesc, setNewBoardDesc] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [deletingBoard, setDeletingBoard] = useState<WorkspaceBoardItem | null>(null);
+  const [removingWidget, setRemovingWidget] = useState<BoardWidgetConfig | null>(null);
 
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [active, setActive] = useState<ActiveVisitorsResponse | null>(null);
@@ -166,6 +171,7 @@ export function BoardBuilder({
       setNewBoardName("");
       setNewBoardDesc("");
       setCreateOpen(false);
+      toast.success(`已创建看板「${created.name}」`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建看板失败");
     } finally {
@@ -219,21 +225,28 @@ export function BoardBuilder({
     void persistWidgets(activeBoard, next);
   };
 
-  const handleRemoveWidget = (widgetId: string) => {
-    if (!activeBoard) return;
-    void persistWidgets(
+  const confirmRemoveWidget = async () => {
+    if (!activeBoard || !removingWidget) return;
+    const target = removingWidget;
+    await persistWidgets(
       activeBoard,
-      activeBoard.widgets.filter((w) => w.id !== widgetId),
+      activeBoard.widgets.filter((w) => w.id !== target.id),
     );
+    setRemovingWidget(null);
+    toast.success(`已移除组件「${target.title}」`);
   };
 
-  const handleDeleteBoard = async (board: WorkspaceBoardItem) => {
+  const confirmDeleteBoard = async () => {
+    if (!deletingBoard) return;
+    const target = deletingBoard;
     setBusy(true);
     setError(null);
     try {
-      await deleteWorkspaceBoard(token, selectedWebsiteId, board.id);
-      setBoards((prev) => prev.filter((b) => b.id !== board.id));
-      if (selectedBoardId === board.id) setSelectedBoardId("");
+      await deleteWorkspaceBoard(token, selectedWebsiteId, target.id);
+      setBoards((prev) => prev.filter((b) => b.id !== target.id));
+      if (selectedBoardId === target.id) setSelectedBoardId("");
+      setDeletingBoard(null);
+      toast.success(`已删除看板「${target.name}」`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除看板失败");
     } finally {
@@ -437,7 +450,7 @@ export function BoardBuilder({
           </Tabs>
 
           {activeBoard && editMode && (
-            <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => void handleDeleteBoard(activeBoard)}>
+            <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => setDeletingBoard(activeBoard)}>
               删除此看板
             </Button>
           )}
@@ -478,6 +491,7 @@ export function BoardBuilder({
                 {editMode && (
                   <div className="flex flex-wrap items-center gap-1.5">
                     <ToggleButtonGroup
+                      aria-label={`调整 ${w.title} 列宽`}
                       size="sm"
                       selectionMode="single"
                       disallowEmptySelection
@@ -490,31 +504,44 @@ export function BoardBuilder({
                     >
                       <ToggleButton id="4">4列</ToggleButton>
                       <ToggleButton id="6">6列</ToggleButton>
+                      <ToggleButton id="8">8列</ToggleButton>
                       <ToggleButton id="12">12列</ToggleButton>
                     </ToggleButtonGroup>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      isDisabled={busy || idx === 0}
-                      onPress={() => handleMoveWidget(idx, -1)}
-                      className="min-w-0 px-2 text-xs"
-                    >
-                      ←
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      isDisabled={busy || idx === activeBoard.widgets.length - 1}
-                      onPress={() => handleMoveWidget(idx, 1)}
-                      className="min-w-0 px-2 text-xs"
-                    >
-                      →
-                    </Button>
+                    <Tooltip delay={0}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`将组件 ${w.title} 向前移动`}
+                        isDisabled={busy || idx === 0}
+                        onPress={() => handleMoveWidget(idx, -1)}
+                        className="min-w-0 px-2 text-xs"
+                      >
+                        ←
+                      </Button>
+                      <Tooltip.Content>
+                        <p>向前移动</p>
+                      </Tooltip.Content>
+                    </Tooltip>
+                    <Tooltip delay={0}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        aria-label={`将组件 ${w.title} 向后移动`}
+                        isDisabled={busy || idx === activeBoard.widgets.length - 1}
+                        onPress={() => handleMoveWidget(idx, 1)}
+                        className="min-w-0 px-2 text-xs"
+                      >
+                        →
+                      </Button>
+                      <Tooltip.Content>
+                        <p>向后移动</p>
+                      </Tooltip.Content>
+                    </Tooltip>
                     <Button
                       size="sm"
                       variant="danger-soft"
                       isDisabled={busy}
-                      onPress={() => handleRemoveWidget(w.id)}
+                      onPress={() => setRemovingWidget(w)}
                       className="min-w-0 px-2 text-xs"
                     >
                       移除
@@ -574,6 +601,33 @@ export function BoardBuilder({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+
+      <ConfirmDialog
+        isOpen={Boolean(deletingBoard)}
+        title="确认删除自定义看板"
+        description={
+          deletingBoard
+            ? `确定要永久删除看板「${deletingBoard.name}」及其全部 ${deletingBoard.widgets.length} 个组件配置吗？此操作不可撤销。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        isPending={busy}
+        onConfirm={confirmDeleteBoard}
+        onClose={() => setDeletingBoard(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(removingWidget)}
+        title="确认移除看板组件"
+        description={
+          removingWidget ? `确定要从当前看板中移除组件「${removingWidget.title}」吗？` : ""
+        }
+        confirmLabel="确认移除"
+        status="warning"
+        isPending={busy}
+        onConfirm={confirmRemoveWidget}
+        onClose={() => setRemovingWidget(null)}
+      />
     </div>
   );
 }

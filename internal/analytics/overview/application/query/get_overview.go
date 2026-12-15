@@ -15,12 +15,13 @@ import (
 
 // GetOverviewInput 定义大盘统计与按日时序读用例入参。
 type GetOverviewInput struct {
-	PrincipalID    uuid.UUID
-	WebsiteID      uuid.UUID
-	ViewerTimezone string
-	Start          time.Time
-	End            time.Time
-	Filters        []overviewdomain.FilterClause
+	PrincipalID       uuid.UUID
+	WebsiteID         uuid.UUID
+	ViewerTimezone    string
+	Start             time.Time
+	End               time.Time
+	Filters           []overviewdomain.FilterClause
+	IncludeVisitStats bool
 }
 
 // GetOverview 读用例执行多租户站点鉴权、全时区精确 UV 路由决策与主从只读事务分派。
@@ -104,11 +105,34 @@ func (uc *GetOverview) Handle(ctx context.Context, in GetOverviewInput) (overvie
 		err = database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
 			var qErr error
 			out, qErr = uc.repo.QueryHypercoreExact(txCtx, scope.WebsiteID, viewerTZ, in.Start, in.End, in.Filters)
-			return qErr
+			if qErr != nil || !in.IncludeVisitStats {
+				return qErr
+			}
+			vs, vErr := uc.repo.QueryVisitSummaryStats(txCtx, scope.WebsiteID, in.Start, in.End, in.Filters)
+			if vErr != nil {
+				return vErr
+			}
+			out.Stats.Visits = vs.Visits
+			out.Stats.Bounces = vs.Bounces
+			out.Stats.TotalDurationSec = vs.TotalDurationSec
+			return nil
 		})
 	}
 	if err != nil {
 		return overviewdomain.OverviewResult{}, fmt.Errorf("execute overview query (%s): %w", route, err)
+	}
+	if in.IncludeVisitStats && route != overviewdomain.RouteHypercoreExact {
+		var vs overviewdomain.VisitSummaryStats
+		if err := database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
+			var vErr error
+			vs, vErr = uc.repo.QueryVisitSummaryStats(txCtx, scope.WebsiteID, in.Start, in.End, in.Filters)
+			return vErr
+		}); err != nil {
+			return overviewdomain.OverviewResult{}, fmt.Errorf("execute visit summary stats: %w", err)
+		}
+		out.Stats.Visits = vs.Visits
+		out.Stats.Bounces = vs.Bounces
+		out.Stats.TotalDurationSec = vs.TotalDurationSec
 	}
 	return out, nil
 }

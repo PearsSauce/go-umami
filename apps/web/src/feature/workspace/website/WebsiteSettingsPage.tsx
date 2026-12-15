@@ -1,8 +1,9 @@
 import { CodeBlock } from "@heroui-pro/react/code-block";
-import { Alert, Button, Card, Chip, Link, Separator, Spinner, Surface, Switch } from "@heroui/react";
+import { Alert, Button, Card, Chip, Link, Separator, Spinner, Surface, Switch, toast } from "@heroui/react";
 import { useState } from "react";
 
 import { sendLiveBeaconEvent, updateWebsiteShare, type WebsiteItem } from "../../../shared/apiClient";
+import { copyToClipboard } from "../../../shared/clipboard";
 import { CopyIcon } from "../../../shared/icons";
 
 export interface WebsiteSettingsPageProps {
@@ -15,7 +16,6 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [shareBusy, setShareBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const origin = window.location.origin;
@@ -23,24 +23,21 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
   const experienceScript = `<script defer src="${origin}/recorder.js" data-website-id="${website.ID}"></script>\n<script defer src="${origin}/recorder-heatmap.js" data-website-id="${website.ID}"></script>`;
   const shareUrl = website.ShareID ? `${origin}/share/${website.ShareID}` : "";
 
-  const copyText = async (id: string, value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
+  const copyText = async (id: string, value: string, label: string) => {
+    const ok = await copyToClipboard(value, label);
+    if (ok) {
       setCopiedId(id);
       window.setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      // 忽略剪贴板权限拒绝。
     }
   };
 
   const handleToggleShare = async (nextEnabled: boolean) => {
     setShareBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const updated = await updateWebsiteShare(token, website.ID, nextEnabled);
       onWebsiteUpdated(updated);
-      setNotice(updated.ShareID ? "已开启公开分享链接。" : "已关闭公开分享链接。");
+      toast.success(updated.ShareID ? "已开启公开分享链接" : "已关闭公开分享链接");
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新公开分享设置失败");
     } finally {
@@ -51,10 +48,11 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
   const handleSendTestEvent = async () => {
     setTestBusy(true);
     setError(null);
-    setNotice(null);
     try {
       await sendLiveBeaconEvent(website.ID, `/verify?t=${Date.now() % 10000}`);
-      setNotice("已发送一条测试访问，请稍候数秒后返回概览页查看实时变化。");
+      toast.success("已发送测试页面访问", {
+        description: "数秒后可在站点概览与实时监控中查看记录。",
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "发送测试访问失败");
     } finally {
@@ -71,14 +69,6 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
         </p>
       </div>
 
-      {notice && (
-        <Alert status="accent">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       {error && (
         <Alert status="danger">
           <Alert.Indicator />
@@ -112,7 +102,7 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
               <span className="text-xs text-muted">Website ID：</span>
               <code className="font-mono text-xs text-foreground">{website.ID}</code>
             </div>
-            <Button size="sm" variant="secondary" onPress={() => void copyText("id", website.ID)}>
+            <Button size="sm" variant="secondary" onPress={() => void copyText("id", website.ID, "Website ID 已复制")}>
               <CopyIcon className="h-3.5 w-3.5" />
               <span>{copiedId === "id" ? "已复制" : "复制"}</span>
             </Button>
@@ -167,7 +157,7 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
                 </Chip>
               </div>
               <p className="mt-1 text-xs text-muted">
-                开启后，任何人可通过只读链接查看本网站的访问趋势与热门页面，无需登录账号。
+                开启后，任何人可通过只读链接查看本网站的访问趋势、热门页面与 2D/3D 访客地理分布，无需登录账号。
               </p>
             </div>
             <Switch
@@ -190,7 +180,7 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
                 {shareUrl}
                 <Link.Icon />
               </Link>
-              <Button size="sm" variant="secondary" onPress={() => void copyText("share", shareUrl)}>
+              <Button size="sm" variant="secondary" onPress={() => void copyText("share", shareUrl, "公开分享链接已复制")}>
                 <CopyIcon className="h-3.5 w-3.5" />
                 <span>{copiedId === "share" ? "已复制" : "复制链接"}</span>
               </Button>

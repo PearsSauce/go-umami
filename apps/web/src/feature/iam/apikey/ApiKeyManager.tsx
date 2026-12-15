@@ -12,10 +12,13 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  toast,
 } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
 import { type APIKeyItem, createAPIKey, listAPIKeys, revokeAPIKey } from "../../../shared/apiClient";
+import { copyToClipboard } from "../../../shared/clipboard";
+import { ConfirmDialog } from "../../../shared/ConfirmDialog";
 import { CopyIcon } from "../../../shared/icons";
 
 const ALL_SCOPES = [
@@ -44,6 +47,7 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
   const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [revokingKey, setRevokingKey] = useState<APIKeyItem | null>(null);
 
   const loadKeys = useCallback(async () => {
     try {
@@ -73,6 +77,9 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
       });
       setIssuedRawKey(issued.raw_key);
       setName("");
+      toast.success(`已生成 API 密钥「${issued.key.name}」`, {
+        description: "请立即复制保存完整明文密钥。",
+      });
       await loadKeys();
     } catch (err) {
       setError(err instanceof Error ? err.message : "生成 API 密钥失败");
@@ -81,11 +88,15 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
     }
   };
 
-  const handleRevoke = async (keyId: string) => {
+  const confirmRevoke = async () => {
+    if (!revokingKey) return;
+    const target = revokingKey;
     setBusy(true);
     setError(null);
     try {
-      await revokeAPIKey(token, keyId);
+      await revokeAPIKey(token, target.id);
+      setRevokingKey(null);
+      toast.success(`已吊销 API 密钥「${target.name}」`);
       await loadKeys();
     } catch (err) {
       setError(err instanceof Error ? err.message : "吊销 API 密钥失败");
@@ -96,12 +107,10 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
 
   const handleCopy = async () => {
     if (!issuedRawKey) return;
-    try {
-      await navigator.clipboard.writeText(issuedRawKey);
+    const ok = await copyToClipboard(issuedRawKey, "API 密钥已复制");
+    if (ok) {
       setCopied(true);
       window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // 忽略剪贴板异常。
     }
   };
 
@@ -229,7 +238,7 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
                   </Chip>
                 </div>
                 {!revoked && (
-                  <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => void handleRevoke(k.id)}>
+                  <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => setRevokingKey(k)}>
                     吊销
                   </Button>
                 )}
@@ -241,6 +250,20 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
           )}
         </Card.Content>
       </Card>
+
+      <ConfirmDialog
+        isOpen={Boolean(revokingKey)}
+        title="确认吊销 API 密钥"
+        description={
+          revokingKey
+            ? `吊销后，使用密钥「${revokingKey.name}」（${revokingKey.key_prefix}…）的自动化脚本和外部服务将立即被拒绝访问，此操作不可恢复。`
+            : ""
+        }
+        confirmLabel="确认吊销"
+        isPending={busy}
+        onConfirm={confirmRevoke}
+        onClose={() => setRevokingKey(null)}
+      />
     </div>
   );
 }

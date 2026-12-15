@@ -19,6 +19,7 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  toast,
 } from "@heroui/react";
 import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
@@ -30,6 +31,7 @@ import {
   type SystemRole,
   type UserProfile,
 } from "../../../shared/apiClient";
+import { ConfirmDialog } from "../../../shared/ConfirmDialog";
 import { formatDate, formatExactNumber } from "../../../shared/dateRange";
 import { PlusIcon, UserShieldIcon } from "../../../shared/icons";
 
@@ -49,9 +51,9 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [total, setTotal] = useState(0);
   const [query, setQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [createOpen, setCreateOpen] = useState(false);
@@ -63,6 +65,14 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
   const [editRole, setEditRole] = useState<SystemRole>("user");
   const [editDisabled, setEditDisabled] = useState(false);
   const [resetPassword, setResetPassword] = useState("");
+  const [deletingUser, setDeletingUser] = useState<UserProfile | null>(null);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedQuery(query);
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const loadUsers = useCallback(
     async (searchText?: string) => {
@@ -73,7 +83,7 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
       setLoading(true);
       setError(null);
       try {
-        const res = await adminListUsers(token, { q: searchText ?? query, limit: 100 });
+        const res = await adminListUsers(token, { q: searchText ?? debouncedQuery, limit: 100 });
         setUsers(res.items);
         setTotal(res.total);
       } catch (err) {
@@ -82,7 +92,7 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
         setLoading(false);
       }
     },
-    [token, currentUserRole, query],
+    [token, currentUserRole, debouncedQuery],
   );
 
   useEffect(() => {
@@ -104,7 +114,6 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
     if (!newUsername.trim() || !newPassword) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const created = await adminCreateUser(token, {
         username: newUsername.trim(),
@@ -115,7 +124,9 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
       setNewUsername("");
       setNewPassword("");
       setNewRole("user");
-      setNotice(`已创建用户「${created.username}」（角色：${ROLE_META[created.role].label}，UUIDv7：${created.id}）。`);
+      toast.success(`已创建用户「${created.username}」`, {
+        description: `角色：${ROLE_META[created.role].label}`,
+      });
       await loadUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建用户失败");
@@ -137,7 +148,6 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
     if (!editingUser) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const updated = await adminUpdateUser(token, editingUser.id, {
         role: editRole,
@@ -146,7 +156,7 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
       });
       setEditingUser(null);
       setResetPassword("");
-      setNotice(`已更新用户「${updated.username}」的权限与账号状态。`);
+      toast.success(`已更新用户「${updated.username}」的权限与账号状态`);
       await loadUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新用户失败");
@@ -155,13 +165,15 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
     }
   };
 
-  const handleDelete = async (u: UserProfile) => {
+  const confirmDeleteUser = async () => {
+    if (!deletingUser) return;
+    const target = deletingUser;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
-      await adminDeleteUser(token, u.id);
-      setNotice(`已删除用户「${u.username}」。`);
+      await adminDeleteUser(token, target.id);
+      setDeletingUser(null);
+      toast.success(`已删除用户「${target.username}」`);
       await loadUsers();
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除用户失败");
@@ -260,14 +272,6 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
         </KPI>
       </KPIGroup>
 
-      {notice && (
-        <Alert status="accent">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       {error && (
         <Alert status="danger">
           <Alert.Indicator />
@@ -349,7 +353,7 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
                             size="sm"
                             variant="danger-soft"
                             isDisabled={busy || isSelf}
-                            onPress={() => void handleDelete(u)}
+                            onPress={() => setDeletingUser(u)}
                           >
                             删除
                           </Button>
@@ -513,6 +517,20 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+
+      <ConfirmDialog
+        isOpen={Boolean(deletingUser)}
+        title="确认删除用户"
+        description={
+          deletingUser
+            ? `确定要永久删除用户「${deletingUser.username}」吗？该账号的所有活跃会话将被立即撤销，此操作不可撤销。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        isPending={busy}
+        onConfirm={confirmDeleteUser}
+        onClose={() => setDeletingUser(null)}
+      />
     </div>
   );
 }

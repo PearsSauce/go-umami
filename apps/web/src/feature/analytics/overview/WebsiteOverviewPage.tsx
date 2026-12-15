@@ -17,24 +17,23 @@ import {
   TagGroup,
   Tooltip,
 } from "@heroui/react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type ActiveVisitorsResponse,
   type AnnotationItem,
   fetchActiveVisitors,
   fetchOverviewMetrics,
-  fetchOverviewSessions,
   fetchOverviewStats,
   fetchOverviewTimeSeries,
   listAnnotations,
   type MetricItem,
   type OverviewFilterParams,
   type OverviewStats,
-  type SessionSummaryItem,
   type TimeSeriesPoint,
   type WebsiteItem,
 } from "../../../shared/apiClient";
+import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import {
   buildDateWindow,
   DATE_RANGE_OPTIONS,
@@ -133,11 +132,14 @@ function MetricBreakdownCard({
         {items.slice(0, 8).map((item) => {
           const rawVal = item.value;
           const isFallbackDirect = rawVal === "" || rawVal === "(direct)";
+          const countryGeo = !isFallbackDirect && activeTab === "country" ? lookupCountryByAlpha2(rawVal) : null;
           const displayLabel = isFallbackDirect
             ? activeTab === "referrer_domain"
               ? "(直接访问)"
               : "(未知)"
-            : rawVal;
+            : countryGeo
+              ? `${countryGeo.name} (${countryGeo.code})`
+              : rawVal;
           const barPct = Math.max(3, Math.round((item.visitors / maxVal) * 100));
           const pctLabel = formatPercent((item.visitors / denom) * 100);
           const isFiltered = activeFilterValue !== undefined && activeFilterValue === rawVal;
@@ -204,7 +206,10 @@ function MetricBreakdownCard({
               ))}
             </Tabs.List>
           </Tabs.ListContainer>
-          <span className="shrink-0 text-xs font-medium text-muted">访客</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {loading && items.length > 0 && <Spinner size="sm" color="accent" aria-label="刷新维度" />}
+            <span className="text-xs font-medium text-muted">访客</span>
+          </div>
         </div>
 
         <Tabs.Panel id={activeTab} className="flex-1 p-3">
@@ -230,10 +235,21 @@ export function WebsiteOverviewPage({
   const [envTab, setEnvTab] = useState<FilterKey>("browser");
   const [geoTab, setGeoTab] = useState<FilterKey>("country");
 
+  const pagesTabRef = useRef<FilterKey>(pagesTab);
+  const sourceTabRef = useRef<FilterKey>(sourceTab);
+  const envTabRef = useRef<FilterKey>(envTab);
+  pagesTabRef.current = pagesTab;
+  sourceTabRef.current = sourceTab;
+  envTabRef.current = envTab;
+
+  const cardSeqRef = useRef({ pages: 0, source: 0, env: 0 });
+  const [pagesLoading, setPagesLoading] = useState(false);
+  const [sourceLoading, setSourceLoading] = useState(false);
+  const [envLoading, setEnvLoading] = useState(false);
+
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [series, setSeries] = useState<TimeSeriesPoint[]>([]);
   const [active, setActive] = useState<ActiveVisitorsResponse | null>(null);
-  const [sessions, setSessions] = useState<SessionSummaryItem[]>([]);
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
 
   const [pagesItems, setPagesItems] = useState<MetricItem[]>([]);
@@ -253,22 +269,25 @@ export function WebsiteOverviewPage({
   );
 
   useEffect(() => {
-    setFilters({});
+    setFilters((prev) => (Object.keys(prev).length === 0 ? prev : {}));
   }, [website.ID]);
 
+  // 整页概览加载仅响应站点、时间窗、时区与筛选变化；单张维度卡片内切换 Tab 走独立局部请求，杜绝全页重刷。
   const loadOverview = useCallback(async () => {
     setLoading(true);
     setError(null);
+    const curPagesTab = pagesTabRef.current;
+    const curSourceTab = sourceTabRef.current;
+    const curEnvTab = envTabRef.current;
     try {
-      const [st, ts, act, ses, anns, pMet, sMet, eMet, cMet, rMet, ciMet] = await Promise.all([
+      const [st, ts, act, anns, pMet, sMet, eMet, cMet, rMet, ciMet] = await Promise.all([
         fetchOverviewStats(token, website.ID, { ...windowBounds, tz: timezone, filters }),
         fetchOverviewTimeSeries(token, website.ID, { ...windowBounds, tz: timezone, filters }),
         fetchActiveVisitors(token, website.ID),
-        fetchOverviewSessions(token, website.ID, { ...windowBounds, limit: 100 }),
         listAnnotations(token, website.ID).catch(() => ({ items: [] as AnnotationItem[] })),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: pagesTab, limit: 10, filters }),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: sourceTab, limit: 10, filters }),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: envTab, limit: 10, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: curPagesTab, limit: 10, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: curSourceTab, limit: 10, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: curEnvTab, limit: 10, filters }),
         fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "country", limit: 60, filters }),
         fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "region", limit: 60, filters }),
         fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "city", limit: 60, filters }),
@@ -276,11 +295,10 @@ export function WebsiteOverviewPage({
       setStats(st);
       setSeries(ts.series);
       setActive(act);
-      setSessions(ses.items);
       setAnnotations(anns.items);
-      setPagesItems(pMet.items);
-      setSourceItems(sMet.items);
-      setEnvItems(eMet.items);
+      if (pagesTabRef.current === curPagesTab) setPagesItems(pMet.items);
+      if (sourceTabRef.current === curSourceTab) setSourceItems(sMet.items);
+      if (envTabRef.current === curEnvTab) setEnvItems(eMet.items);
       setCountryItems(cMet.items);
       setRegionItems(rMet.items);
       setCityItems(ciMet.items);
@@ -289,14 +307,21 @@ export function WebsiteOverviewPage({
     } finally {
       setLoading(false);
     }
-  }, [token, website.ID, windowBounds, timezone, filters, pagesTab, sourceTab, envTab]);
+  }, [token, website.ID, windowBounds, timezone, filters]);
 
   useEffect(() => {
     void loadOverview();
   }, [loadOverview]);
 
   const refreshCardMetric = useCallback(
-    async (dim: FilterKey, setter: (items: MetricItem[]) => void) => {
+    async (
+      slot: "pages" | "source" | "env",
+      dim: FilterKey,
+      setter: (items: MetricItem[]) => void,
+      setCardBusy: (busy: boolean) => void,
+    ) => {
+      const seq = ++cardSeqRef.current[slot];
+      setCardBusy(true);
       try {
         const res = await fetchOverviewMetrics(token, website.ID, {
           ...windowBounds,
@@ -304,9 +329,17 @@ export function WebsiteOverviewPage({
           limit: 10,
           filters,
         });
-        setter(res.items);
-      } catch {
-        // 由整页刷新处理异常提示。
+        if (cardSeqRef.current[slot] === seq) {
+          setter(res.items);
+        }
+      } catch (err) {
+        if (cardSeqRef.current[slot] === seq) {
+          setError(err instanceof Error ? err.message : "切换维度数据失败");
+        }
+      } finally {
+        if (cardSeqRef.current[slot] === seq) {
+          setCardBusy(false);
+        }
       }
     },
     [token, website.ID, windowBounds, filters],
@@ -325,37 +358,18 @@ export function WebsiteOverviewPage({
   };
 
   const activeFilterEntries = Object.entries(filters).filter(([, v]) => Boolean(v)) as [FilterKey, string][];
-  const hasFilters = activeFilterEntries.length > 0;
 
-  const derivedSessionMetrics = useMemo(() => {
-    const pv = stats?.pageviews ?? 0;
-    const uv = stats?.visitors ?? 0;
-    if (hasFilters) {
-      return {
-        visits: Math.min(pv, Math.max(uv, Math.round(pv * 0.65))),
-        bounceRate: pv > 0 && uv > 0 ? Math.min(100, Math.round((uv / pv) * 100)) : 0,
-        avgDurationSec: 0,
-      };
-    }
-    if (sessions.length === 0) {
-      return { visits: uv, bounceRate: 0, avgDurationSec: 0 };
-    }
-    let bounces = 0;
-    let totalDurSec = 0;
-    let pvSessions = 0;
-    for (const s of sessions) {
-      if (s.pageviews > 0) pvSessions++;
-      if (s.pageviews <= 1) bounces++;
-      const dur = Math.max(0, (new Date(s.ended_at).getTime() - new Date(s.started_at).getTime()) / 1000);
-      totalDurSec += dur;
-    }
-    const visits = Math.min(pv > 0 ? pv : sessions.length, Math.max(uv, pvSessions || sessions.length));
+  // 访问次数、跳出率与平均停留时长由后端按 visit_id 精确聚合返回，筛选态与高流量站点均零失真。
+  const sessionMetrics = useMemo(() => {
+    const visits = stats?.visits ?? 0;
+    const bounces = stats?.bounces ?? 0;
+    const totalDurationSec = stats?.total_duration_sec ?? 0;
     return {
       visits,
-      bounceRate: Math.round((bounces / sessions.length) * 100),
-      avgDurationSec: Math.round(totalDurSec / sessions.length),
+      bounceRate: visits > 0 ? Math.round((bounces / visits) * 100) : 0,
+      avgDurationSec: visits > 0 ? Math.round(totalDurationSec / visits) : 0,
     };
-  }, [sessions, stats?.pageviews, stats?.visitors, hasFilters]);
+  }, [stats?.visits, stats?.bounces, stats?.total_duration_sec]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -483,11 +497,15 @@ export function WebsiteOverviewPage({
             }}
           >
             <TagGroup.List>
-              {activeFilterEntries.map(([k, val]) => (
-                <Tag key={k} id={k} textValue={`${FILTER_LABELS[k]}: ${val}`}>
-                  {FILTER_LABELS[k]}: {val}
-                </Tag>
-              ))}
+              {activeFilterEntries.map(([k, val]) => {
+                const countryGeo = k === "country" ? lookupCountryByAlpha2(val) : null;
+                const displayVal = countryGeo ? `${countryGeo.name} (${countryGeo.code})` : val;
+                return (
+                  <Tag key={k} id={k} textValue={`${FILTER_LABELS[k]}: ${displayVal}`}>
+                    {FILTER_LABELS[k]}: {displayVal}
+                  </Tag>
+                );
+              })}
             </TagGroup.List>
           </TagGroup>
           <Button size="sm" variant="ghost" onPress={() => setFilters({})} className="h-7 px-2 text-xs text-muted">
@@ -526,10 +544,10 @@ export function WebsiteOverviewPage({
             <KPI.Title>访问次数</KPI.Title>
           </KPI.Header>
           <KPI.Content>
-            <KPI.Value value={derivedSessionMetrics.visits} className="tabular-nums">
+            <KPI.Value value={sessionMetrics.visits} className="tabular-nums">
               {() => (
-                <span title={formatExactNumber(derivedSessionMetrics.visits)}>
-                  {formatShortNumber(derivedSessionMetrics.visits)}
+                <span title={formatExactNumber(sessionMetrics.visits)}>
+                  {formatShortNumber(sessionMetrics.visits)}
                 </span>
               )}
             </KPI.Value>
@@ -556,8 +574,8 @@ export function WebsiteOverviewPage({
             <KPI.Title>跳出率</KPI.Title>
           </KPI.Header>
           <KPI.Content>
-            <KPI.Value value={derivedSessionMetrics.bounceRate} className="tabular-nums">
-              {() => formatPercent(derivedSessionMetrics.bounceRate)}
+            <KPI.Value value={sessionMetrics.bounceRate} className="tabular-nums">
+              {() => formatPercent(sessionMetrics.bounceRate)}
             </KPI.Value>
           </KPI.Content>
         </KPI>
@@ -567,8 +585,8 @@ export function WebsiteOverviewPage({
             <KPI.Title>平均访问时长</KPI.Title>
           </KPI.Header>
           <KPI.Content>
-            <KPI.Value value={derivedSessionMetrics.avgDurationSec} className="tabular-nums">
-              {() => formatDurationSeconds(derivedSessionMetrics.avgDurationSec)}
+            <KPI.Value value={sessionMetrics.avgDurationSec} className="tabular-nums">
+              {() => formatDurationSeconds(sessionMetrics.avgDurationSec)}
             </KPI.Value>
           </KPI.Content>
         </KPI>
@@ -585,11 +603,12 @@ export function WebsiteOverviewPage({
           activeTab={pagesTab}
           onTabChange={(tab) => {
             setPagesTab(tab);
-            void refreshCardMetric(tab, setPagesItems);
+            pagesTabRef.current = tab;
+            void refreshCardMetric("pages", tab, setPagesItems, setPagesLoading);
           }}
           items={pagesItems}
           totalVisitors={stats?.visitors ?? 0}
-          loading={loading}
+          loading={loading || pagesLoading}
           activeFilterValue={filters[pagesTab]}
           onSelectValue={toggleFilter}
         />
@@ -602,11 +621,12 @@ export function WebsiteOverviewPage({
           activeTab={sourceTab}
           onTabChange={(tab) => {
             setSourceTab(tab);
-            void refreshCardMetric(tab, setSourceItems);
+            sourceTabRef.current = tab;
+            void refreshCardMetric("source", tab, setSourceItems, setSourceLoading);
           }}
           items={sourceItems}
           totalVisitors={stats?.visitors ?? 0}
-          loading={loading}
+          loading={loading || sourceLoading}
           activeFilterValue={filters[sourceTab]}
           onSelectValue={toggleFilter}
         />
@@ -620,11 +640,12 @@ export function WebsiteOverviewPage({
           activeTab={envTab}
           onTabChange={(tab) => {
             setEnvTab(tab);
-            void refreshCardMetric(tab, setEnvItems);
+            envTabRef.current = tab;
+            void refreshCardMetric("env", tab, setEnvItems, setEnvLoading);
           }}
           items={envItems}
           totalVisitors={stats?.visitors ?? 0}
-          loading={loading}
+          loading={loading || envLoading}
           activeFilterValue={filters[envTab]}
           onSelectValue={toggleFilter}
         />

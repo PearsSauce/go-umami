@@ -13,6 +13,7 @@ import {
   TextField,
   ToggleButton,
   ToggleButtonGroup,
+  toast,
 } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
@@ -26,6 +27,7 @@ import {
   listSegments,
   type SegmentItem,
 } from "../../../shared/apiClient";
+import { ConfirmDialog } from "../../../shared/ConfirmDialog";
 
 const FILTER_COLUMNS = [
   { id: "url_path", label: "页面路径" },
@@ -33,6 +35,8 @@ const FILTER_COLUMNS = [
   { id: "utm_source", label: "UTM 渠道" },
   { id: "browser", label: "浏览器" },
   { id: "country", label: "国家/地区" },
+  { id: "region", label: "省/州" },
+  { id: "city", label: "城市" },
   { id: "event_name", label: "自定义事件" },
 ] as const;
 
@@ -56,8 +60,9 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
   const [annNote, setAnnNote] = useState("");
 
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deletingSegment, setDeletingSegment] = useState<SegmentItem | null>(null);
+  const [deletingAnnotation, setDeletingAnnotation] = useState<AnnotationItem | null>(null);
 
   const loadAll = useCallback(async () => {
     if (!websiteId) return;
@@ -81,18 +86,18 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
     }
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
+      const savedName = segName.trim();
       await createSegment(token, websiteId, {
         kind,
-        name: segName.trim(),
+        name: savedName,
         parameters: {
           filters: [{ column: col, op, value: val.trim() }],
           date_range_days: 30,
         },
       });
       setSegName("");
-      setNotice("已保存分段规则。");
+      toast.success(`已保存${kind === "cohort" ? "分群" : "分段"}「${savedName}」`);
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存分段失败");
@@ -101,11 +106,15 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
     }
   };
 
-  const handleDeleteSegment = async (id: string) => {
+  const confirmDeleteSegment = async () => {
+    if (!deletingSegment) return;
+    const target = deletingSegment;
     setBusy(true);
     setError(null);
     try {
-      await deleteSegment(token, websiteId, id);
+      await deleteSegment(token, websiteId, target.id);
+      setDeletingSegment(null);
+      toast.success(`已删除${target.kind === "cohort" ? "分群" : "分段"}「${target.name}」`);
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除分段失败");
@@ -121,16 +130,18 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
     }
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
+      const title = annTitle.trim();
       await createAnnotation(token, websiteId, {
         event_date: eventDate.trim(),
-        title: annTitle.trim(),
+        title,
         note: annNote.trim(),
       });
       setAnnTitle("");
       setAnnNote("");
-      setNotice("已添加时间线标注，将在概览趋势图对应日期展示。");
+      toast.success(`已添加时间线标注「${title}」`, {
+        description: "将在概览趋势图对应日期展示。",
+      });
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "新增标注失败");
@@ -139,11 +150,15 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
     }
   };
 
-  const handleDeleteAnnotation = async (id: string) => {
+  const confirmDeleteAnnotation = async () => {
+    if (!deletingAnnotation) return;
+    const target = deletingAnnotation;
     setBusy(true);
     setError(null);
     try {
-      await deleteAnnotation(token, websiteId, id);
+      await deleteAnnotation(token, websiteId, target.id);
+      setDeletingAnnotation(null);
+      toast.success(`已删除时间线标注「${target.title}」`);
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除标注失败");
@@ -159,14 +174,6 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
         <p className="mt-0.5 text-xs text-muted">{websiteName} · 管理可复用的访客筛选条件与趋势图里程碑标注</p>
       </div>
 
-      {notice && (
-        <Alert status="accent">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       {error && (
         <Alert status="danger">
           <Alert.Indicator />
@@ -283,7 +290,7 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
                     size="sm"
                     variant="danger-soft"
                     isDisabled={busy}
-                    onPress={() => void handleDeleteSegment(s.id)}
+                    onPress={() => setDeletingSegment(s)}
                   >
                     删除
                   </Button>
@@ -364,7 +371,7 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
                             size="sm"
                             variant="danger-soft"
                             isDisabled={busy}
-                            onPress={() => void handleDeleteAnnotation(a.id)}
+                            onPress={() => setDeletingAnnotation(a)}
                           >
                             删除
                           </Button>
@@ -380,6 +387,34 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
           </Card.Content>
         </Card>
       </div>
+
+      <ConfirmDialog
+        isOpen={Boolean(deletingSegment)}
+        title="确认删除分段规则"
+        description={
+          deletingSegment
+            ? `确定要删除${deletingSegment.kind === "cohort" ? "分群" : "分段"}「${deletingSegment.name}」吗？此操作不可撤销。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        isPending={busy}
+        onConfirm={confirmDeleteSegment}
+        onClose={() => setDeletingSegment(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(deletingAnnotation)}
+        title="确认删除时间线标注"
+        description={
+          deletingAnnotation
+            ? `确定要删除 ${deletingAnnotation.event_date} 的时间线标注「${deletingAnnotation.title}」吗？`
+            : ""
+        }
+        confirmLabel="确认删除"
+        isPending={busy}
+        onConfirm={confirmDeleteAnnotation}
+        onClose={() => setDeletingAnnotation(null)}
+      />
     </div>
   );
 }

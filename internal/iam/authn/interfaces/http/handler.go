@@ -1,7 +1,10 @@
 package http
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -15,7 +18,13 @@ import (
 	"umami-go/shared/infrastructure/http/response"
 )
 
-const sessionCookieName = "umami_access"
+const (
+	sessionCookieName   = "umami_access"
+	refreshCookieName   = "umami_refresh"
+	refreshCookiePath   = "/v1/iam/authn/me"
+	accessCookieMaxAge  = 15 * 60
+	refreshCookieMaxAge = 7 * 24 * 3600
+)
 
 // Handler 注册 /v1/iam/authn/me 认证端点。
 type Handler struct {
@@ -89,7 +98,7 @@ func (h *Handler) Login(c *echo.Context) error {
 		return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
 	}
 
-	setHostOnlyAccessCookie(c, out.AccessToken, c.Request().TLS != nil)
+	setHostOnlyAuthCookies(c, out, req.ClientID, c.Request().TLS != nil)
 	return response.Success(c, out)
 }
 
@@ -126,7 +135,7 @@ func (h *Handler) Register(c *echo.Context) error {
 			return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
 		}
 	}
-	setHostOnlyAccessCookie(c, out.AccessToken, c.Request().TLS != nil)
+	setHostOnlyAuthCookies(c, out, req.ClientID, c.Request().TLS != nil)
 	return response.Success(c, out)
 }
 
@@ -138,10 +147,42 @@ type refreshReq struct {
 	RefreshToken string `json:"refresh_token"`
 }
 
+type refreshCookiePayload struct {
+	SessionNo    string `json:"s"`
+	PrincipalID  string `json:"p"`
+	ClientID     string `json:"c,omitempty"`
+	Role         string `json:"r,omitempty"`
+	RefreshToken string `json:"t"`
+}
+
 func (h *Handler) Refresh(c *echo.Context) error {
 	var req refreshReq
-	if err := c.Bind(&req); err != nil {
-		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+	if c.Request().ContentLength != 0 {
+		if err := c.Bind(&req); err != nil && !errors.Is(err, io.EOF) {
+			return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
+		}
+	}
+	if strings.TrimSpace(req.RefreshToken) == "" || strings.TrimSpace(req.SessionNo) == "" || strings.TrimSpace(req.PrincipalID) == "" {
+		if cp, ok := readHostOnlyRefreshCookie(c); ok {
+			if strings.TrimSpace(req.SessionNo) == "" {
+				req.SessionNo = cp.SessionNo
+			}
+			if strings.TrimSpace(req.PrincipalID) == "" {
+				req.PrincipalID = cp.PrincipalID
+			}
+			if strings.TrimSpace(req.ClientID) == "" {
+				req.ClientID = cp.ClientID
+			}
+			if strings.TrimSpace(req.Role) == "" {
+				req.Role = cp.Role
+			}
+			if strings.TrimSpace(req.RefreshToken) == "" {
+				req.RefreshToken = cp.RefreshToken
+			}
+		}
+	}
+	if strings.TrimSpace(req.SessionNo) == "" && strings.TrimSpace(req.PrincipalID) == "" && strings.TrimSpace(req.RefreshToken) == "" {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
 	uid, err := uuid.Parse(req.PrincipalID)
 	if err != nil || strings.TrimSpace(req.SessionNo) == "" || strings.TrimSpace(req.RefreshToken) == "" {
@@ -159,12 +200,13 @@ func (h *Handler) Refresh(c *echo.Context) error {
 	})
 	if err != nil {
 		if errors.Is(err, authndomain.ErrInvalidToken) || errors.Is(err, authndomain.ErrRefreshReplay) {
+			clearHostOnlyAuthCookies(c, c.Request().TLS != nil)
 			return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, err))
 		}
 		return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
 	}
 
-	setHostOnlyAccessCookie(c, out.AccessToken, c.Request().TLS != nil)
+	setHostOnlyAuthCookies(c, out, req.ClientID, c.Request().TLS != nil)
 	return response.Success(c, out)
 }
 
@@ -180,27 +222,77 @@ func (h *Handler) Logout(c *echo.Context) error {
 	}); err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
 	}
-	clearHostOnlyAccessCookie(c, c.Request().TLS != nil)
+	clearHostOnlyAuthCookies(c, c.Request().TLS != nil)
 	return response.Success(c, map[string]bool{"ok": true})
 }
 
-// setHostOnlyAccessCookie 强制 Host-Only Cookie（不设 Domain），防子域共享与 Replay 同源越权（规范 §9.1）。
-func setHostOnlyAccessCookie(c *echo.Context, token string, secure bool) {
+// setHostOnlyAuthCookies 强制 Host-Only Cookie（不设 Domain），访问凭据供常规接口验票，
+// 续签凭据仅限 Path=/v1/iam/authn/me 且 HttpOnly，防子域共享与脚本窃取（规范 §9.1）。
+func setHostOnlyAuthCookies(c *echo.Context, out authncmd.LoginOutput, clientID string, secure bool) {
 	c.SetCookie(&http.Cookie{
 		Name:     sessionCookieName,
-		Value:    token,
+		Value:    out.AccessToken,
 		Path:     "/",
+		MaxAge:   accessCookieMaxAge,
 		HttpOnly: true,
 		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 	})
+	if strings.TrimSpace(out.RefreshToken) != "" && strings.TrimSpace(out.SessionNo) != "" {
+		raw, err := json.Marshal(refreshCookiePayload{
+			SessionNo:    out.SessionNo,
+			PrincipalID:  out.PrincipalID.String(),
+			ClientID:     strings.TrimSpace(clientID),
+			Role:         strings.TrimSpace(out.Role),
+			RefreshToken: out.RefreshToken,
+		})
+		if err == nil {
+			c.SetCookie(&http.Cookie{
+				Name:     refreshCookieName,
+				Value:    base64.RawURLEncoding.EncodeToString(raw),
+				Path:     refreshCookiePath,
+				MaxAge:   refreshCookieMaxAge,
+				HttpOnly: true,
+				Secure:   secure,
+				SameSite: http.SameSiteLaxMode,
+			})
+		}
+	}
 }
 
-func clearHostOnlyAccessCookie(c *echo.Context, secure bool) {
+func readHostOnlyRefreshCookie(c *echo.Context) (refreshCookiePayload, bool) {
+	cookie, err := c.Cookie(refreshCookieName)
+	if err != nil || strings.TrimSpace(cookie.Value) == "" {
+		return refreshCookiePayload{}, false
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(cookie.Value))
+	if err != nil {
+		return refreshCookiePayload{}, false
+	}
+	var payload refreshCookiePayload
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		return refreshCookiePayload{}, false
+	}
+	if strings.TrimSpace(payload.SessionNo) == "" || strings.TrimSpace(payload.PrincipalID) == "" || strings.TrimSpace(payload.RefreshToken) == "" {
+		return refreshCookiePayload{}, false
+	}
+	return payload, true
+}
+
+func clearHostOnlyAuthCookies(c *echo.Context, secure bool) {
 	c.SetCookie(&http.Cookie{
 		Name:     sessionCookieName,
 		Value:    "",
 		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+	c.SetCookie(&http.Cookie{
+		Name:     refreshCookieName,
+		Value:    "",
+		Path:     refreshCookiePath,
 		MaxAge:   -1,
 		HttpOnly: true,
 		Secure:   secure,

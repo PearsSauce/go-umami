@@ -65,7 +65,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 }
 
 func (h *Handler) Stats(c *echo.Context) error {
-	res, err := h.executeOverview(c)
+	res, err := h.executeOverview(c, true)
 	if err != nil {
 		return response.FailErr(c, mapOverviewError(err))
 	}
@@ -73,7 +73,7 @@ func (h *Handler) Stats(c *echo.Context) error {
 }
 
 func (h *Handler) TimeSeries(c *echo.Context) error {
-	res, err := h.executeOverview(c)
+	res, err := h.executeOverview(c, false)
 	if err != nil {
 		return response.FailErr(c, mapOverviewError(err))
 	}
@@ -201,18 +201,19 @@ func (h *Handler) SharedOverview(c *echo.Context) error {
 	return response.Success(c, out)
 }
 
-func (h *Handler) executeOverview(c *echo.Context) (overviewdomain.OverviewResult, error) {
+func (h *Handler) executeOverview(c *echo.Context, includeVisitStats bool) (overviewdomain.OverviewResult, error) {
 	principal, siteID, start, end, err := parseCommonQuery(c)
 	if err != nil {
 		return overviewdomain.OverviewResult{}, err
 	}
 	return h.overview.Handle(c.Request().Context(), overviewquery.GetOverviewInput{
-		PrincipalID:    principal.ID,
-		WebsiteID:      siteID,
-		ViewerTimezone: c.QueryParam("tz"),
-		Start:          start,
-		End:            end,
-		Filters:        parseFilters(c),
+		PrincipalID:       principal.ID,
+		WebsiteID:         siteID,
+		ViewerTimezone:    c.QueryParam("tz"),
+		Start:             start,
+		End:               end,
+		Filters:           parseFilters(c),
+		IncludeVisitStats: includeVisitStats,
 	})
 }
 

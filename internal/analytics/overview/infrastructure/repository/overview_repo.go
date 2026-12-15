@@ -322,6 +322,49 @@ func (r *OverviewRepo) QueryHypercoreExact(
 	}, nil
 }
 
+// QueryVisitSummaryStats 按 visit_id 聚合查询窗与受控白名单筛选条件下的精确访问次数、跳出次数与总停留秒数，
+// 替代前端抽样估算并保障筛选态与高流量站点 KPI 精确一致。
+func (r *OverviewRepo) QueryVisitSummaryStats(
+	ctx context.Context,
+	websiteID uuid.UUID,
+	start, end time.Time,
+	filters []overviewdomain.FilterClause,
+) (overviewdomain.VisitSummaryStats, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return overviewdomain.VisitSummaryStats{}, err
+	}
+	whereExtra, extraArgs, err := builder.BuildWhereSQL(filters, 4)
+	if err != nil {
+		return overviewdomain.VisitSummaryStats{}, err
+	}
+	args := append([]any{websiteID, start.UTC(), end.UTC()}, extraArgs...)
+	// #nosec G202 -- whereExtra 仅由受控白名单列与占位符拼装，无用户输入拼接。
+	sqlStr := `
+		SELECT
+			COALESCE(COUNT(*), 0)::bigint AS visits,
+			COALESCE(COUNT(*) FILTER (WHERE pv_count <= 1), 0)::bigint AS bounces,
+			ROUND(COALESCE(SUM(EXTRACT(EPOCH FROM (max_ts - min_ts))), 0))::bigint AS total_duration_sec
+		FROM (
+			SELECT
+				visit_id,
+				COUNT(*) FILTER (WHERE event_type = 1) AS pv_count,
+				MIN(created_at) AS min_ts,
+				MAX(created_at) AS max_ts
+			FROM ingest_website_events
+			WHERE website_id = $1
+			  AND created_at >= $2
+			  AND created_at < $3` + whereExtra + `
+			GROUP BY visit_id
+		) v`
+
+	var out overviewdomain.VisitSummaryStats
+	if err := tx.QueryRow(ctx, sqlStr, args...).Scan(&out.Visits, &out.Bounces, &out.TotalDurationSec); err != nil {
+		return overviewdomain.VisitSummaryStats{}, fmt.Errorf("query visit summary stats: %w", err)
+	}
+	return out, nil
+}
+
 // QueryActiveVisitors 查询近 30 分钟实时活跃精确访客数。
 func (r *OverviewRepo) QueryActiveVisitors(ctx context.Context, websiteID uuid.UUID, since, now time.Time) (uint64, error) {
 	tx, err := inTx(ctx)

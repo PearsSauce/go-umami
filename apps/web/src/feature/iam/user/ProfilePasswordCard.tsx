@@ -1,4 +1,4 @@
-import { Alert, Avatar, Button, Card, Chip, Form, Input, Label, Spinner, TextField } from "@heroui/react";
+import { Alert, Avatar, Button, Card, Chip, Form, Input, Label, Spinner, TextField, toast } from "@heroui/react";
 import { type FormEvent, useState } from "react";
 
 import { changeMyPassword, type SystemRole } from "../../../shared/apiClient";
@@ -20,13 +20,11 @@ export function ProfilePasswordCard({ token, username, role }: ProfilePasswordCa
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    setNotice(null);
     if (!currentPassword || !newPassword) {
       setError("请输入当前密码与新密码");
       return;
@@ -48,7 +46,9 @@ export function ProfilePasswordCard({ token, username, role }: ProfilePasswordCa
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setNotice("密码已更新，其余已登录设备会话已自动下线。");
+      toast.success("密码已更新", {
+        description: "其余已登录设备会话已自动下线。",
+      });
     } catch (err) {
       setError(err instanceof Error ? err.message : "修改密码失败");
     } finally {
@@ -105,14 +105,6 @@ export function ProfilePasswordCard({ token, username, role }: ProfilePasswordCa
             </TextField>
           </div>
 
-          {notice && (
-            <Alert status="success">
-              <Alert.Indicator />
-              <Alert.Content>
-                <Alert.Description>{notice}</Alert.Description>
-              </Alert.Content>
-            </Alert>
-          )}
           {error && (
             <Alert status="danger">
               <Alert.Indicator />

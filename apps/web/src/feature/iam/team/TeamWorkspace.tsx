@@ -14,6 +14,7 @@ import {
   Spinner,
   Surface,
   TextField,
+  toast,
 } from "@heroui/react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
@@ -32,6 +33,8 @@ import {
   updateTeamMemberRole,
   type WebsiteItem,
 } from "../../../shared/apiClient";
+import { copyToClipboard } from "../../../shared/clipboard";
+import { ConfirmDialog } from "../../../shared/ConfirmDialog";
 import { CopyIcon, PlusIcon } from "../../../shared/icons";
 
 const ROLE_LABELS: Record<TeamRole, string> = {
@@ -73,8 +76,9 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
   const [inviteRole, setInviteRole] = useState<TeamRole>("team-member");
   const [copiedCode, setCopiedCode] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [pendingRemoveMember, setPendingRemoveMember] = useState<TeamMemberDetail | null>(null);
+  const [rotateConfirmOpen, setRotateConfirmOpen] = useState(false);
 
   const loadTeams = useCallback(async () => {
     try {
@@ -133,12 +137,11 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     if (!teamName.trim()) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const created = await createTeam(token, teamName.trim());
       setTeamName("");
       setModalMode(null);
-      setNotice(`已创建团队「${created.name}」。`);
+      toast.success(`已创建团队「${created.name}」`);
       await loadTeams();
       setSelectedTeamId(created.id);
     } catch (err) {
@@ -153,12 +156,11 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     if (!joinCode.trim()) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const joined = await joinTeamByCode(token, joinCode.trim());
       setJoinCode("");
       setModalMode(null);
-      setNotice(`已加入团队「${joined.name}」。`);
+      toast.success(`已加入团队「${joined.name}」`);
       await loadTeams();
       setSelectedTeamId(joined.id);
       await onWebsitesChanged();
@@ -173,11 +175,10 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     if (!selectedTeam || !inviteUsername.trim()) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const added = await addTeamMember(token, selectedTeam.id, inviteUsername.trim(), inviteRole);
       setInviteUsername("");
-      setNotice(`已将 ${added.username} 添加到团队。`);
+      toast.success(`已将 ${added.username} 添加到团队`);
       await loadMembers(selectedTeam.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "添加成员失败");
@@ -192,6 +193,7 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     setError(null);
     try {
       await updateTeamMemberRole(token, selectedTeam.id, member.user_id, nextRole);
+      toast.success(`已将 ${member.username} 调整为「${ROLE_LABELS[nextRole]}」`);
       await loadMembers(selectedTeam.id);
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新成员角色失败");
@@ -200,12 +202,16 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     }
   };
 
-  const handleRemoveMember = async (member: TeamMemberDetail) => {
-    if (!selectedTeam) return;
+  const confirmRemoveMember = async () => {
+    if (!selectedTeam || !pendingRemoveMember) return;
+    const target = pendingRemoveMember;
+    const isSelf = target.user_id === currentUserId;
     setBusy(true);
     setError(null);
     try {
-      await removeTeamMember(token, selectedTeam.id, member.user_id);
+      await removeTeamMember(token, selectedTeam.id, target.user_id);
+      setPendingRemoveMember(null);
+      toast.success(isSelf ? `已退出团队「${selectedTeam.name}」` : `已将 ${target.username} 移出团队`);
       await loadTeams();
       await loadMembers(selectedTeam.id);
       await onWebsitesChanged();
@@ -216,13 +222,14 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     }
   };
 
-  const handleRotateCode = async () => {
+  const confirmRotateCode = async () => {
     if (!selectedTeam) return;
     setBusy(true);
     setError(null);
     try {
       await rotateTeamAccessCode(token, selectedTeam.id);
-      setNotice("团队邀请码已重置。");
+      setRotateConfirmOpen(false);
+      toast.success("团队邀请码已重置，旧邀请码已立即失效");
       await loadTeams();
     } catch (err) {
       setError(err instanceof Error ? err.message : "重置邀请码失败");
@@ -236,6 +243,7 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     setError(null);
     try {
       await assignWebsiteTeam(token, site.ID, targetTeamId);
+      toast.success(targetTeamId ? `已将「${site.Name}」共享给本团队` : `已取消「${site.Name}」的团队共享`);
       await onWebsitesChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "变更站点归属失败");
@@ -245,12 +253,10 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
   };
 
   const copyAccessCode = async (code: string) => {
-    try {
-      await navigator.clipboard.writeText(code);
+    const ok = await copyToClipboard(code, "团队邀请码已复制");
+    if (ok) {
       setCopiedCode(true);
       window.setTimeout(() => setCopiedCode(false), 1800);
-    } catch {
-      // 忽略剪贴板异常。
     }
   };
 
@@ -287,14 +293,6 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
         </div>
       </div>
 
-      {notice && (
-        <Alert status="accent">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       {error && (
         <Alert status="danger">
           <Alert.Indicator />
@@ -352,7 +350,7 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
                         <span>{copiedCode ? "已复制" : "复制"}</span>
                       </Button>
                       {canManage && (
-                        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleRotateCode()}>
+                        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => setRotateConfirmOpen(true)}>
                           重置
                         </Button>
                       )}
@@ -456,7 +454,7 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
                                 size="sm"
                                 variant="danger-soft"
                                 isDisabled={busy}
-                                onPress={() => void handleRemoveMember(m)}
+                                onPress={() => setPendingRemoveMember(m)}
                               >
                                 {isSelf ? "退出" : "移出"}
                               </Button>
@@ -583,6 +581,38 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingRemoveMember)}
+        title={pendingRemoveMember?.user_id === currentUserId ? "确认退出团队" : "确认移出团队成员"}
+        description={
+          pendingRemoveMember && selectedTeam
+            ? pendingRemoveMember.user_id === currentUserId
+              ? `确定要退出团队「${selectedTeam.name}」吗？退出后将失去该团队下共享网站的访问权限。`
+              : `确定要将成员「${pendingRemoveMember.username}」移出团队「${selectedTeam.name}」吗？`
+            : ""
+        }
+        confirmLabel={pendingRemoveMember?.user_id === currentUserId ? "确认退出" : "确认移出"}
+        isPending={busy}
+        onConfirm={confirmRemoveMember}
+        onClose={() => setPendingRemoveMember(null)}
+      />
+
+      <ConfirmDialog
+        isOpen={rotateConfirmOpen}
+        title="确认重置团队邀请码"
+        description={
+          selectedTeam
+            ? `重置后，团队「${selectedTeam.name}」原有的邀请码将立即失效，新成员需使用新邀请码加入。`
+            : ""
+        }
+        confirmLabel="确认重置"
+        status="warning"
+        confirmVariant="primary"
+        isPending={busy}
+        onConfirm={confirmRotateCode}
+        onClose={() => setRotateConfirmOpen(false)}
+      />
     </div>
   );
 }

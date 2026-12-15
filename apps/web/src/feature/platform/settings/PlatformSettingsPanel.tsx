@@ -1,4 +1,4 @@
-import { Alert, Button, Card, EmptyState, Input, Label, Spinner, Surface, Switch, TextField } from "@heroui/react";
+import { Alert, Button, Card, EmptyState, Input, Label, Spinner, Surface, Switch, TextField, toast } from "@heroui/react";
 import { useCallback, useEffect, useState } from "react";
 
 import {
@@ -19,7 +19,6 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
   const [domainsText, setDomainsText] = useState<string>("");
   const [stepUpTicket, setStepUpTicket] = useState<string>("");
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -47,7 +46,6 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
     if (!settings) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const parsedDomains = domainsText
         .split(",")
@@ -64,7 +62,7 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
       setSettings(res.settings);
       setDomainsText((res.settings.allowed_webhook_domains || []).join(", "));
       setStepUpTicket("");
-      setNotice("系统配置已保存并即时生效。");
+      toast.success("系统配置已保存并即时生效");
     } catch (err) {
       setError(err instanceof Error ? err.message : "保存系统配置失败");
     } finally {
@@ -74,14 +72,6 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
 
   return (
     <div className="flex flex-col gap-5">
-      {notice && (
-        <Alert status="success">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       {error && (
         <Alert status="danger">
           <Alert.Indicator />

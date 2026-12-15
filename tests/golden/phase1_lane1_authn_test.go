@@ -252,12 +252,32 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 		t.Fatalf("unexpected persisted counts: events=%d seqs=%d watermarks=%d", dbEvents, dbSeqs, dbWatermarks)
 	}
 
-	// 9. Refresh CAS 正常轮换 + 重放旧 Refresh 令牌 -> 事务外撤销全会话 -> 原 Access 令牌即刻失效。
+	// 9. Refresh CAS 正常轮换（JSON 与 Host-Only HttpOnly Cookie 双路径）+ 重放旧 Refresh 令牌 -> 事务外撤销全会话 -> 原 Access 令牌即刻失效。
 	refreshReqBody := fmt.Sprintf(`{"session_no":"%s","principal_id":"%s","role":"admin","refresh_token":"%s"}`,
 		loginOut.SessionNo, adminID, loginOut.RefreshToken)
 	rotRec := doJSON(e, http.MethodPost, "/v1/iam/authn/me/refresh", refreshReqBody, "")
 	if rotRec.Code != http.StatusOK {
 		t.Fatalf("first refresh CAS failed: code=%d body=%s", rotRec.Code, rotRec.Body.String())
+	}
+	var refreshCookie *http.Cookie
+	for _, ck := range rotRec.Result().Cookies() {
+		if ck.Name == "umami_refresh" {
+			refreshCookie = ck
+			if !ck.HttpOnly || ck.Domain != "" || ck.Path != "/v1/iam/authn/me" {
+				t.Fatalf("unexpected umami_refresh cookie attributes: %+v", ck)
+			}
+		}
+	}
+	if refreshCookie == nil {
+		t.Fatal("expected Host-Only HttpOnly umami_refresh cookie on refresh response")
+	}
+	cookieReq := httptest.NewRequest(http.MethodPost, "/v1/iam/authn/me/refresh", nil)
+	cookieReq.AddCookie(refreshCookie)
+	cookieReq.RemoteAddr = "198.51.100.77:54321"
+	cookieRec := httptest.NewRecorder()
+	e.ServeHTTP(cookieRec, cookieReq)
+	if cookieRec.Code != http.StatusOK {
+		t.Fatalf("cookie-based refresh CAS failed: code=%d body=%s", cookieRec.Code, cookieRec.Body.String())
 	}
 	// 重放已作废的 refresh 令牌。
 	replayRec := doJSON(e, http.MethodPost, "/v1/iam/authn/me/refresh", refreshReqBody, "")

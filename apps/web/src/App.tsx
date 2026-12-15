@@ -1,11 +1,16 @@
-import { Card, EmptyState, Spinner } from "@heroui/react";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Card, EmptyState, Spinner, Toast, toast } from "@heroui/react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  broadcastAuthLogout,
+  COOKIE_AUTH_TOKEN,
   fetchMyProfile,
+  getActiveAccessToken,
   listWebsites,
   type LoginResponse,
   logoutSession,
+  registerAuthLifecycle,
+  setActiveAccessToken,
   type SystemRole,
   type WebsiteItem,
 } from "./shared/apiClient";
@@ -144,6 +149,31 @@ function saveStoredSession(session: StoredSession) {
   }
 }
 
+const WEBSITE_TAB_TITLES: Record<WebsiteSubTab, string> = {
+  overview: "站点概览",
+  realtime: "实时监控",
+  sessions: "会话列表",
+  events: "事件明细",
+  reports: "高级报表",
+  segments: "分段与标注",
+  experience: "体验分析",
+  settings: "站点设置",
+};
+
+const SECTION_TITLES: Record<AppRoute["section"], string> = {
+  websites: "所有网站",
+  links: "短链追踪",
+  pixels: "追踪像素",
+  boards: "自定义看板",
+  teams: "团队协作",
+  users: "用户管理",
+  settings: "个人与系统设置",
+};
+
+function hasDeepLinkTarget(route: AppRoute): boolean {
+  return route.section !== "websites" || Boolean(route.websiteId);
+}
+
 function PageFallback() {
   return (
     <div className="flex min-h-[240px] flex-col items-center justify-center gap-3 py-16 text-sm text-muted">
@@ -161,14 +191,23 @@ export function App() {
       return false;
     }
   });
-  const [session, setSession] = useState<StoredSession | null>(() => loadStoredSession());
+  const [session, setSession] = useState<StoredSession | null>(() => {
+    const stored = loadStoredSession();
+    if (stored) {
+      setActiveAccessToken(stored.token);
+    }
+    return stored;
+  });
+  const shareSlug = extractShareSlug(window.location.pathname);
+  const [bootstrapping, setBootstrapping] = useState<boolean>(() => !shareSlug && !loadStoredSession());
   const [route, setRoute] = useState<AppRoute>(() => parseRouteFromPath(window.location.pathname));
   const [websites, setWebsites] = useState<WebsiteItem[]>([]);
   const [activeSiteId, setActiveSiteId] = useState<string>("");
   const [datePreset, setDatePreset] = useState<DateRangePreset>("7d");
   const [timezone, setTimezone] = useState<string>("Asia/Shanghai");
+  const sessionRef = useRef<StoredSession | null>(session);
+  sessionRef.current = session;
 
-  const shareSlug = extractShareSlug(window.location.pathname);
   const windowBounds = useMemo(() => buildDateWindow(datePreset, timezone), [datePreset, timezone]);
 
   useEffect(() => {
@@ -202,6 +241,7 @@ export function App() {
   }, []);
 
   const clearSession = useCallback(() => {
+    setActiveAccessToken(null);
     setSession(null);
     setWebsites([]);
     setActiveSiteId("");
@@ -212,14 +252,83 @@ export function App() {
     }
   }, []);
 
-  const refreshProfileAndWebsites = useCallback(async () => {
-    if (!session?.token) return;
-    try {
-      const [profile, res] = await Promise.all([fetchMyProfile(session.token), listWebsites(session.token)]);
-      if (profile.role !== session.role || profile.username !== session.username) {
-        const nextSession: StoredSession = {
-          ...session,
+  // 注册 401 单飞续签与跨标签页会话同步钩子；令牌续签后原位更新状态，会话真正过期时保留当前深链等待重登。
+  useEffect(() => {
+    return registerAuthLifecycle({
+      onTokenRefreshed: (res) => {
+        setSession((prev) => {
+          const next: StoredSession = {
+            username: res.username || prev?.username || "",
+            token: res.access_token,
+            principalId: res.principal_id || prev?.principalId || "",
+            role: res.role ?? prev?.role ?? "user",
+          };
+          saveStoredSession(next);
+          return next;
+        });
+      },
+      onSessionExpired: () => {
+        const hadSession = Boolean(sessionRef.current);
+        clearSession();
+        if (hadSession) {
+          toast.warning("登录状态已过期", {
+            description: "请重新登录，验证通过后将自动回到当前页面。",
+          });
+        }
+      },
+    });
+  }, [clearSession]);
+
+  // 新标签页或刷新后 sessionStorage 为空时，尝试经由同源 Host-Only Cookie（含 401 自动续签）静默恢复会话。
+  useEffect(() => {
+    if (shareSlug || sessionRef.current) {
+      setBootstrapping(false);
+      return;
+    }
+    let cancelled = false;
+    setBootstrapping(true);
+    void (async () => {
+      try {
+        const profile = await fetchMyProfile(COOKIE_AUTH_TOKEN);
+        if (cancelled) return;
+        const activeToken = getActiveAccessToken() ?? COOKIE_AUTH_TOKEN;
+        const restored: StoredSession = {
           username: profile.username,
+          token: activeToken,
+          principalId: profile.id,
+          role: profile.role,
+        };
+        setSession(restored);
+        saveStoredSession(restored);
+      } catch {
+        // 无有效同源会话 Cookie，正常进入登录页并保留当前深链路由。
+      } finally {
+        if (!cancelled) {
+          setBootstrapping(false);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [shareSlug]);
+
+  const refreshProfileAndWebsites = useCallback(async () => {
+    const active = sessionRef.current;
+    if (!active?.token) return;
+    try {
+      const [profile, res] = await Promise.all([fetchMyProfile(active.token), listWebsites(active.token)]);
+      const latestToken = getActiveAccessToken() ?? active.token;
+      if (
+        profile.role !== active.role ||
+        profile.username !== active.username ||
+        profile.id !== active.principalId ||
+        latestToken !== active.token
+      ) {
+        const nextSession: StoredSession = {
+          username: profile.username,
+          token: latestToken,
+          principalId: profile.id,
           role: profile.role,
         };
         setSession(nextSession);
@@ -241,21 +350,42 @@ export function App() {
         clearSession();
       }
     }
-  }, [session, clearSession]);
+  }, [clearSession]);
 
   const refreshWebsitesOnly = useCallback(async () => {
-    if (!session?.token) return;
-    const res = await listWebsites(session.token);
+    const active = sessionRef.current;
+    if (!active?.token) return;
+    const res = await listWebsites(active.token);
     setWebsites(res.items);
-  }, [session?.token]);
+  }, []);
 
+  const sessionPrincipalKey = session ? `${session.principalId}:${Boolean(session.token)}` : "";
   useEffect(() => {
-    if (session?.token && !shareSlug) {
+    if (sessionPrincipalKey && !shareSlug) {
       void refreshProfileAndWebsites();
     }
-    // 仅在令牌变化或切换回控制台时拉取档案与站点清单。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [session?.token, shareSlug]);
+  }, [sessionPrincipalKey, shareSlug, refreshProfileAndWebsites]);
+
+  // 随路由与当前站点动态同步浏览器标签页标题，避免全站恒定显示静态名称。
+  useEffect(() => {
+    if (shareSlug) return;
+    if (bootstrapping) {
+      document.title = "正在恢复会话 - Umami";
+      return;
+    }
+    if (!session) {
+      document.title = "登录 - Umami";
+      return;
+    }
+    if (route.section === "websites" && route.websiteId) {
+      const tab = route.websiteTab ?? "overview";
+      const tabTitle = WEBSITE_TAB_TITLES[tab] ?? "站点概览";
+      const matchedSite = websites.find((w) => w.ID === route.websiteId);
+      document.title = matchedSite ? `${tabTitle} · ${matchedSite.Name} - Umami` : `${tabTitle} - Umami`;
+      return;
+    }
+    document.title = `${SECTION_TITLES[route.section] ?? "控制台"} - Umami`;
+  }, [shareSlug, bootstrapping, session, route, websites]);
 
   const handleLoginSuccess = (username: string, res: LoginResponse) => {
     const stored: StoredSession = {
@@ -264,217 +394,248 @@ export function App() {
       principalId: res.principal_id,
       role: res.role ?? "user",
     };
+    setActiveAccessToken(stored.token);
     setSession(stored);
     saveStoredSession(stored);
-    navigate({ section: "websites" });
+    toast.success(`欢迎回来，${stored.username}`);
+    if (hasDeepLinkTarget(route)) {
+      if (route.section === "users" && stored.role !== "admin") {
+        navigate({ section: "websites" });
+      } else {
+        navigate(route);
+      }
+    } else {
+      navigate({ section: "websites" });
+    }
   };
 
   const handleLogout = async () => {
-    if (session?.token) {
+    const active = sessionRef.current;
+    if (active?.token) {
       try {
-        await logoutSession(session.token);
+        await logoutSession(active.token);
       } catch {
         // 登出清理本地状态。
       }
     }
+    broadcastAuthLogout();
     clearSession();
+    setRoute({ section: "websites" });
     window.history.replaceState({}, "", "/");
+    toast.info("已退出登录");
   };
 
-  if (shareSlug) {
-    return (
-      <Suspense fallback={<PageFallback />}>
-        <SharePublicPage slug={shareSlug} dark={dark} onToggleDark={() => setDark((d) => !d)} />
-      </Suspense>
-    );
-  }
+  const renderAppView = () => {
+    if (shareSlug) {
+      return (
+        <Suspense fallback={<PageFallback />}>
+          <SharePublicPage slug={shareSlug} dark={dark} onToggleDark={() => setDark((d) => !d)} />
+        </Suspense>
+      );
+    }
 
-  if (!session) {
-    return (
-      <Suspense fallback={<PageFallback />}>
-        <LoginPage dark={dark} onToggleDark={() => setDark((d) => !d)} onSuccess={handleLoginSuccess} />
-      </Suspense>
-    );
-  }
+    if (bootstrapping) {
+      return (
+        <div className="flex min-h-screen items-center justify-center bg-background text-foreground">
+          <PageFallback />
+        </div>
+      );
+    }
 
-  const currentWebsite =
-    (route.websiteId ? websites.find((w) => w.ID === route.websiteId) : undefined) ??
-    websites.find((w) => w.ID === activeSiteId) ??
-    websites[0] ??
-    null;
+    if (!session) {
+      return (
+        <Suspense fallback={<PageFallback />}>
+          <LoginPage dark={dark} onToggleDark={() => setDark((d) => !d)} onSuccess={handleLoginSuccess} />
+        </Suspense>
+      );
+    }
 
-  const renderMainContent = () => {
-    if (route.section === "websites" && route.websiteId) {
-      const site = websites.find((w) => w.ID === route.websiteId);
-      if (!site) {
-        return (
-          <Card>
-            <Card.Content>
-              <EmptyState className="flex flex-col items-center justify-center gap-3 py-16 text-center text-sm text-muted">
-                {websites.length === 0 ? (
-                  <>
-                    <Spinner size="md" color="accent" aria-label="正在加载网站数据" />
-                    <span>正在加载网站数据...</span>
-                  </>
-                ) : (
-                  <span>未找到该网站或暂无访问权限</span>
-                )}
-              </EmptyState>
-            </Card.Content>
-          </Card>
-        );
+    const currentWebsite =
+      (route.websiteId ? websites.find((w) => w.ID === route.websiteId) : undefined) ??
+      websites.find((w) => w.ID === activeSiteId) ??
+      websites[0] ??
+      null;
+
+    const renderMainContent = () => {
+      if (route.section === "websites" && route.websiteId) {
+        const site = websites.find((w) => w.ID === route.websiteId);
+        if (!site) {
+          return (
+            <Card>
+              <Card.Content>
+                <EmptyState className="flex flex-col items-center justify-center gap-3 py-16 text-center text-sm text-muted">
+                  {websites.length === 0 ? (
+                    <>
+                      <Spinner size="md" color="accent" aria-label="正在加载网站数据" />
+                      <span>正在加载网站数据...</span>
+                    </>
+                  ) : (
+                    <span>未找到该网站或暂无访问权限</span>
+                  )}
+                </EmptyState>
+              </Card.Content>
+            </Card>
+          );
+        }
+        const tab = route.websiteTab ?? "overview";
+        switch (tab) {
+          case "realtime":
+            return <RealtimePage token={session.token} website={site} />;
+          case "sessions":
+            return (
+              <SessionsPage
+                token={session.token}
+                website={site}
+                datePreset={datePreset}
+                onDatePresetChange={setDatePreset}
+                timezone={timezone}
+              />
+            );
+          case "events":
+            return (
+              <EventsPage
+                token={session.token}
+                website={site}
+                datePreset={datePreset}
+                onDatePresetChange={setDatePreset}
+                timezone={timezone}
+              />
+            );
+          case "reports":
+            return (
+              <ReportWorkbench
+                token={session.token}
+                websiteId={site.ID}
+                websiteName={site.Name}
+                datePreset={datePreset}
+                onDatePresetChange={setDatePreset}
+                startAt={windowBounds.startAt}
+                endAt={windowBounds.endAt}
+                timezone={timezone}
+              />
+            );
+          case "segments":
+            return <SegmentAnnotationManager token={session.token} websiteId={site.ID} websiteName={site.Name} />;
+          case "experience":
+            return <ExperienceWorkbench token={session.token} websiteId={site.ID} websiteName={site.Name} />;
+          case "settings":
+            return (
+              <WebsiteSettingsPage
+                token={session.token}
+                website={site}
+                onWebsiteUpdated={(updated) =>
+                  setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)))
+                }
+              />
+            );
+          default:
+            return (
+              <WebsiteOverviewPage
+                token={session.token}
+                website={site}
+                datePreset={datePreset}
+                onDatePresetChange={setDatePreset}
+                timezone={timezone}
+                onTimezoneChange={setTimezone}
+                onOpenSettings={() =>
+                  navigate({ section: "websites", websiteId: site.ID, websiteTab: "settings" })
+                }
+              />
+            );
+        }
       }
-      const tab = route.websiteTab ?? "overview";
-      switch (tab) {
-        case "realtime":
-          return <RealtimePage token={session.token} website={site} />;
-        case "sessions":
+
+      switch (route.section) {
+        case "links":
           return (
-            <SessionsPage
+            <LinkPixelManager
               token={session.token}
-              website={site}
-              datePreset={datePreset}
-              onDatePresetChange={setDatePreset}
-              timezone={timezone}
+              mode="link"
+              websites={websites}
+              selectedWebsiteId={currentWebsite?.ID ?? ""}
+              onSelectWebsite={setActiveSiteId}
             />
           );
-        case "events":
+        case "pixels":
           return (
-            <EventsPage
+            <LinkPixelManager
               token={session.token}
-              website={site}
-              datePreset={datePreset}
-              onDatePresetChange={setDatePreset}
-              timezone={timezone}
+              mode="pixel"
+              websites={websites}
+              selectedWebsiteId={currentWebsite?.ID ?? ""}
+              onSelectWebsite={setActiveSiteId}
             />
           );
-        case "reports":
+        case "boards":
           return (
-            <ReportWorkbench
+            <BoardBuilder
               token={session.token}
-              websiteId={site.ID}
-              websiteName={site.Name}
-              datePreset={datePreset}
-              onDatePresetChange={setDatePreset}
+              websites={websites}
+              selectedWebsiteId={currentWebsite?.ID ?? ""}
+              onSelectWebsite={setActiveSiteId}
               startAt={windowBounds.startAt}
               endAt={windowBounds.endAt}
               timezone={timezone}
             />
           );
-        case "segments":
-          return <SegmentAnnotationManager token={session.token} websiteId={site.ID} websiteName={site.Name} />;
-        case "experience":
-          return <ExperienceWorkbench token={session.token} websiteId={site.ID} websiteName={site.Name} />;
-        case "settings":
+        case "teams":
           return (
-            <WebsiteSettingsPage
+            <TeamWorkspace
               token={session.token}
-              website={site}
-              onWebsiteUpdated={(updated) =>
-                setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)))
-              }
+              currentUserId={session.principalId}
+              websites={websites}
+              onWebsitesChanged={refreshWebsitesOnly}
             />
           );
+        case "users":
+          return (
+            <UsersPage
+              token={session.token}
+              currentUserId={session.principalId}
+              currentUserRole={session.role}
+            />
+          );
+        case "settings":
+          return <SettingsPage token={session.token} username={session.username} userRole={session.role} />;
         default:
           return (
-            <WebsiteOverviewPage
+            <WebsitesPage
               token={session.token}
-              website={site}
-              datePreset={datePreset}
-              onDatePresetChange={setDatePreset}
-              timezone={timezone}
-              onTimezoneChange={setTimezone}
-              onOpenSettings={() =>
-                navigate({ section: "websites", websiteId: site.ID, websiteTab: "settings" })
+              userRole={session.role}
+              websites={websites}
+              onRefresh={refreshWebsitesOnly}
+              onOpenWebsite={(websiteId, tab = "overview") =>
+                navigate({ section: "websites", websiteId, websiteTab: tab })
               }
             />
           );
       }
-    }
+    };
 
-    switch (route.section) {
-      case "links":
-        return (
-          <LinkPixelManager
-            token={session.token}
-            mode="link"
-            websites={websites}
-            selectedWebsiteId={currentWebsite?.ID ?? ""}
-            onSelectWebsite={setActiveSiteId}
-          />
-        );
-      case "pixels":
-        return (
-          <LinkPixelManager
-            token={session.token}
-            mode="pixel"
-            websites={websites}
-            selectedWebsiteId={currentWebsite?.ID ?? ""}
-            onSelectWebsite={setActiveSiteId}
-          />
-        );
-      case "boards":
-        return (
-          <BoardBuilder
-            token={session.token}
-            websites={websites}
-            selectedWebsiteId={currentWebsite?.ID ?? ""}
-            onSelectWebsite={setActiveSiteId}
-            startAt={windowBounds.startAt}
-            endAt={windowBounds.endAt}
-            timezone={timezone}
-          />
-        );
-      case "teams":
-        return (
-          <TeamWorkspace
-            token={session.token}
-            currentUserId={session.principalId}
-            websites={websites}
-            onWebsitesChanged={refreshWebsitesOnly}
-          />
-        );
-      case "users":
-        return (
-          <UsersPage
-            token={session.token}
-            currentUserId={session.principalId}
-            currentUserRole={session.role}
-          />
-        );
-      case "settings":
-        return <SettingsPage token={session.token} username={session.username} userRole={session.role} />;
-      default:
-        return (
-          <WebsitesPage
-            token={session.token}
-            userRole={session.role}
-            websites={websites}
-            onRefresh={refreshWebsitesOnly}
-            onOpenWebsite={(websiteId, tab = "overview") =>
-              navigate({ section: "websites", websiteId, websiteTab: tab })
-            }
-          />
-        );
-    }
+    return (
+      <Suspense fallback={<PageFallback />}>
+        <AppShell
+          route={route}
+          websites={websites}
+          username={session.username}
+          userRole={session.role}
+          dark={dark}
+          datePreset={datePreset}
+          onDatePresetChange={setDatePreset}
+          onToggleDark={() => setDark((d) => !d)}
+          onLogout={() => void handleLogout()}
+          onNavigate={navigate}
+        >
+          <Suspense fallback={<PageFallback />}>{renderMainContent()}</Suspense>
+        </AppShell>
+      </Suspense>
+    );
   };
 
   return (
-    <Suspense fallback={<PageFallback />}>
-      <AppShell
-        route={route}
-        websites={websites}
-        username={session.username}
-        userRole={session.role}
-        dark={dark}
-        datePreset={datePreset}
-        onDatePresetChange={setDatePreset}
-        onToggleDark={() => setDark((d) => !d)}
-        onLogout={() => void handleLogout()}
-        onNavigate={navigate}
-      >
-        <Suspense fallback={<PageFallback />}>{renderMainContent()}</Suspense>
-      </AppShell>
-    </Suspense>
+    <>
+      <Toast.Provider placement="bottom end" maxVisibleToasts={4} />
+      {renderAppView()}
+    </>
   );
 }

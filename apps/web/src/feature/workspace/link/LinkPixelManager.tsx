@@ -14,6 +14,7 @@ import {
   Spinner,
   Surface,
   TextField,
+  toast,
 } from "@heroui/react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
 
@@ -27,6 +28,8 @@ import {
   type WorkspaceLinkHitItem,
   type WorkspaceLinkItem,
 } from "../../../shared/apiClient";
+import { copyToClipboard } from "../../../shared/clipboard";
+import { ConfirmDialog } from "../../../shared/ConfirmDialog";
 import { formatExactNumber, formatShortDateTime } from "../../../shared/dateRange";
 import { CopyIcon, PlusIcon } from "../../../shared/icons";
 
@@ -55,8 +58,8 @@ export function LinkPixelManager({
   const [targetUrl, setTargetUrl] = useState("https://");
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [deletingItem, setDeletingItem] = useState<WorkspaceLinkItem | null>(null);
 
   const isLink = mode === "link";
   const prefix = isLink ? "/q/" : "/p/";
@@ -112,7 +115,6 @@ export function LinkPixelManager({
     if (!selectedWebsiteId || !name.trim()) return;
     setBusy(true);
     setError(null);
-    setNotice(null);
     try {
       const created = await createWorkspaceLink(token, selectedWebsiteId, {
         kind: mode,
@@ -126,7 +128,7 @@ export function LinkPixelManager({
       setSlug("");
       setTargetUrl("https://");
       setCreateOpen(false);
-      setNotice(isLink ? `已创建短链 ${prefix}${created.slug}` : `已创建追踪像素 ${prefix}${created.slug}`);
+      toast.success(isLink ? `已创建短链 ${prefix}${created.slug}` : `已创建追踪像素 ${prefix}${created.slug}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "创建失败");
     } finally {
@@ -140,6 +142,7 @@ export function LinkPixelManager({
     try {
       const updated = await updateWorkspaceLink(token, selectedWebsiteId, item.id, { enabled: !item.enabled });
       setItems((prev) => prev.map((x) => (x.id === updated.id ? updated : x)));
+      toast.success(`已${updated.enabled ? "启用" : "停用"}「${updated.name}」`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新状态失败");
     } finally {
@@ -147,13 +150,17 @@ export function LinkPixelManager({
     }
   };
 
-  const handleDelete = async (item: WorkspaceLinkItem) => {
+  const confirmDelete = async () => {
+    if (!deletingItem) return;
+    const target = deletingItem;
     setBusy(true);
     setError(null);
     try {
-      await deleteWorkspaceLink(token, selectedWebsiteId, item.id);
-      setItems((prev) => prev.filter((x) => x.id !== item.id));
-      if (selectedId === item.id) setSelectedId("");
+      await deleteWorkspaceLink(token, selectedWebsiteId, target.id);
+      setItems((prev) => prev.filter((x) => x.id !== target.id));
+      if (selectedId === target.id) setSelectedId("");
+      setDeletingItem(null);
+      toast.success(`已删除${isLink ? "短链" : "追踪像素"}「${target.name}」`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "删除失败");
     } finally {
@@ -164,12 +171,10 @@ export function LinkPixelManager({
   const handleCopy = async (item: WorkspaceLinkItem) => {
     const fullUrl = `${origin}${prefix}${item.slug}`;
     const value = isLink ? fullUrl : `<img src="${fullUrl}" width="1" height="1" alt="" />`;
-    try {
-      await navigator.clipboard.writeText(value);
+    const ok = await copyToClipboard(value, isLink ? "短链地址已复制" : "像素嵌入代码已复制");
+    if (ok) {
       setCopiedId(item.id);
       window.setTimeout(() => setCopiedId(null), 1800);
-    } catch {
-      // 忽略剪贴板异常。
     }
   };
 
@@ -225,14 +230,6 @@ export function LinkPixelManager({
         </div>
       </div>
 
-      {notice && (
-        <Alert status="accent">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Description>{notice}</Alert.Description>
-          </Alert.Content>
-        </Alert>
-      )}
       {error && (
         <Alert status="danger">
           <Alert.Indicator />
@@ -269,19 +266,29 @@ export function LinkPixelManager({
                     <Surface
                       key={item.id}
                       variant={active ? "secondary" : "default"}
-                      onClick={() => setSelectedId(item.id)}
-                      className="flex cursor-pointer flex-col gap-2.5 px-5 py-4"
+                      className="flex flex-col gap-2.5 px-5 py-4"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="ghost"
+                          aria-pressed={active}
+                          onPress={() => setSelectedId(item.id)}
+                          className="h-auto min-w-0 justify-start gap-2 px-1.5 py-0.5 text-left"
+                        >
                           <span className="text-sm font-medium text-foreground">{item.name}</span>
                           <Chip color={item.enabled ? "success" : "default"} variant="soft" size="sm">
                             <Chip.Label>{item.enabled ? "启用" : "停用"}</Chip.Label>
                           </Chip>
-                        </div>
-                        <span className="text-sm font-semibold text-foreground tabular-nums">
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant={active ? "secondary" : "ghost"}
+                          aria-label={`查看 ${item.name} 最近访问记录`}
+                          onPress={() => setSelectedId(item.id)}
+                          className="tabular-nums"
+                        >
                           {formatExactNumber(item.hit_count)} 次访问
-                        </span>
+                        </Button>
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -292,7 +299,6 @@ export function LinkPixelManager({
                                 href={fullUrl}
                                 target="_blank"
                                 rel="noreferrer"
-                                onClick={(e) => e.stopPropagation()}
                                 className="font-mono text-xs text-foreground"
                               >
                                 {prefix}
@@ -309,7 +315,7 @@ export function LinkPixelManager({
                           {isLink && <div className="mt-0.5 truncate">{item.target_url}</div>}
                         </div>
 
-                        <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-center gap-1.5">
                           <Button size="sm" variant="secondary" onPress={() => void handleCopy(item)}>
                             <CopyIcon className="h-3.5 w-3.5" />
                             <span>{copiedId === item.id ? "已复制" : isLink ? "复制链接" : "复制代码"}</span>
@@ -321,7 +327,7 @@ export function LinkPixelManager({
                             size="sm"
                             variant="danger-soft"
                             isDisabled={busy}
-                            onPress={() => void handleDelete(item)}
+                            onPress={() => setDeletingItem(item)}
                           >
                             删除
                           </Button>
@@ -397,6 +403,20 @@ export function LinkPixelManager({
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>
+
+      <ConfirmDialog
+        isOpen={Boolean(deletingItem)}
+        title={isLink ? "确认删除短链" : "确认删除追踪像素"}
+        description={
+          deletingItem
+            ? `确定要永久删除${isLink ? "短链" : "追踪像素"}「${deletingItem.name}」（${prefix}${deletingItem.slug}）吗？关联的访问记录将不再可查，此操作不可撤销。`
+            : ""
+        }
+        confirmLabel="确认删除"
+        isPending={busy}
+        onConfirm={confirmDelete}
+        onClose={() => setDeletingItem(null)}
+      />
     </div>
   );
 }

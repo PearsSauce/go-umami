@@ -115,6 +115,7 @@ func (uc *Refresh) Handle(ctx context.Context, in RefreshInput) (LoginOutput, er
 			RefreshToken: nextPlain,
 			SessionNo:    in.SessionNo,
 			PrincipalID:  in.PrincipalID,
+			Role:         in.Role,
 			ExpiresAt:    accessExp,
 		}
 		return nil

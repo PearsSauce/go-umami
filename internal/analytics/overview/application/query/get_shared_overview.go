@@ -143,8 +143,13 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	}
 
 	var topPages, countries, regions, cities []overviewdomain.MetricItem
+	var visitStats overviewdomain.VisitSummaryStats
 	if err := database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
 		var mErr error
+		visitStats, mErr = uc.repo.QueryVisitSummaryStats(txCtx, scope.WebsiteID, in.Start, in.End, filters)
+		if mErr != nil {
+			return mErr
+		}
 		topPages, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "url_path", in.Start, in.End, filters, 10)
 		if mErr != nil {
 			return mErr
@@ -163,6 +168,10 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	}); err != nil {
 		return overviewdomain.SharedOverviewResult{}, fmt.Errorf("query shared overview breakdowns: %w", err)
 	}
+
+	overviewRes.Stats.Visits = visitStats.Visits
+	overviewRes.Stats.Bounces = visitStats.Bounces
+	overviewRes.Stats.TotalDurationSec = visitStats.TotalDurationSec
 
 	return overviewdomain.SharedOverviewResult{
 		Website:   scope,

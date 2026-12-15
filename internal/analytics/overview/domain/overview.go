@@ -67,14 +67,24 @@ type SharedOverviewResult struct {
 	Cities    []MetricItem      `json:"cities"`
 }
 
-// OverviewStats 为大盘概览聚合结果（含 100% 精确 UV 与实际命中路由层）。
+// OverviewStats 为大盘概览聚合结果（含 100% 精确 UV、精确会话统计与实际命中路由层）。
 type OverviewStats struct {
-	WebsiteID uuid.UUID  `json:"website_id"`
-	Timezone  string     `json:"timezone"`
-	RouteUsed QueryRoute `json:"route_used"`
-	Pageviews int64      `json:"pageviews"`
-	Events    int64      `json:"events"`
-	Visitors  uint64     `json:"visitors"`
+	WebsiteID        uuid.UUID  `json:"website_id"`
+	Timezone         string     `json:"timezone"`
+	RouteUsed        QueryRoute `json:"route_used"`
+	Pageviews        int64      `json:"pageviews"`
+	Events           int64      `json:"events"`
+	Visitors         uint64     `json:"visitors"`
+	Visits           int64      `json:"visits"`
+	Bounces          int64      `json:"bounces"`
+	TotalDurationSec int64      `json:"total_duration_sec"`
+}
+
+// VisitSummaryStats 表示查询窗与筛选条件下的精确访问次数、跳出次数与总停留秒数。
+type VisitSummaryStats struct {
+	Visits           int64
+	Bounces          int64
+	TotalDurationSec int64
 }
 
 // TimeSeriesPoint 表示按目标时区自然日切分的单日 PV 与 100% 精确 UV。
@@ -142,6 +152,7 @@ type Repository interface {
 	QuerySiteTZBitmap(ctx context.Context, websiteID uuid.UUID, siteTZ string, start, end time.Time) (OverviewResult, error)
 	QueryUTCHourlySplice(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time, singleDim *FilterClause) (OverviewResult, error)
 	QueryHypercoreExact(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time, filters []FilterClause) (OverviewResult, error)
+	QueryVisitSummaryStats(ctx context.Context, websiteID uuid.UUID, start, end time.Time, filters []FilterClause) (VisitSummaryStats, error)
 	QueryActiveVisitors(ctx context.Context, websiteID uuid.UUID, since, now time.Time) (uint64, error)
 	QueryMetrics(ctx context.Context, websiteID uuid.UUID, dimension string, start, end time.Time, filters []FilterClause, limit int32) ([]MetricItem, error)
 	QuerySessions(ctx context.Context, websiteID uuid.UUID, start, end time.Time, limit, offset int32) ([]SessionSummaryItem, error)

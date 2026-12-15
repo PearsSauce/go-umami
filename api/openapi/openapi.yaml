@@ -663,7 +663,7 @@ components:
   schemas:
     OverviewStats:
       type: object
-      required: [website_id, timezone, route_used, pageviews, events, visitors]
+      required: [website_id, timezone, route_used, pageviews, events, visitors, visits, bounces, total_duration_sec]
       properties:
         website_id:
           type: string
@@ -678,6 +678,12 @@ components:
         events:
           type: integer
         visitors:
+          type: integer
+        visits:
+          type: integer
+        bounces:
+          type: integer
+        total_duration_sec:
           type: integer
     ErrorResponse:
       type: object
