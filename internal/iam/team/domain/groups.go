@@ -58,6 +58,7 @@ var Actions = map[string]ActionSpec{
 	"platform.settings.write":    {Code: "platform.settings.write", Domain: "platform", Surface: SurfaceAdmin, GroupKey: "admin.platform.config"},
 	"me.iam.user.read":           {Code: "me.iam.user.read", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.user"},
 	"me.iam.user.write":          {Code: "me.iam.user.write", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.user"},
+	"me.iam.authn.write":         {Code: "me.iam.authn.write", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.authn"},
 	"me.iam.authn.logout":        {Code: "me.iam.authn.logout", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.authn"},
 	"me.iam.security.read":       {Code: "me.iam.security.read", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.security"},
 	"me.iam.security.write":      {Code: "me.iam.security.write", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.security"},

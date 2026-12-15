@@ -27,7 +27,19 @@ func (q *QueryUsers) GetProfile(ctx context.Context, userID uuid.UUID) (userdoma
 		if err != nil {
 			return err
 		}
-		out = u.View()
+		idents, err := q.repo.ListIdentitiesByUserID(txCtx, userID)
+		if err != nil {
+			return err
+		}
+		view := u.View()
+		if len(idents) > 0 {
+			views := make([]userdomain.UserIdentityView, 0, len(idents))
+			for _, ident := range idents {
+				views = append(views, ident.View())
+			}
+			view.Identities = views
+		}
+		out = view
 		return nil
 	}); err != nil {
 		return userdomain.UserView{}, err

@@ -15,8 +15,9 @@ import (
 
 // publicProtocolPaths 为显式豁免控制台 /v1/<域>/<座> 前缀与权限码的公开采集与探针路径（规范 §7.1）。
 var publicProtocolPaths = map[string]bool{
-	"/v1/health/drain":          true,
-	"/api/send":                 true,
+	"/v1/health/drain":                              true,
+	"/v1/iam/authn/me/providers":                    true,
+	"/api/send":                                     true,
 	"/api/batch":                true,
 	"/api/error":                                    true,
 	"/api/vitals":                                   true,

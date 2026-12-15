@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -11,12 +12,13 @@ import (
 	"umami-go/shared/infrastructure/database"
 )
 
-// ManageUsers 承载管理员多用户管理与用户个人改密写用例，全部经 RunTx 保证事务原子性。
+// ManageUsers 承载管理员多用户管理与用户个人改密、外部身份解绑写用例，全部经 RunTx 保证事务原子性。
 type ManageUsers struct {
-	txMgr    database.TransactionManager
-	repo     userdomain.Repository
-	hasher   userdomain.PasswordHasher
-	sessions userdomain.SessionRevoker
+	txMgr             database.TransactionManager
+	repo              userdomain.Repository
+	hasher            userdomain.PasswordHasher
+	sessions          userdomain.SessionRevoker
+	localLoginEnabled func() bool
 }
 
 func NewManageUsers(
@@ -26,11 +28,20 @@ func NewManageUsers(
 	sessions userdomain.SessionRevoker,
 ) *ManageUsers {
 	return &ManageUsers{
-		txMgr:    txMgr,
-		repo:     repo,
-		hasher:   hasher,
-		sessions: sessions,
+		txMgr:             txMgr,
+		repo:              repo,
+		hasher:            hasher,
+		sessions:          sessions,
+		localLoginEnabled: func() bool { return true },
 	}
+}
+
+// WithLocalLoginPolicy 注入本地口令登录可用性判定函数，用于解绑外部身份时的防锁死守卫。
+func (uc *ManageUsers) WithLocalLoginPolicy(fn func() bool) *ManageUsers {
+	if fn != nil {
+		uc.localLoginEnabled = fn
+	}
+	return uc
 }
 
 type CreateUserInput struct {
@@ -228,6 +239,10 @@ func (uc *ManageUsers) ChangeOwnPassword(ctx context.Context, in ChangeOwnPasswo
 		return err
 	}
 
+	if strings.TrimSpace(storedHash) == "" {
+		return userdomain.ErrPasswordNotSet
+	}
+
 	// Argon2id 校验与新口令散列在事务外执行，避免长耗时计算占住数据库连接。
 	ok, err := uc.hasher.Verify(in.CurrentPassword, storedHash)
 	if err != nil || !ok {
@@ -248,6 +263,35 @@ func (uc *ManageUsers) ChangeOwnPassword(ctx context.Context, in ChangeOwnPasswo
 				return uc.sessions.RevokeOtherByPrincipal(txCtx, in.UserID, in.SessionNo, now)
 			}
 			return uc.sessions.RevokeAllByPrincipal(txCtx, in.UserID, now)
+		}
+		return nil
+	})
+}
+
+// UnlinkIdentity 解除当前登录账号与指定外部身份提供方的绑定。
+// 强防锁死守卫：当系统关闭本地口令登录或当前账号未设置本地口令时禁止解绑。
+func (uc *ManageUsers) UnlinkIdentity(ctx context.Context, userID uuid.UUID, provider string) error {
+	if uc.localLoginEnabled != nil && !uc.localLoginEnabled() {
+		return userdomain.ErrCannotUnlinkLastAuth
+	}
+	cleanProvider := strings.ToLower(strings.TrimSpace(provider))
+	if cleanProvider == "" {
+		return userdomain.ErrIdentityNotFound
+	}
+	return database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		u, err := uc.repo.FindByID(txCtx, userID)
+		if err != nil {
+			return err
+		}
+		if strings.TrimSpace(u.PasswordHash) == "" {
+			return userdomain.ErrCannotUnlinkLastAuth
+		}
+		affected, err := uc.repo.DeleteIdentityByProvider(txCtx, userID, cleanProvider)
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return userdomain.ErrIdentityNotFound
 		}
 		return nil
 	})

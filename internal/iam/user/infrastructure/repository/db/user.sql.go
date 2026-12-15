@@ -28,7 +28,12 @@ func (q *Queries) CountActiveAdmins(ctx context.Context) (int64, error) {
 const countUsers = `-- name: CountUsers :one
 SELECT COUNT(*)
 FROM iam_users
-WHERE ($1::text = '' OR username ILIKE '%' || $1::text || '%')
+WHERE (
+    $1::text = ''
+    OR username ILIKE '%' || $1::text || '%'
+    OR display_name ILIKE '%' || $1::text || '%'
+    OR email ILIKE '%' || $1::text || '%'
+)
 `
 
 func (q *Queries) CountUsers(ctx context.Context, dollar_1 string) (int64, error) {
@@ -40,20 +45,24 @@ func (q *Queries) CountUsers(ctx context.Context, dollar_1 string) (int64, error
 
 const createUser = `-- name: CreateUser :exec
 INSERT INTO iam_users (
-    id, username, password_hash, role, disabled, created_at, updated_at
+    id, username, password_hash, role, disabled, display_name, email, email_verified, avatar_url, created_at, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
 )
 `
 
 type CreateUserParams struct {
-	ID           uuid.UUID `json:"id"`
-	Username     string    `json:"username"`
-	PasswordHash string    `json:"password_hash"`
-	Role         string    `json:"role"`
-	Disabled     bool      `json:"disabled"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID            uuid.UUID `json:"id"`
+	Username      string    `json:"username"`
+	PasswordHash  string    `json:"password_hash"`
+	Role          string    `json:"role"`
+	Disabled      bool      `json:"disabled"`
+	DisplayName   string    `json:"display_name"`
+	Email         string    `json:"email"`
+	EmailVerified bool      `json:"email_verified"`
+	AvatarUrl     string    `json:"avatar_url"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
 
 func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
@@ -63,6 +72,49 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) error {
 		arg.PasswordHash,
 		arg.Role,
 		arg.Disabled,
+		arg.DisplayName,
+		arg.Email,
+		arg.EmailVerified,
+		arg.AvatarUrl,
+		arg.CreatedAt,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
+const createUserIdentity = `-- name: CreateUserIdentity :exec
+INSERT INTO iam_user_identities (
+    id, user_id, provider, issuer, subject, email, email_verified, display_name, avatar_url, created_at, updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11
+)
+`
+
+type CreateUserIdentityParams struct {
+	ID            uuid.UUID `json:"id"`
+	UserID        uuid.UUID `json:"user_id"`
+	Provider      string    `json:"provider"`
+	Issuer        string    `json:"issuer"`
+	Subject       string    `json:"subject"`
+	Email         string    `json:"email"`
+	EmailVerified bool      `json:"email_verified"`
+	DisplayName   string    `json:"display_name"`
+	AvatarUrl     string    `json:"avatar_url"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+func (q *Queries) CreateUserIdentity(ctx context.Context, arg CreateUserIdentityParams) error {
+	_, err := q.db.Exec(ctx, createUserIdentity,
+		arg.ID,
+		arg.UserID,
+		arg.Provider,
+		arg.Issuer,
+		arg.Subject,
+		arg.Email,
+		arg.EmailVerified,
+		arg.DisplayName,
+		arg.AvatarUrl,
 		arg.CreatedAt,
 		arg.UpdatedAt,
 	)
@@ -82,9 +134,28 @@ func (q *Queries) DeleteUserByID(ctx context.Context, id uuid.UUID) (int64, erro
 	return result.RowsAffected(), nil
 }
 
+const deleteUserIdentityByProvider = `-- name: DeleteUserIdentityByProvider :execrows
+DELETE FROM iam_user_identities
+WHERE user_id = $1
+  AND provider = $2
+`
+
+type DeleteUserIdentityByProviderParams struct {
+	UserID   uuid.UUID `json:"user_id"`
+	Provider string    `json:"provider"`
+}
+
+func (q *Queries) DeleteUserIdentityByProvider(ctx context.Context, arg DeleteUserIdentityByProviderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteUserIdentityByProvider, arg.UserID, arg.Provider)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getUserByID = `-- name: GetUserByID :one
 SELECT
-    id, username, password_hash, role, disabled, created_at, updated_at
+    id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url
 FROM iam_users
 WHERE id = $1
 `
@@ -100,13 +171,17 @@ func (q *Queries) GetUserByID(ctx context.Context, id uuid.UUID) (IamUser, error
 		&i.Disabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DisplayName,
+		&i.Email,
+		&i.EmailVerified,
+		&i.AvatarUrl,
 	)
 	return i, err
 }
 
 const getUserByUsername = `-- name: GetUserByUsername :one
 SELECT
-    id, username, password_hash, role, disabled, created_at, updated_at
+    id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url
 FROM iam_users
 WHERE username = $1
 `
@@ -122,15 +197,98 @@ func (q *Queries) GetUserByUsername(ctx context.Context, username string) (IamUs
 		&i.Disabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DisplayName,
+		&i.Email,
+		&i.EmailVerified,
+		&i.AvatarUrl,
 	)
 	return i, err
 }
 
+const getUserIdentityBySubject = `-- name: GetUserIdentityBySubject :one
+SELECT
+    id, user_id, provider, issuer, subject, email, email_verified, display_name, avatar_url, created_at, updated_at
+FROM iam_user_identities
+WHERE provider = $1
+  AND issuer = $2
+  AND subject = $3
+`
+
+type GetUserIdentityBySubjectParams struct {
+	Provider string `json:"provider"`
+	Issuer   string `json:"issuer"`
+	Subject  string `json:"subject"`
+}
+
+func (q *Queries) GetUserIdentityBySubject(ctx context.Context, arg GetUserIdentityBySubjectParams) (IamUserIdentity, error) {
+	row := q.db.QueryRow(ctx, getUserIdentityBySubject, arg.Provider, arg.Issuer, arg.Subject)
+	var i IamUserIdentity
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.Provider,
+		&i.Issuer,
+		&i.Subject,
+		&i.Email,
+		&i.EmailVerified,
+		&i.DisplayName,
+		&i.AvatarUrl,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const listUserIdentitiesByUserID = `-- name: ListUserIdentitiesByUserID :many
+SELECT
+    id, user_id, provider, issuer, subject, email, email_verified, display_name, avatar_url, created_at, updated_at
+FROM iam_user_identities
+WHERE user_id = $1
+ORDER BY created_at ASC
+`
+
+func (q *Queries) ListUserIdentitiesByUserID(ctx context.Context, userID uuid.UUID) ([]IamUserIdentity, error) {
+	rows, err := q.db.Query(ctx, listUserIdentitiesByUserID, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IamUserIdentity{}
+	for rows.Next() {
+		var i IamUserIdentity
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.Provider,
+			&i.Issuer,
+			&i.Subject,
+			&i.Email,
+			&i.EmailVerified,
+			&i.DisplayName,
+			&i.AvatarUrl,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listUsers = `-- name: ListUsers :many
 SELECT
-    id, username, password_hash, role, disabled, created_at, updated_at
+    id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url
 FROM iam_users
-WHERE ($1::text = '' OR username ILIKE '%' || $1::text || '%')
+WHERE (
+    $1::text = ''
+    OR username ILIKE '%' || $1::text || '%'
+    OR display_name ILIKE '%' || $1::text || '%'
+    OR email ILIKE '%' || $1::text || '%'
+)
 ORDER BY created_at DESC, username ASC
 LIMIT $2 OFFSET $3
 `
@@ -158,6 +316,10 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]IamUser
 			&i.Disabled,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DisplayName,
+			&i.Email,
+			&i.EmailVerified,
+			&i.AvatarUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -171,7 +333,7 @@ func (q *Queries) ListUsers(ctx context.Context, arg ListUsersParams) ([]IamUser
 
 const listUsersByIDs = `-- name: ListUsersByIDs :many
 SELECT
-    id, username, password_hash, role, disabled, created_at, updated_at
+    id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url
 FROM iam_users
 WHERE id = ANY($1::uuid[])
 `
@@ -193,6 +355,10 @@ func (q *Queries) ListUsersByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]I
 			&i.Disabled,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.DisplayName,
+			&i.Email,
+			&i.EmailVerified,
+			&i.AvatarUrl,
 		); err != nil {
 			return nil, err
 		}
@@ -210,7 +376,7 @@ SET role = $2,
     disabled = $3,
     updated_at = $4
 WHERE id = $1
-RETURNING id, username, password_hash, role, disabled, created_at, updated_at
+RETURNING id, username, password_hash, role, disabled, created_at, updated_at, display_name, email, email_verified, avatar_url
 `
 
 type UpdateUserAdminFieldsParams struct {
@@ -236,8 +402,49 @@ func (q *Queries) UpdateUserAdminFields(ctx context.Context, arg UpdateUserAdmin
 		&i.Disabled,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.DisplayName,
+		&i.Email,
+		&i.EmailVerified,
+		&i.AvatarUrl,
 	)
 	return i, err
+}
+
+const updateUserIdentityProfile = `-- name: UpdateUserIdentityProfile :exec
+UPDATE iam_user_identities
+SET email = $4,
+    email_verified = $5,
+    display_name = $6,
+    avatar_url = $7,
+    updated_at = $8
+WHERE provider = $1
+  AND issuer = $2
+  AND subject = $3
+`
+
+type UpdateUserIdentityProfileParams struct {
+	Provider      string    `json:"provider"`
+	Issuer        string    `json:"issuer"`
+	Subject       string    `json:"subject"`
+	Email         string    `json:"email"`
+	EmailVerified bool      `json:"email_verified"`
+	DisplayName   string    `json:"display_name"`
+	AvatarUrl     string    `json:"avatar_url"`
+	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdateUserIdentityProfile(ctx context.Context, arg UpdateUserIdentityProfileParams) error {
+	_, err := q.db.Exec(ctx, updateUserIdentityProfile,
+		arg.Provider,
+		arg.Issuer,
+		arg.Subject,
+		arg.Email,
+		arg.EmailVerified,
+		arg.DisplayName,
+		arg.AvatarUrl,
+		arg.UpdatedAt,
+	)
+	return err
 }
 
 const updateUserPasswordHash = `-- name: UpdateUserPasswordHash :exec
@@ -255,5 +462,54 @@ type UpdateUserPasswordHashParams struct {
 
 func (q *Queries) UpdateUserPasswordHash(ctx context.Context, arg UpdateUserPasswordHashParams) error {
 	_, err := q.db.Exec(ctx, updateUserPasswordHash, arg.ID, arg.PasswordHash, arg.UpdatedAt)
+	return err
+}
+
+const updateUserProfile = `-- name: UpdateUserProfile :exec
+UPDATE iam_users
+SET display_name = CASE WHEN $2::text <> '' THEN $2::text ELSE display_name END,
+    email = CASE WHEN $3::text <> '' THEN $3::text ELSE email END,
+    email_verified = CASE WHEN $3::text <> '' THEN $4::boolean ELSE email_verified END,
+    avatar_url = CASE WHEN $5::text <> '' THEN $5::text ELSE avatar_url END,
+    updated_at = $6
+WHERE id = $1
+`
+
+type UpdateUserProfileParams struct {
+	ID        uuid.UUID `json:"id"`
+	Column2   string    `json:"column_2"`
+	Column3   string    `json:"column_3"`
+	Column4   bool      `json:"column_4"`
+	Column5   string    `json:"column_5"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdateUserProfile(ctx context.Context, arg UpdateUserProfileParams) error {
+	_, err := q.db.Exec(ctx, updateUserProfile,
+		arg.ID,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
+const updateUserRole = `-- name: UpdateUserRole :exec
+UPDATE iam_users
+SET role = $2,
+    updated_at = $3
+WHERE id = $1
+`
+
+type UpdateUserRoleParams struct {
+	ID        uuid.UUID `json:"id"`
+	Role      string    `json:"role"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdateUserRole(ctx context.Context, arg UpdateUserRoleParams) error {
+	_, err := q.db.Exec(ctx, updateUserRole, arg.ID, arg.Role, arg.UpdatedAt)
 	return err
 }

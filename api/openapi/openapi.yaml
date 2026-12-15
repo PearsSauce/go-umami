@@ -28,6 +28,13 @@ paths:
                   redis:
                     type: string
                     enum: [up, down, disabled]
+  /v1/iam/authn/me/providers:
+    get:
+      operationId: getAuthProviders
+      summary: 查询当前实例启用的登录方式（本地口令开关、自助注册开关与外部 OIDC 提供方配置）
+      responses:
+        "200":
+          description: 认证提供方配置摘要
   /v1/iam/authn/me/login:
     post:
       operationId: loginMe
@@ -49,17 +56,45 @@ paths:
       responses:
         "200":
           description: 新令牌对
+  /v1/iam/authn/me/oidc/start:
+    get:
+      operationId: startOIDCLogin
+      summary: 生成 state、nonce 与 PKCE S256 挑战并 302 跳转至青桔通行证授权页
+      responses:
+        "302":
+          description: 重定向至上游 OIDC 授权端点
+  /v1/iam/authn/me/oidc/link/start:
+    post:
+      operationId: startOIDCLink
+      summary: 已登录用户发起绑定青桔通行证账号流程，返回带 PKCE S256 的授权跳转地址
+      responses:
+        "200":
+          description: 授权跳转地址
+  /v1/iam/authn/me/oidc/callback:
+    get:
+      operationId: handleOIDCCallback
+      summary: 消费一次性 OIDC 事务并完成后端换票、ID Token ES256 验签、昵称头像邮箱同步与建号或绑定
+      responses:
+        "302":
+          description: 写入 Host-Only 会话 Cookie 后安全回跳站内页面
+  /v1/iam/authn/me/oidc/backchannel-logout:
+    post:
+      operationId: handleOIDCBackchannelLogout
+      summary: 接收青桔通行证 OIDC Back-Channel Logout 1.0 注销令牌并即时吊销对应本地会话
+      responses:
+        "200":
+          description: 注销完成（对重复 jti 幂等返回 200）
   /v1/iam/authn/me/logout:
     post:
       operationId: logoutMe
-      summary: 吊销当前会话
+      summary: 吊销当前本地会话，并在存在上游 OIDC refresh_token 时于事务外联动吊销上游会话
       responses:
         "200":
           description: 登出结果
   /v1/iam/user/me:
     get:
       operationId: getMyProfile
-      summary: 查询当前登录用户档案与角色
+      summary: 查询当前登录用户档案、角色、本地口令状态与外部身份绑定列表
       responses:
         "200":
           description: 当前用户档案
@@ -70,6 +105,13 @@ paths:
       responses:
         "200":
           description: 修改结果
+  /v1/iam/user/me/identities/{provider}:
+    delete:
+      operationId: unlinkMyExternalIdentity
+      summary: 解除当前用户指定外部身份提供方绑定（未设本地口令或关闭本地登录时禁止解绑）
+      responses:
+        "200":
+          description: 解绑结果
   /v1/iam/user/admin:
     get:
       operationId: adminListUsers

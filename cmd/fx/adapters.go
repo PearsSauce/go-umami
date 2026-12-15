@@ -910,6 +910,227 @@ func (a *authnUserRegistrarAdapter) CreateStandardUser(ctx context.Context, id u
 	return err
 }
 
+type oidcUserProvisionerAdapter struct {
+	users userdomain.Repository
+}
+
+// NewOIDCUserProvisionerAdapter 将 iam.user 仓储绑定至 iam.authn 的 OIDC 自动建号与账号绑定窄口。
+func NewOIDCUserProvisionerAdapter(users userdomain.Repository) authndomain.OIDCUserProvisioner {
+	return &oidcUserProvisionerAdapter{users: users}
+}
+
+func (a *oidcUserProvisionerAdapter) ResolveOrProvisionOIDCUser(
+	ctx context.Context,
+	profile authndomain.OIDCExternalProfile,
+	allowAutoProvision, promoteToAdmin bool,
+	now time.Time,
+) (authndomain.OIDCProvisionResult, error) {
+	ident, err := a.users.FindIdentityBySubject(ctx, profile.Provider, profile.Issuer, profile.Subject)
+	if err == nil {
+		if uErr := a.users.UpdateIdentityProfile(
+			ctx,
+			profile.Provider,
+			profile.Issuer,
+			profile.Subject,
+			profile.Email,
+			profile.EmailVerified,
+			profile.DisplayName,
+			profile.AvatarURL,
+			now,
+		); uErr != nil {
+			return authndomain.OIDCProvisionResult{}, uErr
+		}
+		if pErr := a.users.UpdateUserProfile(
+			ctx,
+			ident.UserID,
+			profile.DisplayName,
+			profile.Email,
+			profile.EmailVerified,
+			profile.AvatarURL,
+			now,
+		); pErr != nil {
+			return authndomain.OIDCProvisionResult{}, pErr
+		}
+		u, fErr := a.users.FindByID(ctx, ident.UserID)
+		if fErr != nil {
+			return authndomain.OIDCProvisionResult{}, fErr
+		}
+		if promoteToAdmin && u.Role != userdomain.RoleAdmin {
+			if rErr := a.users.UpdateUserRole(ctx, u.ID, userdomain.RoleAdmin, now); rErr != nil {
+				return authndomain.OIDCProvisionResult{}, rErr
+			}
+			u.Role = userdomain.RoleAdmin
+		}
+		return authndomain.OIDCProvisionResult{
+			UserID:   u.ID,
+			Username: u.Username,
+			Role:     u.Role,
+			Disabled: u.Disabled,
+		}, nil
+	}
+	if !errors.Is(err, userdomain.ErrIdentityNotFound) {
+		return authndomain.OIDCProvisionResult{}, err
+	}
+	if !allowAutoProvision {
+		return authndomain.OIDCProvisionResult{}, authndomain.ErrOIDCAutoProvisionOff
+	}
+
+	// 预先探查候选用户名唯一性，避免在 PostgreSQL 事务内触发唯一键异常导致整个事务进入 aborted 状态。
+	candidates := userdomain.SanitizeOIDCUsernameCandidates(profile.PreferredUsername, profile.Email, profile.Subject)
+	chosenUsername := ""
+	for _, cand := range candidates {
+		_, findErr := a.users.FindByUsername(ctx, cand)
+		if errors.Is(findErr, userdomain.ErrUserNotFound) {
+			chosenUsername = cand
+			break
+		}
+		if findErr != nil {
+			return authndomain.OIDCProvisionResult{}, findErr
+		}
+	}
+	if chosenUsername == "" {
+		uidSuffix, idErr := userdomain.NewUserID()
+		if idErr != nil {
+			return authndomain.OIDCProvisionResult{}, idErr
+		}
+		chosenUsername = "sso_" + strings.ReplaceAll(uidSuffix.String(), "-", "")[:16]
+	}
+
+	userID, err := userdomain.NewUserID()
+	if err != nil {
+		return authndomain.OIDCProvisionResult{}, err
+	}
+	identID, err := userdomain.NewUserID()
+	if err != nil {
+		return authndomain.OIDCProvisionResult{}, err
+	}
+	role := userdomain.RoleUser
+	if promoteToAdmin {
+		role = userdomain.RoleAdmin
+	}
+
+	if err := a.users.Create(ctx, userdomain.User{
+		ID:            userID,
+		Username:      chosenUsername,
+		PasswordHash:  "",
+		Role:          role,
+		Disabled:      false,
+		DisplayName:   profile.DisplayName,
+		Email:         profile.Email,
+		EmailVerified: profile.EmailVerified,
+		AvatarURL:     profile.AvatarURL,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}); err != nil {
+		return authndomain.OIDCProvisionResult{}, err
+	}
+	if err := a.users.CreateIdentity(ctx, userdomain.UserIdentity{
+		ID:            identID,
+		UserID:        userID,
+		Provider:      profile.Provider,
+		Issuer:        profile.Issuer,
+		Subject:       profile.Subject,
+		Email:         profile.Email,
+		EmailVerified: profile.EmailVerified,
+		DisplayName:   profile.DisplayName,
+		AvatarURL:     profile.AvatarURL,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}); err != nil {
+		if errors.Is(err, userdomain.ErrIdentityAlreadyLinked) {
+			return authndomain.OIDCProvisionResult{}, authndomain.ErrOIDCIdentityConflict
+		}
+		return authndomain.OIDCProvisionResult{}, err
+	}
+	return authndomain.OIDCProvisionResult{
+		UserID:   userID,
+		Username: chosenUsername,
+		Role:     role,
+		Disabled: false,
+	}, nil
+}
+
+func (a *oidcUserProvisionerAdapter) LinkOIDCIdentity(
+	ctx context.Context,
+	userID uuid.UUID,
+	profile authndomain.OIDCExternalProfile,
+	now time.Time,
+) error {
+	existing, err := a.users.FindIdentityBySubject(ctx, profile.Provider, profile.Issuer, profile.Subject)
+	if err == nil {
+		if existing.UserID != userID {
+			return authndomain.ErrOIDCIdentityConflict
+		}
+		if err := a.users.UpdateIdentityProfile(
+			ctx,
+			profile.Provider,
+			profile.Issuer,
+			profile.Subject,
+			profile.Email,
+			profile.EmailVerified,
+			profile.DisplayName,
+			profile.AvatarURL,
+			now,
+		); err != nil {
+			return err
+		}
+		return a.users.UpdateUserProfile(
+			ctx,
+			userID,
+			profile.DisplayName,
+			profile.Email,
+			profile.EmailVerified,
+			profile.AvatarURL,
+			now,
+		)
+	}
+	if !errors.Is(err, userdomain.ErrIdentityNotFound) {
+		return err
+	}
+
+	ownIdents, err := a.users.ListIdentitiesByUserID(ctx, userID)
+	if err != nil {
+		return err
+	}
+	for _, ident := range ownIdents {
+		if ident.Provider == profile.Provider && ident.Issuer == profile.Issuer && ident.Subject != profile.Subject {
+			return authndomain.ErrOIDCIdentityConflict
+		}
+	}
+
+	identID, err := userdomain.NewUserID()
+	if err != nil {
+		return err
+	}
+	if err := a.users.CreateIdentity(ctx, userdomain.UserIdentity{
+		ID:            identID,
+		UserID:        userID,
+		Provider:      profile.Provider,
+		Issuer:        profile.Issuer,
+		Subject:       profile.Subject,
+		Email:         profile.Email,
+		EmailVerified: profile.EmailVerified,
+		DisplayName:   profile.DisplayName,
+		AvatarURL:     profile.AvatarURL,
+		CreatedAt:     now,
+		UpdatedAt:     now,
+	}); err != nil {
+		if errors.Is(err, userdomain.ErrIdentityAlreadyLinked) {
+			return authndomain.ErrOIDCIdentityConflict
+		}
+		return err
+	}
+	return a.users.UpdateUserProfile(
+		ctx,
+		userID,
+		profile.DisplayName,
+		profile.Email,
+		profile.EmailVerified,
+		profile.AvatarURL,
+		now,
+	)
+}
+
 type authnRegistrationPolicyAdapter struct {
 	source config.Source[settingsdomain.RuntimeSettings]
 }

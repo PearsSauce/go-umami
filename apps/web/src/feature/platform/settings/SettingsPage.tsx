@@ -12,9 +12,10 @@ export interface SettingsPageProps {
   token: string;
   username: string;
   userRole: SystemRole;
+  onProfileChanged?: () => void | Promise<void>;
 }
 
-export function SettingsPage({ token, username, userRole }: SettingsPageProps) {
+export function SettingsPage({ token, username, userRole, onProfileChanged }: SettingsPageProps) {
   const [latestStepUp, setLatestStepUp] = useState<StepUpTicketResponse | null>(null);
 
   return (
@@ -46,7 +47,12 @@ export function SettingsPage({ token, username, userRole }: SettingsPageProps) {
 
         <Tabs.Panel id="security" className="pt-5">
           <div className="flex flex-col gap-5">
-            <ProfilePasswordCard token={token} username={username} role={userRole} />
+            <ProfilePasswordCard
+              token={token}
+              username={username}
+              role={userRole}
+              onProfileChanged={onProfileChanged}
+            />
             <SecurityCenter token={token} username={username} onStepUpIssued={setLatestStepUp} />
           </div>
         </Tabs.Panel>

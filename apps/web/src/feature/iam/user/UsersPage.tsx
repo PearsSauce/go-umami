@@ -210,15 +210,15 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
         </div>
         <div className="flex flex-wrap items-center gap-3">
           <SearchField
-            aria-label="搜索用户名"
+            aria-label="搜索用户名、昵称或邮箱"
             value={query}
             onChange={setQuery}
             variant="secondary"
-            className="w-60"
+            className="w-64"
           >
             <SearchField.Group>
               <SearchField.SearchIcon />
-              <SearchField.Input placeholder="搜索用户名..." />
+              <SearchField.Input placeholder="搜索用户名、昵称或邮箱..." />
               <SearchField.ClearButton />
             </SearchField.Group>
           </SearchField>
@@ -310,18 +310,28 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
                       <Table.Cell>
                         <div className="flex items-center gap-3">
                           <Avatar size="sm" color={u.role === "admin" ? "accent" : "default"} variant="soft">
-                            <Avatar.Fallback>{u.username.slice(0, 1).toUpperCase()}</Avatar.Fallback>
+                            {u.avatar_url ? <Avatar.Image src={u.avatar_url} alt={u.display_name || u.username} /> : null}
+                            <Avatar.Fallback>
+                              {(u.display_name || u.username).slice(0, 1).toUpperCase()}
+                            </Avatar.Fallback>
                           </Avatar>
-                          <div className="flex flex-col">
-                            <div className="flex items-center gap-2">
-                              <span className="font-medium text-foreground">{u.username}</span>
+                          <div className="flex min-w-0 flex-col">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="font-medium text-foreground">{u.display_name || u.username}</span>
+                              {u.display_name && u.display_name !== u.username && (
+                                <span className="font-mono text-xs text-muted">@{u.username}</span>
+                              )}
                               {isSelf && (
                                 <Chip size="sm" variant="soft" color="accent">
                                   <Chip.Label>当前账号</Chip.Label>
                                 </Chip>
                               )}
                             </div>
-                            <span className="font-mono text-[11px] text-muted">{u.id}</span>
+                            <span className="truncate text-[11px] text-muted">
+                              {u.email
+                                ? `${u.email}${u.email_verified ? "（已验证）" : ""}`
+                                : u.id}
+                            </span>
                           </div>
                         </div>
                       </Table.Cell>

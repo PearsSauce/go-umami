@@ -50,6 +50,8 @@ export interface AppShellProps {
   route: AppRoute;
   websites: WebsiteItem[];
   username: string;
+  displayName?: string;
+  avatarUrl?: string;
   userRole: SystemRole;
   dark: boolean;
   datePreset?: DateRangePreset;
@@ -96,6 +98,8 @@ function AppShellInner({
   route,
   websites,
   username,
+  displayName,
+  avatarUrl,
   userRole,
   dark,
   datePreset,
@@ -433,10 +437,13 @@ function AppShellInner({
               className="h-auto min-w-0 flex-1 justify-start gap-2.5 px-1.5 py-1 text-left"
             >
               <Avatar size="sm" color="accent" variant="soft">
-                <Avatar.Fallback>{username.slice(0, 1).toUpperCase() || "U"}</Avatar.Fallback>
+                {avatarUrl ? <Avatar.Image src={avatarUrl} alt={displayName || username} /> : null}
+                <Avatar.Fallback>{(displayName || username).slice(0, 1).toUpperCase() || "U"}</Avatar.Fallback>
               </Avatar>
               <div className="min-w-0">
-                <div className="truncate text-[13px] font-medium leading-tight text-foreground">{username}</div>
+                <div className="truncate text-[13px] font-medium leading-tight text-foreground">
+                  {displayName || username}
+                </div>
                 <div className="truncate text-[11px] leading-tight text-muted">{ROLE_DISPLAY[userRole]}</div>
               </div>
             </Button>
@@ -478,12 +485,13 @@ function AppShellInner({
                 aria-label="个人设置"
               >
                 <Avatar size="sm" color="accent" variant="soft">
-                  <Avatar.Fallback>{username.slice(0, 1).toUpperCase() || "U"}</Avatar.Fallback>
+                  {avatarUrl ? <Avatar.Image src={avatarUrl} alt={displayName || username} /> : null}
+                  <Avatar.Fallback>{(displayName || username).slice(0, 1).toUpperCase() || "U"}</Avatar.Fallback>
                 </Avatar>
               </Button>
               <Tooltip.Content placement="right">
                 <p>
-                  {username} ({ROLE_DISPLAY[userRole]})
+                  {displayName || username} ({ROLE_DISPLAY[userRole]})
                 </p>
               </Tooltip.Content>
             </Tooltip>

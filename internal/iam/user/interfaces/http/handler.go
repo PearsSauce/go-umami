@@ -32,6 +32,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/v1/iam/user/me", h.GetMe, h.authMW)
 	// perm: me.iam.user.write
 	e.PATCH("/v1/iam/user/me/password", h.ChangeMyPassword, h.authMW)
+	// perm: me.iam.user.write
+	e.DELETE("/v1/iam/user/me/identities/:provider", h.UnlinkMyIdentity, h.authMW)
 	// perm: iam.user.read
 	e.GET("/v1/iam/user/admin", h.ListUsers, h.authMW)
 	// perm: iam.user.write
@@ -83,6 +85,21 @@ func (h *Handler) ChangeMyPassword(c *echo.Context) error {
 		CurrentPassword: req.CurrentPassword,
 		NewPassword:     req.NewPassword,
 	}); err != nil {
+		return response.FailErr(c, mapError(err))
+	}
+	return response.Success(c, map[string]bool{"ok": true})
+}
+
+func (h *Handler) UnlinkMyIdentity(c *echo.Context) error {
+	principal, ok := auth.PrincipalFromContext(c)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if principal.AuthKind == "apikey" {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
+	provider := strings.TrimSpace(c.Param("provider"))
+	if err := h.manage.UnlinkIdentity(c.Request().Context(), principal.ID, provider); err != nil {
 		return response.FailErr(c, mapError(err))
 	}
 	return response.Success(c, map[string]bool{"ok": true})
@@ -219,6 +236,14 @@ func mapError(err error) error {
 	case errors.Is(err, userdomain.ErrCurrentPasswordWrong):
 		// 已登录态复用登录内核码，强制经 DemoteLoginGrade 降级为 400（规范 §6.4），避免触发前端误登出。
 		return apperr.DemoteLoginGrade(apperr.WithMessage(apperr.CodeLoginFailed, "当前口令不正确，请核对后重试", err))
+	case errors.Is(err, userdomain.ErrPasswordNotSet):
+		return apperr.WithMessage(apperr.CodeInvalidRequest, "当前账号未配置本地口令，请前往统一身份认证平台管理密码", err)
+	case errors.Is(err, userdomain.ErrIdentityNotFound):
+		return apperr.WithMessage(apperr.CodeNotFound, "未找到对应的外部身份绑定记录", err)
+	case errors.Is(err, userdomain.ErrIdentityAlreadyLinked):
+		return apperr.WithMessage(apperr.CodeConflict, "该外部身份账号已绑定其他用户，请勿重复绑定", err)
+	case errors.Is(err, userdomain.ErrCannotUnlinkLastAuth):
+		return apperr.WithMessage(apperr.CodeConflict, "当前账号未启用本地口令或系统已关闭本地登录，禁止解绑唯一登录方式", err)
 	case errors.Is(err, userdomain.ErrCannotModifySelf):
 		return apperr.WithMessage(apperr.CodeInvalidRequest, "禁止停用、降级或删除当前登录管理员自身账号", err)
 	case errors.Is(err, userdomain.ErrLastActiveAdmin):

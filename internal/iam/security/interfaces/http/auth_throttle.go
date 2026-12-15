@@ -20,6 +20,9 @@ var authSurfacePrefixes = []string{
 	"/v1/iam/authn/me/login",
 	"/v1/iam/authn/me/register",
 	"/v1/iam/authn/me/refresh",
+	"/v1/iam/authn/me/oidc/start",
+	"/v1/iam/authn/me/oidc/callback",
+	"/v1/iam/authn/me/oidc/backchannel-logout",
 	"/v1/iam/security/me/2fa/verify",
 	"/v1/workspace/website/public/share-auth",
 }

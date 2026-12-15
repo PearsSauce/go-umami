@@ -8,13 +8,45 @@ export interface ApiErrorBody {
 
 export type SystemRole = "admin" | "user" | "view-only";
 
+export interface UserIdentityView {
+  provider: string;
+  issuer: string;
+  subject: string;
+  email: string;
+  email_verified: boolean;
+  display_name: string;
+  avatar_url: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface UserProfile {
   id: string;
   username: string;
+  display_name?: string;
+  email?: string;
+  email_verified?: boolean;
+  avatar_url?: string;
   role: SystemRole;
   disabled: boolean;
+  has_local_password?: boolean;
+  identities?: UserIdentityView[];
   created_at: string;
   updated_at: string;
+}
+
+export interface OIDCProviderInfo {
+  enabled: boolean;
+  provider: string;
+  display_name: string;
+  issuer?: string;
+  start_url?: string;
+}
+
+export interface AuthProvidersResponse {
+  local_login_enabled: boolean;
+  public_registration_enabled: boolean;
+  oidc: OIDCProviderInfo;
 }
 
 export interface LoginResponse {
@@ -490,6 +522,7 @@ export const COOKIE_AUTH_TOKEN = "__cookie__";
 const AUTH_BROADCAST_CHANNEL = "umami_auth_sync";
 const AUTH_REFRESH_LOCK_NAME = "umami_auth_refresh_lock";
 const AUTH_SURFACE_PATHS = new Set([
+  "/v1/iam/authn/me/providers",
   "/v1/iam/authn/me/login",
   "/v1/iam/authn/me/register",
   "/v1/iam/authn/me/refresh",
@@ -666,6 +699,29 @@ async function requestJson<T>(url: string, init: RequestInit = {}, token?: strin
     throw new Error(errBody.message || `HTTP ${res.status}`);
   }
   return data as T;
+}
+
+export function fetchAuthProviders(): Promise<AuthProvidersResponse> {
+  return requestJson<AuthProvidersResponse>("/v1/iam/authn/me/providers");
+}
+
+export function startOIDCLink(token: string, returnTo = "/settings"): Promise<{ authorize_url: string }> {
+  return requestJson<{ authorize_url: string }>(
+    "/v1/iam/authn/me/oidc/link/start",
+    {
+      method: "POST",
+      body: JSON.stringify({ return_to: returnTo }),
+    },
+    token,
+  );
+}
+
+export function unlinkExternalIdentity(token: string, provider: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/v1/iam/user/me/identities/${encodeURIComponent(provider)}`,
+    { method: "DELETE" },
+    token,
+  );
 }
 
 export function loginWithPassword(username: string, password: string): Promise<LoginResponse> {

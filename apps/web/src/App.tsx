@@ -75,6 +75,9 @@ const THEME_STORAGE_KEY = "umami_theme";
 
 interface StoredSession {
   username: string;
+  displayName?: string;
+  email?: string;
+  avatarUrl?: string;
   token: string;
   principalId: string;
   role: SystemRole;
@@ -132,6 +135,9 @@ function loadStoredSession(): StoredSession | null {
     if (parsed.token && parsed.username && parsed.principalId) {
       return {
         username: parsed.username,
+        displayName: parsed.displayName,
+        email: parsed.email,
+        avatarUrl: parsed.avatarUrl,
         token: parsed.token,
         principalId: parsed.principalId,
         role: parsed.role ?? "user",
@@ -264,6 +270,9 @@ export function App() {
         setSession((prev) => {
           const next: StoredSession = {
             username: res.username || prev?.username || "",
+            displayName: prev?.displayName,
+            email: prev?.email,
+            avatarUrl: prev?.avatarUrl,
             token: res.access_token,
             principalId: res.principal_id || prev?.principalId || "",
             role: res.role ?? prev?.role ?? "user",
@@ -299,6 +308,9 @@ export function App() {
         const activeToken = getActiveAccessToken() ?? COOKIE_AUTH_TOKEN;
         const restored: StoredSession = {
           username: profile.username,
+          displayName: profile.display_name,
+          email: profile.email,
+          avatarUrl: profile.avatar_url,
           token: activeToken,
           principalId: profile.id,
           role: profile.role,
@@ -327,11 +339,17 @@ export function App() {
       if (
         profile.role !== active.role ||
         profile.username !== active.username ||
+        (profile.display_name ?? "") !== (active.displayName ?? "") ||
+        (profile.email ?? "") !== (active.email ?? "") ||
+        (profile.avatar_url ?? "") !== (active.avatarUrl ?? "") ||
         profile.id !== active.principalId ||
         latestToken !== active.token
       ) {
         const nextSession: StoredSession = {
           username: profile.username,
+          displayName: profile.display_name,
+          email: profile.email,
+          avatarUrl: profile.avatar_url,
           token: latestToken,
           principalId: profile.id,
           role: profile.role,
@@ -619,7 +637,14 @@ export function App() {
             />
           );
         case "settings":
-          return <SettingsPage token={session.token} username={session.username} userRole={session.role} />;
+          return (
+            <SettingsPage
+              token={session.token}
+              username={session.username}
+              userRole={session.role}
+              onProfileChanged={refreshProfileAndWebsites}
+            />
+          );
         default:
           return (
             <WebsitesPage
@@ -644,6 +669,8 @@ export function App() {
           route={route}
           websites={websites}
           username={session.username}
+          displayName={session.displayName}
+          avatarUrl={session.avatarUrl}
           userRole={session.role}
           dark={dark}
           datePreset={datePreset}

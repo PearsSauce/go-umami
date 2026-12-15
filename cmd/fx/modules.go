@@ -48,6 +48,7 @@ var AllModules = fx.Options(
 		NewUserPasswordHasherAdapter,
 		NewUserSessionRevokerAdapter,
 		NewAuthnUserRegistrarAdapter,
+		NewOIDCUserProvisionerAdapter,
 		NewAuthnRegistrationPolicyAdapter,
 		NewAPIKeyUserStatusAdapter,
 		NewTeamUserDirectoryAdapter,

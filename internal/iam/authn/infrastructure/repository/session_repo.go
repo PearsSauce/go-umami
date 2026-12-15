@@ -183,3 +183,199 @@ func (r *SessionRepo) RecordAttempt(ctx context.Context, rec authndomain.AuthAud
 	}
 	return nil
 }
+
+func (r *SessionRepo) CreateOIDCSession(ctx context.Context, rec authndomain.OIDCSessionRecord) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.CreateOIDCSession(ctx, db.CreateOIDCSessionParams{
+		SessionNo:          rec.SessionNo,
+		PrincipalID:        rec.PrincipalID,
+		ClientID:           rec.ClientID,
+		RefreshHash:        rec.RefreshHash,
+		ExpiresAt:          rec.ExpiresAt,
+		LastUsedAt:         rec.Now,
+		ExternalProvider:   rec.ExternalProvider,
+		ExternalIssuer:     rec.ExternalIssuer,
+		ExternalSubject:    rec.ExternalSubject,
+		ExternalSid:        rec.ExternalSID,
+		ExternalRefreshEnc: rec.ExternalRefreshEnc,
+	}); err != nil {
+		return fmt.Errorf("insert oidc session: %w", err)
+	}
+	return nil
+}
+
+func (r *SessionRepo) RevokeSessionReturningExternal(ctx context.Context, sessionNo string, principalID uuid.UUID, clientID string, now time.Time) (authndomain.ExternalSessionMeta, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return authndomain.ExternalSessionMeta{}, err
+	}
+	row, err := q.RevokeSessionReturningExternal(ctx, db.RevokeSessionReturningExternalParams{
+		SessionNo:   sessionNo,
+		PrincipalID: principalID,
+		ClientID:    clientID,
+		RevokedAt:   pgtype.Timestamptz{Time: now, Valid: true},
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return authndomain.ExternalSessionMeta{}, nil
+		}
+		return authndomain.ExternalSessionMeta{}, fmt.Errorf("revoke session returning external: %w", err)
+	}
+	return authndomain.ExternalSessionMeta{
+		ExternalProvider:   row.ExternalProvider,
+		ExternalIssuer:     row.ExternalIssuer,
+		ExternalRefreshEnc: row.ExternalRefreshEnc,
+	}, nil
+}
+
+func (r *SessionRepo) RevokeSessionsByExternalSID(ctx context.Context, issuer, subject, sid string, now time.Time) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := q.RevokeSessionsByExternalSID(ctx, db.RevokeSessionsByExternalSIDParams{
+		ExternalIssuer:  issuer,
+		ExternalSubject: subject,
+		ExternalSid:     sid,
+		RevokedAt:       pgtype.Timestamptz{Time: now, Valid: true},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("revoke sessions by external sid: %w", err)
+	}
+	return n, nil
+}
+
+func (r *SessionRepo) RevokeSessionsByExternalSIDOnly(ctx context.Context, issuer, sid string, now time.Time) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := q.RevokeSessionsByExternalSIDOnly(ctx, db.RevokeSessionsByExternalSIDOnlyParams{
+		ExternalIssuer: issuer,
+		ExternalSid:    sid,
+		RevokedAt:      pgtype.Timestamptz{Time: now, Valid: true},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("revoke sessions by external sid only: %w", err)
+	}
+	return n, nil
+}
+
+func (r *SessionRepo) RevokeSessionsByExternalSubject(ctx context.Context, issuer, subject string, now time.Time) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := q.RevokeSessionsByExternalSubject(ctx, db.RevokeSessionsByExternalSubjectParams{
+		ExternalIssuer:  issuer,
+		ExternalSubject: subject,
+		RevokedAt:       pgtype.Timestamptz{Time: now, Valid: true},
+	})
+	if err != nil {
+		return 0, fmt.Errorf("revoke sessions by external subject: %w", err)
+	}
+	return n, nil
+}
+
+func (r *SessionRepo) InsertOIDCTransaction(ctx context.Context, rec authndomain.OIDCTransactionRecord) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	var linkUID pgtype.UUID
+	if rec.LinkUserID != nil {
+		linkUID = pgtype.UUID{Bytes: *rec.LinkUserID, Valid: true}
+	}
+	if err := q.InsertOIDCTransaction(ctx, db.InsertOIDCTransactionParams{
+		StateHash:       rec.StateHash,
+		BindingHash:     rec.BindingHash,
+		Intent:          rec.Intent,
+		LinkUserID:      linkUID,
+		Nonce:           rec.Nonce,
+		CodeVerifierEnc: rec.CodeVerifierEnc,
+		ReturnTo:        rec.ReturnTo,
+		ExpiresAt:       rec.ExpiresAt,
+		CreatedAt:       rec.CreatedAt,
+	}); err != nil {
+		return fmt.Errorf("insert oidc transaction: %w", err)
+	}
+	return nil
+}
+
+func (r *SessionRepo) ConsumeOIDCTransaction(ctx context.Context, stateHash, bindingHash string, now time.Time) (authndomain.OIDCTransactionRecord, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return authndomain.OIDCTransactionRecord{}, err
+	}
+	row, err := q.ConsumeOIDCTransaction(ctx, db.ConsumeOIDCTransactionParams{
+		StateHash:   stateHash,
+		BindingHash: bindingHash,
+		ConsumedAt:  pgtype.Timestamptz{Time: now, Valid: true},
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return authndomain.OIDCTransactionRecord{}, authndomain.ErrOIDCTransactionInvalid
+		}
+		return authndomain.OIDCTransactionRecord{}, fmt.Errorf("consume oidc transaction: %w", err)
+	}
+	var linkUID *uuid.UUID
+	if row.LinkUserID.Valid {
+		id := uuid.UUID(row.LinkUserID.Bytes)
+		linkUID = &id
+	}
+	return authndomain.OIDCTransactionRecord{
+		StateHash:       row.StateHash,
+		BindingHash:     row.BindingHash,
+		Intent:          row.Intent,
+		LinkUserID:      linkUID,
+		Nonce:           row.Nonce,
+		CodeVerifierEnc: row.CodeVerifierEnc,
+		ReturnTo:        row.ReturnTo,
+		ExpiresAt:       row.ExpiresAt,
+		CreatedAt:       row.CreatedAt,
+	}, nil
+}
+
+func (r *SessionRepo) DeleteExpiredOIDCTransactions(ctx context.Context, now time.Time) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := q.DeleteExpiredOIDCTransactions(ctx, now)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired oidc transactions: %w", err)
+	}
+	return n, nil
+}
+
+func (r *SessionRepo) ConsumeLogoutJTI(ctx context.Context, jti, issuer string, expiresAt, now time.Time) (bool, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return false, err
+	}
+	affected, err := q.ConsumeLogoutJTI(ctx, db.ConsumeLogoutJTIParams{
+		Jti:        jti,
+		Issuer:     issuer,
+		ExpiresAt:  expiresAt,
+		ConsumedAt: now,
+	})
+	if err != nil {
+		return false, fmt.Errorf("consume logout jti: %w", err)
+	}
+	return affected > 0, nil
+}
+
+func (r *SessionRepo) DeleteExpiredLogoutJTIs(ctx context.Context, now time.Time) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := q.DeleteExpiredLogoutJTIs(ctx, now)
+	if err != nil {
+		return 0, fmt.Errorf("delete expired logout jtis: %w", err)
+	}
+	return n, nil
+}

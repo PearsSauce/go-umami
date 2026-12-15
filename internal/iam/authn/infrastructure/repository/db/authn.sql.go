@@ -13,6 +13,121 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const consumeLogoutJTI = `-- name: ConsumeLogoutJTI :execrows
+INSERT INTO iam_oidc_logout_jtis (
+    jti, issuer, expires_at, consumed_at
+) VALUES (
+    $1, $2, $3, $4
+)
+ON CONFLICT (jti) DO NOTHING
+`
+
+type ConsumeLogoutJTIParams struct {
+	Jti        string    `json:"jti"`
+	Issuer     string    `json:"issuer"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	ConsumedAt time.Time `json:"consumed_at"`
+}
+
+func (q *Queries) ConsumeLogoutJTI(ctx context.Context, arg ConsumeLogoutJTIParams) (int64, error) {
+	result, err := q.db.Exec(ctx, consumeLogoutJTI,
+		arg.Jti,
+		arg.Issuer,
+		arg.ExpiresAt,
+		arg.ConsumedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const consumeOIDCTransaction = `-- name: ConsumeOIDCTransaction :one
+UPDATE iam_oidc_transactions
+SET consumed_at = $3
+WHERE state_hash = $1
+  AND binding_hash = $2
+  AND consumed_at IS NULL
+  AND expires_at > $3
+RETURNING state_hash, binding_hash, intent, link_user_id, nonce, code_verifier_enc, return_to, expires_at, created_at
+`
+
+type ConsumeOIDCTransactionParams struct {
+	StateHash   string             `json:"state_hash"`
+	BindingHash string             `json:"binding_hash"`
+	ConsumedAt  pgtype.Timestamptz `json:"consumed_at"`
+}
+
+type ConsumeOIDCTransactionRow struct {
+	StateHash       string      `json:"state_hash"`
+	BindingHash     string      `json:"binding_hash"`
+	Intent          string      `json:"intent"`
+	LinkUserID      pgtype.UUID `json:"link_user_id"`
+	Nonce           string      `json:"nonce"`
+	CodeVerifierEnc string      `json:"code_verifier_enc"`
+	ReturnTo        string      `json:"return_to"`
+	ExpiresAt       time.Time   `json:"expires_at"`
+	CreatedAt       time.Time   `json:"created_at"`
+}
+
+func (q *Queries) ConsumeOIDCTransaction(ctx context.Context, arg ConsumeOIDCTransactionParams) (ConsumeOIDCTransactionRow, error) {
+	row := q.db.QueryRow(ctx, consumeOIDCTransaction, arg.StateHash, arg.BindingHash, arg.ConsumedAt)
+	var i ConsumeOIDCTransactionRow
+	err := row.Scan(
+		&i.StateHash,
+		&i.BindingHash,
+		&i.Intent,
+		&i.LinkUserID,
+		&i.Nonce,
+		&i.CodeVerifierEnc,
+		&i.ReturnTo,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createOIDCSession = `-- name: CreateOIDCSession :exec
+INSERT INTO iam_sessions (
+    session_no, principal_id, client_id, refresh_hash, expires_at, last_used_at, created_at,
+    external_provider, external_issuer, external_subject, external_sid, external_refresh_enc
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $6,
+    $7, $8, $9, $10, $11
+)
+`
+
+type CreateOIDCSessionParams struct {
+	SessionNo          string    `json:"session_no"`
+	PrincipalID        uuid.UUID `json:"principal_id"`
+	ClientID           string    `json:"client_id"`
+	RefreshHash        string    `json:"refresh_hash"`
+	ExpiresAt          time.Time `json:"expires_at"`
+	LastUsedAt         time.Time `json:"last_used_at"`
+	ExternalProvider   string    `json:"external_provider"`
+	ExternalIssuer     string    `json:"external_issuer"`
+	ExternalSubject    string    `json:"external_subject"`
+	ExternalSid        string    `json:"external_sid"`
+	ExternalRefreshEnc string    `json:"external_refresh_enc"`
+}
+
+func (q *Queries) CreateOIDCSession(ctx context.Context, arg CreateOIDCSessionParams) error {
+	_, err := q.db.Exec(ctx, createOIDCSession,
+		arg.SessionNo,
+		arg.PrincipalID,
+		arg.ClientID,
+		arg.RefreshHash,
+		arg.ExpiresAt,
+		arg.LastUsedAt,
+		arg.ExternalProvider,
+		arg.ExternalIssuer,
+		arg.ExternalSubject,
+		arg.ExternalSid,
+		arg.ExternalRefreshEnc,
+	)
+	return err
+}
+
 const createSession = `-- name: CreateSession :exec
 INSERT INTO iam_sessions (
     session_no, principal_id, client_id, refresh_hash, expires_at, last_used_at, created_at
@@ -40,6 +155,32 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 		arg.LastUsedAt,
 	)
 	return err
+}
+
+const deleteExpiredLogoutJTIs = `-- name: DeleteExpiredLogoutJTIs :execrows
+DELETE FROM iam_oidc_logout_jtis
+WHERE expires_at <= $1
+`
+
+func (q *Queries) DeleteExpiredLogoutJTIs(ctx context.Context, expiresAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredLogoutJTIs, expiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredOIDCTransactions = `-- name: DeleteExpiredOIDCTransactions :execrows
+DELETE FROM iam_oidc_transactions
+WHERE expires_at <= $1
+`
+
+func (q *Queries) DeleteExpiredOIDCTransactions(ctx context.Context, expiresAt time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredOIDCTransactions, expiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getSessionForRefresh = `-- name: GetSessionForRefresh :one
@@ -110,6 +251,41 @@ func (q *Queries) InsertAuthAudit(ctx context.Context, arg InsertAuthAuditParams
 		arg.Reason,
 		arg.MaskedIp,
 		arg.UserAgent,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertOIDCTransaction = `-- name: InsertOIDCTransaction :exec
+INSERT INTO iam_oidc_transactions (
+    state_hash, binding_hash, intent, link_user_id, nonce, code_verifier_enc, return_to, expires_at, created_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
+)
+`
+
+type InsertOIDCTransactionParams struct {
+	StateHash       string      `json:"state_hash"`
+	BindingHash     string      `json:"binding_hash"`
+	Intent          string      `json:"intent"`
+	LinkUserID      pgtype.UUID `json:"link_user_id"`
+	Nonce           string      `json:"nonce"`
+	CodeVerifierEnc string      `json:"code_verifier_enc"`
+	ReturnTo        string      `json:"return_to"`
+	ExpiresAt       time.Time   `json:"expires_at"`
+	CreatedAt       time.Time   `json:"created_at"`
+}
+
+func (q *Queries) InsertOIDCTransaction(ctx context.Context, arg InsertOIDCTransactionParams) error {
+	_, err := q.db.Exec(ctx, insertOIDCTransaction,
+		arg.StateHash,
+		arg.BindingHash,
+		arg.Intent,
+		arg.LinkUserID,
+		arg.Nonce,
+		arg.CodeVerifierEnc,
+		arg.ReturnTo,
+		arg.ExpiresAt,
 		arg.CreatedAt,
 	)
 	return err
@@ -206,6 +382,114 @@ func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) er
 		arg.RevokedAt,
 	)
 	return err
+}
+
+const revokeSessionReturningExternal = `-- name: RevokeSessionReturningExternal :one
+UPDATE iam_sessions
+SET revoked_at = $4
+WHERE session_no = $1
+  AND principal_id = $2
+  AND client_id = $3
+  AND revoked_at IS NULL
+RETURNING external_provider, external_issuer, external_refresh_enc
+`
+
+type RevokeSessionReturningExternalParams struct {
+	SessionNo   string             `json:"session_no"`
+	PrincipalID uuid.UUID          `json:"principal_id"`
+	ClientID    string             `json:"client_id"`
+	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
+}
+
+type RevokeSessionReturningExternalRow struct {
+	ExternalProvider   string `json:"external_provider"`
+	ExternalIssuer     string `json:"external_issuer"`
+	ExternalRefreshEnc string `json:"external_refresh_enc"`
+}
+
+func (q *Queries) RevokeSessionReturningExternal(ctx context.Context, arg RevokeSessionReturningExternalParams) (RevokeSessionReturningExternalRow, error) {
+	row := q.db.QueryRow(ctx, revokeSessionReturningExternal,
+		arg.SessionNo,
+		arg.PrincipalID,
+		arg.ClientID,
+		arg.RevokedAt,
+	)
+	var i RevokeSessionReturningExternalRow
+	err := row.Scan(&i.ExternalProvider, &i.ExternalIssuer, &i.ExternalRefreshEnc)
+	return i, err
+}
+
+const revokeSessionsByExternalSID = `-- name: RevokeSessionsByExternalSID :execrows
+UPDATE iam_sessions
+SET revoked_at = $4
+WHERE external_issuer = $1
+  AND external_subject = $2
+  AND external_sid = $3
+  AND revoked_at IS NULL
+`
+
+type RevokeSessionsByExternalSIDParams struct {
+	ExternalIssuer  string             `json:"external_issuer"`
+	ExternalSubject string             `json:"external_subject"`
+	ExternalSid     string             `json:"external_sid"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+}
+
+func (q *Queries) RevokeSessionsByExternalSID(ctx context.Context, arg RevokeSessionsByExternalSIDParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeSessionsByExternalSID,
+		arg.ExternalIssuer,
+		arg.ExternalSubject,
+		arg.ExternalSid,
+		arg.RevokedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeSessionsByExternalSIDOnly = `-- name: RevokeSessionsByExternalSIDOnly :execrows
+UPDATE iam_sessions
+SET revoked_at = $3
+WHERE external_issuer = $1
+  AND external_sid = $2
+  AND revoked_at IS NULL
+`
+
+type RevokeSessionsByExternalSIDOnlyParams struct {
+	ExternalIssuer string             `json:"external_issuer"`
+	ExternalSid    string             `json:"external_sid"`
+	RevokedAt      pgtype.Timestamptz `json:"revoked_at"`
+}
+
+func (q *Queries) RevokeSessionsByExternalSIDOnly(ctx context.Context, arg RevokeSessionsByExternalSIDOnlyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeSessionsByExternalSIDOnly, arg.ExternalIssuer, arg.ExternalSid, arg.RevokedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const revokeSessionsByExternalSubject = `-- name: RevokeSessionsByExternalSubject :execrows
+UPDATE iam_sessions
+SET revoked_at = $3
+WHERE external_issuer = $1
+  AND external_subject = $2
+  AND revoked_at IS NULL
+`
+
+type RevokeSessionsByExternalSubjectParams struct {
+	ExternalIssuer  string             `json:"external_issuer"`
+	ExternalSubject string             `json:"external_subject"`
+	RevokedAt       pgtype.Timestamptz `json:"revoked_at"`
+}
+
+func (q *Queries) RevokeSessionsByExternalSubject(ctx context.Context, arg RevokeSessionsByExternalSubjectParams) (int64, error) {
+	result, err := q.db.Exec(ctx, revokeSessionsByExternalSubject, arg.ExternalIssuer, arg.ExternalSubject, arg.RevokedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const rotateRefreshCAS = `-- name: RotateRefreshCAS :one

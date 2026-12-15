@@ -9,17 +9,30 @@ import (
 )
 
 var (
-	ErrUserNotFound         = errors.New("authn: user not found")
-	ErrSessionNotFound      = errors.New("authn: session not found")
-	ErrInvalidCredentials   = errors.New("authn: invalid credentials")
-	ErrInvalidToken         = errors.New("authn: invalid token")
-	ErrMissingSessionID     = errors.New("authn: missing session id in token")
-	ErrTokenExpired         = errors.New("authn: token expired")
-	ErrRefreshReplay        = errors.New("authn: refresh token replay detected")
-	ErrRegistrationDisabled = errors.New("authn: public registration disabled")
-	ErrUsernameConflict     = errors.New("authn: username already exists")
-	ErrInvalidUsername      = errors.New("authn: invalid username")
-	ErrInvalidPassword      = errors.New("authn: invalid password")
+	ErrUserNotFound           = errors.New("authn: user not found")
+	ErrSessionNotFound        = errors.New("authn: session not found")
+	ErrInvalidCredentials     = errors.New("authn: invalid credentials")
+	ErrInvalidToken           = errors.New("authn: invalid token")
+	ErrMissingSessionID       = errors.New("authn: missing session id in token")
+	ErrTokenExpired           = errors.New("authn: token expired")
+	ErrRefreshReplay          = errors.New("authn: refresh token replay detected")
+	ErrRegistrationDisabled   = errors.New("authn: public registration disabled")
+	ErrLocalLoginDisabled     = errors.New("authn: local password login disabled")
+	ErrUsernameConflict       = errors.New("authn: username already exists")
+	ErrInvalidUsername        = errors.New("authn: invalid username")
+	ErrInvalidPassword        = errors.New("authn: invalid password")
+	ErrOIDCDisabled           = errors.New("authn: oidc sso disabled")
+	ErrOIDCTransactionInvalid = errors.New("authn: oidc transaction invalid or expired")
+	ErrOIDCAutoProvisionOff   = errors.New("authn: oidc auto provisioning disabled")
+	ErrOIDCIdentityConflict   = errors.New("authn: oidc external identity already linked")
+	ErrOIDCUserDisabled       = errors.New("authn: oidc linked local user is disabled")
+	ErrOIDCProviderError      = errors.New("authn: oidc upstream provider error")
+)
+
+const (
+	OIDCProviderTqqSSO = "tqqsso"
+	OIDCIntentLogin    = "login"
+	OIDCIntentLink     = "link"
 )
 
 // UserCredential 是 iam.authn 向 iam.user 声明的窄口数据视图（通则 §1.8）。
@@ -121,4 +134,79 @@ type AuthAuditRecord struct {
 // AuthAuditRepository 负责失败记账与审计落库，调用方必须在主事务外另开事务执行。
 type AuthAuditRepository interface {
 	RecordAttempt(ctx context.Context, rec AuthAuditRecord) error
+}
+
+// OIDCExternalProfile 表示通过上游 ID Token 验签提取的外部身份档案。
+type OIDCExternalProfile struct {
+	Provider          string
+	Issuer            string
+	Subject           string
+	Email             string
+	EmailVerified     bool
+	DisplayName       string
+	PreferredUsername string
+	AvatarURL         string
+}
+
+// OIDCProvisionResult 表示 OIDC 登录解析或自动建号后的本地用户结果。
+type OIDCProvisionResult struct {
+	UserID   uuid.UUID
+	Username string
+	Role     string
+	Disabled bool
+}
+
+// OIDCUserProvisioner 为 iam.authn 向 iam.user 声明的 OIDC 身份解析与绑定窄口（通则 §1.8）。
+type OIDCUserProvisioner interface {
+	ResolveOrProvisionOIDCUser(ctx context.Context, profile OIDCExternalProfile, allowAutoProvision, promoteToAdmin bool, now time.Time) (OIDCProvisionResult, error)
+	LinkOIDCIdentity(ctx context.Context, userID uuid.UUID, profile OIDCExternalProfile, now time.Time) error
+}
+
+// OIDCSessionRecord 描述绑定外部 OIDC 会话元数据的本地会话记录。
+type OIDCSessionRecord struct {
+	SessionNo          string
+	PrincipalID        uuid.UUID
+	ClientID           string
+	RefreshHash        string
+	ExpiresAt          time.Time
+	Now                time.Time
+	ExternalProvider   string
+	ExternalIssuer     string
+	ExternalSubject    string
+	ExternalSID        string
+	ExternalRefreshEnc string
+}
+
+// ExternalSessionMeta 为本地登出吊销会话时返回的上游联动吊销元数据。
+type ExternalSessionMeta struct {
+	ExternalProvider   string
+	ExternalIssuer     string
+	ExternalRefreshEnc string
+}
+
+// OIDCTransactionRecord 描述单次 OIDC 授权登录或账号绑定事务状态。
+type OIDCTransactionRecord struct {
+	StateHash       string
+	BindingHash     string
+	Intent          string
+	LinkUserID      *uuid.UUID
+	Nonce           string
+	CodeVerifierEnc string
+	ReturnTo        string
+	ExpiresAt       time.Time
+	CreatedAt       time.Time
+}
+
+// OIDCRepository 负责 OIDC 会话扩展字段、一次性授权事务与 Back-Channel Logout jti 原子存储。
+type OIDCRepository interface {
+	CreateOIDCSession(ctx context.Context, rec OIDCSessionRecord) error
+	RevokeSessionReturningExternal(ctx context.Context, sessionNo string, principalID uuid.UUID, clientID string, now time.Time) (ExternalSessionMeta, error)
+	RevokeSessionsByExternalSID(ctx context.Context, issuer, subject, sid string, now time.Time) (int64, error)
+	RevokeSessionsByExternalSIDOnly(ctx context.Context, issuer, sid string, now time.Time) (int64, error)
+	RevokeSessionsByExternalSubject(ctx context.Context, issuer, subject string, now time.Time) (int64, error)
+	InsertOIDCTransaction(ctx context.Context, rec OIDCTransactionRecord) error
+	ConsumeOIDCTransaction(ctx context.Context, stateHash, bindingHash string, now time.Time) (OIDCTransactionRecord, error)
+	DeleteExpiredOIDCTransactions(ctx context.Context, now time.Time) (int64, error)
+	ConsumeLogoutJTI(ctx context.Context, jti, issuer string, expiresAt, now time.Time) (bool, error)
+	DeleteExpiredLogoutJTIs(ctx context.Context, now time.Time) (int64, error)
 }

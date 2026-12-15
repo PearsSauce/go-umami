@@ -9,7 +9,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -80,24 +79,8 @@ func TestPhase1AuthnAndLane1IngestEndToEndPG18(t *testing.T) {
 	}
 	defer pool.Close()
 
-	migrationFiles := []string{
-		"../../internal/iam/user/infrastructure/repository/migrations/001_users.sql",
-		"../../internal/iam/team/infrastructure/repository/migrations/001_teams.sql",
-		"../../internal/iam/authn/infrastructure/repository/migrations/001_sessions.sql",
-		"../../internal/workspace/website/infrastructure/repository/migrations/001_websites.sql",
-		"../../internal/ingest/event/infrastructure/repository/migrations/001_ingest_events.sql",
-		"../../internal/ingest/event/infrastructure/repository/migrations/002_event_batch_id.sql",
-		"../../internal/ingest/event/infrastructure/repository/migrations/003_event_geo_fields.sql",
-	}
-	for _, mf := range migrationFiles {
-		raw, rErr := os.ReadFile(mf)
-		if rErr != nil {
-			t.Fatalf("read migration %s: %v", mf, rErr)
-		}
-		upSQL := extractGooseUp(string(raw))
-		if _, err := pool.Exec(ctx, upSQL); err != nil {
-			t.Fatalf("apply migration %s: %v", mf, err)
-		}
+	if _, err := database.RunEmbeddedMigrations(ctx, pool, fxapp.OrderedSeatMigrations()); err != nil {
+		t.Fatalf("embedded migrations failed: %v", err)
 	}
 
 	// 2. 装配核心依赖（全部遵循真实组合根装配拓扑）。
@@ -350,12 +333,4 @@ func doJSON(h http.Handler, method, path, body, bearer string) *httptest.Respons
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	return rec
-}
-
-func extractGooseUp(raw string) string {
-	idx := strings.Index(raw, "-- +goose Down")
-	if idx >= 0 {
-		raw = raw[:idx]
-	}
-	return strings.ReplaceAll(raw, "-- +goose Up", "")
 }

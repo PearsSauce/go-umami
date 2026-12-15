@@ -32,13 +32,17 @@ func inTx(ctx context.Context) (*db.Queries, error) {
 
 func mapRow(row db.IamUser) userdomain.User {
 	return userdomain.User{
-		ID:           row.ID,
-		Username:     row.Username,
-		PasswordHash: row.PasswordHash,
-		Role:         row.Role,
-		Disabled:     row.Disabled,
-		CreatedAt:    row.CreatedAt,
-		UpdatedAt:    row.UpdatedAt,
+		ID:            row.ID,
+		Username:      row.Username,
+		PasswordHash:  row.PasswordHash,
+		Role:          row.Role,
+		Disabled:      row.Disabled,
+		DisplayName:   row.DisplayName,
+		Email:         row.Email,
+		EmailVerified: row.EmailVerified,
+		AvatarURL:     row.AvatarUrl,
+		CreatedAt:     row.CreatedAt,
+		UpdatedAt:     row.UpdatedAt,
 	}
 }
 
@@ -48,13 +52,17 @@ func (r *UserRepo) Create(ctx context.Context, u userdomain.User) error {
 		return err
 	}
 	if err := q.CreateUser(ctx, db.CreateUserParams{
-		ID:           u.ID,
-		Username:     u.Username,
-		PasswordHash: u.PasswordHash,
-		Role:         u.Role,
-		Disabled:     u.Disabled,
-		CreatedAt:    u.CreatedAt,
-		UpdatedAt:    u.UpdatedAt,
+		ID:            u.ID,
+		Username:      u.Username,
+		PasswordHash:  u.PasswordHash,
+		Role:          u.Role,
+		Disabled:      u.Disabled,
+		DisplayName:   u.DisplayName,
+		Email:         u.Email,
+		EmailVerified: u.EmailVerified,
+		AvatarUrl:     u.AvatarURL,
+		CreatedAt:     u.CreatedAt,
+		UpdatedAt:     u.UpdatedAt,
 	}); err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
@@ -170,6 +178,22 @@ func (r *UserRepo) UpdateAdminFields(ctx context.Context, id uuid.UUID, role str
 	return mapRow(row), nil
 }
 
+func mapIdentityRow(row db.IamUserIdentity) userdomain.UserIdentity {
+	return userdomain.UserIdentity{
+		ID:            row.ID,
+		UserID:        row.UserID,
+		Provider:      row.Provider,
+		Issuer:        row.Issuer,
+		Subject:       row.Subject,
+		Email:         row.Email,
+		EmailVerified: row.EmailVerified,
+		DisplayName:   row.DisplayName,
+		AvatarURL:     row.AvatarUrl,
+		CreatedAt:     row.CreatedAt,
+		UpdatedAt:     row.UpdatedAt,
+	}
+}
+
 func (r *UserRepo) UpdatePasswordHash(ctx context.Context, id uuid.UUID, passwordHash string, updatedAt time.Time) error {
 	q, err := inTx(ctx)
 	if err != nil {
@@ -181,6 +205,46 @@ func (r *UserRepo) UpdatePasswordHash(ctx context.Context, id uuid.UUID, passwor
 		UpdatedAt:    updatedAt,
 	}); err != nil {
 		return fmt.Errorf("update user password hash: %w", err)
+	}
+	return nil
+}
+
+func (r *UserRepo) UpdateUserRole(ctx context.Context, id uuid.UUID, role string, updatedAt time.Time) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.UpdateUserRole(ctx, db.UpdateUserRoleParams{
+		ID:        id,
+		Role:      role,
+		UpdatedAt: updatedAt,
+	}); err != nil {
+		return fmt.Errorf("update user role: %w", err)
+	}
+	return nil
+}
+
+func (r *UserRepo) UpdateUserProfile(
+	ctx context.Context,
+	id uuid.UUID,
+	displayName, email string,
+	emailVerified bool,
+	avatarURL string,
+	updatedAt time.Time,
+) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.UpdateUserProfile(ctx, db.UpdateUserProfileParams{
+		ID:        id,
+		Column2:   displayName,
+		Column3:   email,
+		Column4:   emailVerified,
+		Column5:   avatarURL,
+		UpdatedAt: updatedAt,
+	}); err != nil {
+		return fmt.Errorf("update user profile: %w", err)
 	}
 	return nil
 }
@@ -197,6 +261,109 @@ func (r *UserRepo) DeleteByID(ctx context.Context, id uuid.UUID) (int64, error) 
 			return 0, userdomain.ErrUserHasResources
 		}
 		return 0, fmt.Errorf("delete user: %w", err)
+	}
+	return affected, nil
+}
+
+func (r *UserRepo) FindIdentityBySubject(ctx context.Context, provider, issuer, subject string) (userdomain.UserIdentity, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return userdomain.UserIdentity{}, err
+	}
+	row, err := q.GetUserIdentityBySubject(ctx, db.GetUserIdentityBySubjectParams{
+		Provider: provider,
+		Issuer:   issuer,
+		Subject:  subject,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return userdomain.UserIdentity{}, userdomain.ErrIdentityNotFound
+		}
+		return userdomain.UserIdentity{}, fmt.Errorf("select user identity: %w", err)
+	}
+	return mapIdentityRow(row), nil
+}
+
+func (r *UserRepo) ListIdentitiesByUserID(ctx context.Context, userID uuid.UUID) ([]userdomain.UserIdentity, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListUserIdentitiesByUserID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("list user identities: %w", err)
+	}
+	out := make([]userdomain.UserIdentity, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapIdentityRow(row))
+	}
+	return out, nil
+}
+
+func (r *UserRepo) CreateIdentity(ctx context.Context, ident userdomain.UserIdentity) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.CreateUserIdentity(ctx, db.CreateUserIdentityParams{
+		ID:            ident.ID,
+		UserID:        ident.UserID,
+		Provider:      ident.Provider,
+		Issuer:        ident.Issuer,
+		Subject:       ident.Subject,
+		Email:         ident.Email,
+		EmailVerified: ident.EmailVerified,
+		DisplayName:   ident.DisplayName,
+		AvatarUrl:     ident.AvatarURL,
+		CreatedAt:     ident.CreatedAt,
+		UpdatedAt:     ident.UpdatedAt,
+	}); err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+			return userdomain.ErrIdentityAlreadyLinked
+		}
+		return fmt.Errorf("insert user identity: %w", err)
+	}
+	return nil
+}
+
+func (r *UserRepo) UpdateIdentityProfile(
+	ctx context.Context,
+	provider, issuer, subject, email string,
+	emailVerified bool,
+	displayName, avatarURL string,
+	updatedAt time.Time,
+) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.UpdateUserIdentityProfile(ctx, db.UpdateUserIdentityProfileParams{
+		Provider:      provider,
+		Issuer:        issuer,
+		Subject:       subject,
+		Email:         email,
+		EmailVerified: emailVerified,
+		DisplayName:   displayName,
+		AvatarUrl:     avatarURL,
+		UpdatedAt:     updatedAt,
+	}); err != nil {
+		return fmt.Errorf("update user identity profile: %w", err)
+	}
+	return nil
+}
+
+func (r *UserRepo) DeleteIdentityByProvider(ctx context.Context, userID uuid.UUID, provider string) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := q.DeleteUserIdentityByProvider(ctx, db.DeleteUserIdentityByProviderParams{
+		UserID:   userID,
+		Provider: provider,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete user identity: %w", err)
 	}
 	return affected, nil
 }

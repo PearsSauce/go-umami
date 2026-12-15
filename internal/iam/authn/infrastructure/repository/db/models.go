@@ -23,15 +23,40 @@ type IamAuthAudit struct {
 	CreatedAt      time.Time   `json:"created_at"`
 }
 
+type IamOidcLogoutJti struct {
+	Jti        string    `json:"jti"`
+	Issuer     string    `json:"issuer"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	ConsumedAt time.Time `json:"consumed_at"`
+}
+
+type IamOidcTransaction struct {
+	StateHash       string             `json:"state_hash"`
+	BindingHash     string             `json:"binding_hash"`
+	Intent          string             `json:"intent"`
+	LinkUserID      pgtype.UUID        `json:"link_user_id"`
+	Nonce           string             `json:"nonce"`
+	CodeVerifierEnc string             `json:"code_verifier_enc"`
+	ReturnTo        string             `json:"return_to"`
+	ExpiresAt       time.Time          `json:"expires_at"`
+	ConsumedAt      pgtype.Timestamptz `json:"consumed_at"`
+	CreatedAt       time.Time          `json:"created_at"`
+}
+
 type IamSession struct {
-	SessionNo   string             `json:"session_no"`
-	PrincipalID uuid.UUID          `json:"principal_id"`
-	ClientID    string             `json:"client_id"`
-	RefreshHash string             `json:"refresh_hash"`
-	ExpiresAt   time.Time          `json:"expires_at"`
-	LastUsedAt  time.Time          `json:"last_used_at"`
-	RevokedAt   pgtype.Timestamptz `json:"revoked_at"`
-	CreatedAt   time.Time          `json:"created_at"`
+	SessionNo          string             `json:"session_no"`
+	PrincipalID        uuid.UUID          `json:"principal_id"`
+	ClientID           string             `json:"client_id"`
+	RefreshHash        string             `json:"refresh_hash"`
+	ExpiresAt          time.Time          `json:"expires_at"`
+	LastUsedAt         time.Time          `json:"last_used_at"`
+	RevokedAt          pgtype.Timestamptz `json:"revoked_at"`
+	CreatedAt          time.Time          `json:"created_at"`
+	ExternalProvider   string             `json:"external_provider"`
+	ExternalIssuer     string             `json:"external_issuer"`
+	ExternalSubject    string             `json:"external_subject"`
+	ExternalSid        string             `json:"external_sid"`
+	ExternalRefreshEnc string             `json:"external_refresh_enc"`
 }
 
 type IamSigningKey struct {
@@ -43,11 +68,29 @@ type IamSigningKey struct {
 }
 
 type IamUser struct {
-	ID           uuid.UUID `json:"id"`
-	Username     string    `json:"username"`
-	PasswordHash string    `json:"password_hash"`
-	Role         string    `json:"role"`
-	Disabled     bool      `json:"disabled"`
-	CreatedAt    time.Time `json:"created_at"`
-	UpdatedAt    time.Time `json:"updated_at"`
+	ID            uuid.UUID `json:"id"`
+	Username      string    `json:"username"`
+	PasswordHash  string    `json:"password_hash"`
+	Role          string    `json:"role"`
+	Disabled      bool      `json:"disabled"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
+	DisplayName   string    `json:"display_name"`
+	Email         string    `json:"email"`
+	EmailVerified bool      `json:"email_verified"`
+	AvatarUrl     string    `json:"avatar_url"`
+}
+
+type IamUserIdentity struct {
+	ID            uuid.UUID `json:"id"`
+	UserID        uuid.UUID `json:"user_id"`
+	Provider      string    `json:"provider"`
+	Issuer        string    `json:"issuer"`
+	Subject       string    `json:"subject"`
+	Email         string    `json:"email"`
+	EmailVerified bool      `json:"email_verified"`
+	DisplayName   string    `json:"display_name"`
+	AvatarUrl     string    `json:"avatar_url"`
+	CreatedAt     time.Time `json:"created_at"`
+	UpdatedAt     time.Time `json:"updated_at"`
 }
