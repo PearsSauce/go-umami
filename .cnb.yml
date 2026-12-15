@@ -24,7 +24,7 @@
   env:
     GOPROXY: https://goproxy.cn,direct
   script: |
-    set -euo pipefail
+    set -eu
     # 1. 校验预构建前端与采集脚本已就位
     test -f internal/platform/webembed/assets/dist/index.html
     test -f internal/platform/webembed/assets/scripts/script.js
@@ -57,7 +57,7 @@ main:
         - *check-backend-stage
         - name: build-and-push-go-umami
           script: |
-            set -euo pipefail
+            set -eu
             docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
             docker build \
               --build-arg GOPROXY=https://goproxy.cn,direct \
@@ -89,7 +89,7 @@ main:
         - *check-backend-stage
         - name: release-push-go-umami
           script: |
-            set -euo pipefail
+            set -eu
             docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
             docker build \
               --build-arg GOPROXY=https://goproxy.cn,direct \
