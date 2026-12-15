@@ -1,3 +1,5 @@
+import { KPI } from "@heroui-pro/react/kpi";
+import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
   Alert,
   Avatar,
@@ -223,32 +225,40 @@ export function UsersPage({ token, currentUserId, currentUserRole }: UsersPagePr
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <Card>
-          <Card.Content className="flex flex-col gap-1 py-4">
-            <span className="text-xs font-medium text-muted">总用户数</span>
-            <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
-              {formatExactNumber(stats.total)}
-            </span>
-          </Card.Content>
-        </Card>
-        <Card>
-          <Card.Content className="flex flex-col gap-1 py-4">
-            <span className="text-xs font-medium text-muted">活跃管理员</span>
-            <span className="text-2xl font-bold tracking-tight text-accent tabular-nums">
-              {formatExactNumber(stats.admins)}
-            </span>
-          </Card.Content>
-        </Card>
-        <Card>
-          <Card.Content className="flex flex-col gap-1 py-4">
-            <span className="text-xs font-medium text-muted">已停用账号</span>
-            <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
-              {formatExactNumber(stats.disabled)}
-            </span>
-          </Card.Content>
-        </Card>
-      </div>
+      <KPIGroup aria-label="用户概览指标">
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>总用户数</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={stats.total} className="tabular-nums">
+              {() => formatExactNumber(stats.total)}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+        <KPIGroup.Separator />
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>活跃管理员</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={stats.admins} className="text-accent tabular-nums">
+              {() => formatExactNumber(stats.admins)}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+        <KPIGroup.Separator />
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>已停用账号</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={stats.disabled} className="tabular-nums">
+              {() => formatExactNumber(stats.disabled)}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+      </KPIGroup>
 
       {notice && (
         <Alert status="accent">

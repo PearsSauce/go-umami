@@ -1,3 +1,4 @@
+import { CodeBlock } from "@heroui-pro/react/code-block";
 import { Alert, Button, Card, Chip, Link, Separator, Spinner, Surface, Switch } from "@heroui/react";
 import { useState } from "react";
 
@@ -127,31 +128,21 @@ export function WebsiteSettingsPage({ token, website, onWebsiteUpdated }: Websit
           </Card.Description>
         </Card.Header>
         <Card.Content className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-foreground">基础统计脚本（轻量级）</span>
-              <Button size="sm" variant="secondary" onPress={() => void copyText("base", baseScript)}>
-                <CopyIcon className="h-3.5 w-3.5" />
-                <span>{copiedId === "base" ? "已复制" : "复制代码"}</span>
-              </Button>
-            </div>
-            <Surface variant="secondary" className="overflow-x-auto rounded-xl p-4">
-              <pre className="font-mono text-xs text-foreground">{baseScript}</pre>
-            </Surface>
-          </div>
+          <CodeBlock className="my-0">
+            <CodeBlock.Header>
+              <span className="text-xs font-medium text-muted">基础统计脚本（轻量级 · HTML）</span>
+              <CodeBlock.CopyButton code={baseScript} aria-label="复制基础统计脚本" />
+            </CodeBlock.Header>
+            <CodeBlock.Code code={baseScript} language="html" />
+          </CodeBlock>
 
-          <div className="flex flex-col gap-2">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-foreground">体验扩展脚本（含录屏、点击热图与前端错误）</span>
-              <Button size="sm" variant="secondary" onPress={() => void copyText("exp", experienceScript)}>
-                <CopyIcon className="h-3.5 w-3.5" />
-                <span>{copiedId === "exp" ? "已复制" : "复制代码"}</span>
-              </Button>
-            </div>
-            <Surface variant="secondary" className="overflow-x-auto rounded-xl p-4">
-              <pre className="font-mono text-xs text-foreground">{experienceScript}</pre>
-            </Surface>
-          </div>
+          <CodeBlock className="my-0">
+            <CodeBlock.Header>
+              <span className="text-xs font-medium text-muted">体验扩展脚本（含录屏、点击热图与前端错误 · HTML）</span>
+              <CodeBlock.CopyButton code={experienceScript} aria-label="复制体验扩展脚本" />
+            </CodeBlock.Header>
+            <CodeBlock.Code code={experienceScript} language="html" />
+          </CodeBlock>
 
           <Separator />
 

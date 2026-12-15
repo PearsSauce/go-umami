@@ -1,3 +1,5 @@
+import { KPI } from "@heroui-pro/react/kpi";
+import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
   Button,
   Card,
@@ -219,34 +221,66 @@ export function SharePublicPage({ slug, dark, onToggleDark }: SharePublicPagePro
               </div>
             </div>
 
-            <Card className="p-0">
-              <div className="grid grid-cols-2 divide-y divide-border/70 lg:grid-cols-4 lg:divide-x lg:divide-y-0">
-                <div className="flex flex-col gap-1 px-6 py-4">
-                  <span className="text-xs font-medium text-muted">浏览量</span>
-                  <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
-                    {formatShortNumber(data.stats.pageviews)}
-                  </span>
-                </div>
-                <div className="flex flex-col gap-1 px-6 py-4">
-                  <span className="text-xs font-medium text-muted">访客</span>
-                  <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
-                    {formatShortNumber(data.stats.visitors)}
-                  </span>
-                </div>
-                <div className="flex flex-col gap-1 px-6 py-4">
-                  <span className="text-xs font-medium text-muted">事件</span>
-                  <span className="text-[28px] font-bold tracking-tight text-foreground tabular-nums">
-                    {formatShortNumber(data.stats.events)}
-                  </span>
-                </div>
-                <div className="flex flex-col gap-1 px-6 py-4">
-                  <span className="text-xs font-medium text-muted">当前在线</span>
-                  <span className="text-[28px] font-bold tracking-tight text-emerald-600 tabular-nums dark:text-emerald-400">
-                    {formatExactNumber(data.active_visitors)}
-                  </span>
-                </div>
-              </div>
-            </Card>
+            <KPIGroup aria-label="公开分享统计指标">
+              <KPI>
+                <KPI.Header>
+                  <KPI.Title>浏览量</KPI.Title>
+                </KPI.Header>
+                <KPI.Content>
+                  <KPI.Value value={data.stats.pageviews} className="tabular-nums">
+                    {() => (
+                      <span title={formatExactNumber(data.stats.pageviews)}>
+                        {formatShortNumber(data.stats.pageviews)}
+                      </span>
+                    )}
+                  </KPI.Value>
+                </KPI.Content>
+              </KPI>
+              <KPIGroup.Separator />
+              <KPI>
+                <KPI.Header>
+                  <KPI.Title>访客</KPI.Title>
+                </KPI.Header>
+                <KPI.Content>
+                  <KPI.Value value={data.stats.visitors} className="tabular-nums">
+                    {() => (
+                      <span title={formatExactNumber(data.stats.visitors)}>
+                        {formatShortNumber(data.stats.visitors)}
+                      </span>
+                    )}
+                  </KPI.Value>
+                </KPI.Content>
+              </KPI>
+              <KPIGroup.Separator />
+              <KPI>
+                <KPI.Header>
+                  <KPI.Title>事件</KPI.Title>
+                </KPI.Header>
+                <KPI.Content>
+                  <KPI.Value value={data.stats.events} className="tabular-nums">
+                    {() => (
+                      <span title={formatExactNumber(data.stats.events)}>
+                        {formatShortNumber(data.stats.events)}
+                      </span>
+                    )}
+                  </KPI.Value>
+                </KPI.Content>
+              </KPI>
+              <KPIGroup.Separator />
+              <KPI>
+                <KPI.Header>
+                  <KPI.Title>当前在线</KPI.Title>
+                </KPI.Header>
+                <KPI.Content>
+                  <KPI.Value
+                    value={data.active_visitors}
+                    className="text-emerald-600 tabular-nums dark:text-emerald-400"
+                  >
+                    {() => formatExactNumber(data.active_visitors)}
+                  </KPI.Value>
+                </KPI.Content>
+              </KPI>
+            </KPIGroup>
 
             <TrafficBarChart series={data.series} loading={loading} />
 

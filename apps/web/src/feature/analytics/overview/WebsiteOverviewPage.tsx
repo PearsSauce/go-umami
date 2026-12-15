@@ -1,3 +1,5 @@
+import { KPI } from "@heroui-pro/react/kpi";
+import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
   Alert,
   Button,
@@ -479,49 +481,74 @@ export function WebsiteOverviewPage({
         </Alert>
       )}
 
-      <Card className="p-0">
-        <div className="grid grid-cols-2 divide-y divide-border/70 sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0">
-          <div className="flex flex-col gap-1 px-6 py-4">
-            <span className="text-xs font-medium text-muted">浏览量</span>
-            <span
-              title={formatExactNumber(stats?.pageviews ?? 0)}
-              className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums"
-            >
-              {formatShortNumber(stats?.pageviews ?? 0)}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1 px-6 py-4">
-            <span className="text-xs font-medium text-muted">访问次数</span>
-            <span
-              title={formatExactNumber(derivedSessionMetrics.visits)}
-              className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums"
-            >
-              {formatShortNumber(derivedSessionMetrics.visits)}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1 px-6 py-4">
-            <span className="text-xs font-medium text-muted">访客</span>
-            <span
-              title={formatExactNumber(stats?.visitors ?? 0)}
-              className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums"
-            >
-              {formatShortNumber(stats?.visitors ?? 0)}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1 px-6 py-4">
-            <span className="text-xs font-medium text-muted">跳出率</span>
-            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
-              {formatPercent(derivedSessionMetrics.bounceRate)}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1 px-6 py-4">
-            <span className="text-xs font-medium text-muted">平均访问时长</span>
-            <span className="text-[28px] font-bold leading-tight tracking-tight text-foreground tabular-nums">
-              {formatDurationSeconds(derivedSessionMetrics.avgDurationSec)}
-            </span>
-          </div>
-        </div>
-      </Card>
+      <KPIGroup aria-label="站点核心指标">
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>浏览量</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={stats?.pageviews ?? 0} className="tabular-nums">
+              {() => (
+                <span title={formatExactNumber(stats?.pageviews ?? 0)}>
+                  {formatShortNumber(stats?.pageviews ?? 0)}
+                </span>
+              )}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+        <KPIGroup.Separator />
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>访问次数</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={derivedSessionMetrics.visits} className="tabular-nums">
+              {() => (
+                <span title={formatExactNumber(derivedSessionMetrics.visits)}>
+                  {formatShortNumber(derivedSessionMetrics.visits)}
+                </span>
+              )}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+        <KPIGroup.Separator />
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>访客</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={stats?.visitors ?? 0} className="tabular-nums">
+              {() => (
+                <span title={formatExactNumber(stats?.visitors ?? 0)}>
+                  {formatShortNumber(stats?.visitors ?? 0)}
+                </span>
+              )}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+        <KPIGroup.Separator />
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>跳出率</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={derivedSessionMetrics.bounceRate} className="tabular-nums">
+              {() => formatPercent(derivedSessionMetrics.bounceRate)}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+        <KPIGroup.Separator />
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>平均访问时长</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={derivedSessionMetrics.avgDurationSec} className="tabular-nums">
+              {() => formatDurationSeconds(derivedSessionMetrics.avgDurationSec)}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+      </KPIGroup>
 
       <TrafficBarChart series={series} annotations={annotations} loading={loading} />
 

@@ -1,3 +1,5 @@
+import { KPI } from "@heroui-pro/react/kpi";
+import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
   Alert,
   Button,
@@ -115,31 +117,41 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
         </Alert>
       )}
 
-      <Card className="p-0">
-        <div className="grid grid-cols-1 divide-y divide-border/70 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-          <div className="flex flex-col gap-1 px-6 py-5">
-            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
-              <span className="h-2 w-2 rounded-full bg-emerald-500" />
-              当前在线访客（近 {active?.window_minutes ?? 30} 分钟）
-            </span>
-            <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">
-              {formatExactNumber(active?.visitors ?? 0)}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1 px-6 py-5">
-            <span className="text-xs font-medium text-muted">近期页面浏览</span>
-            <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">
-              {formatExactNumber(pageviews24h)}
-            </span>
-          </div>
-          <div className="flex flex-col gap-1 px-6 py-5">
-            <span className="text-xs font-medium text-muted">近期自定义事件</span>
-            <span className="text-3xl font-bold tracking-tight text-foreground tabular-nums">
-              {formatExactNumber(customEvents24h)}
-            </span>
-          </div>
-        </div>
-      </Card>
+      <KPIGroup aria-label="实时访问核心指标">
+        <KPI>
+          <KPI.Header>
+            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <KPI.Title>当前在线访客（近 {active?.window_minutes ?? 30} 分钟）</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={active?.visitors ?? 0} className="tabular-nums">
+              {() => formatExactNumber(active?.visitors ?? 0)}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+        <KPIGroup.Separator />
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>近期页面浏览</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={pageviews24h} className="tabular-nums">
+              {() => formatExactNumber(pageviews24h)}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+        <KPIGroup.Separator />
+        <KPI>
+          <KPI.Header>
+            <KPI.Title>近期自定义事件</KPI.Title>
+          </KPI.Header>
+          <KPI.Content>
+            <KPI.Value value={customEvents24h} className="tabular-nums">
+              {() => formatExactNumber(customEvents24h)}
+            </KPI.Value>
+          </KPI.Content>
+        </KPI>
+      </KPIGroup>
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card className="overflow-hidden p-0 lg:col-span-2">

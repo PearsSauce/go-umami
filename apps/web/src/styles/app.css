@@ -1,13 +1,26 @@
-/* Tailwind CSS v4 必须置于 HeroUI v3 样式之前。 */
+/* Tailwind CSS v4 必须置于 HeroUI v3 与 HeroUI Pro 样式之前。 */
 @import "tailwindcss";
 @import "@heroui/styles";
+@import "@heroui-pro/react/css/components/bar-chart.css";
+@import "@heroui-pro/react/css/components/area-chart.css";
+@import "@heroui-pro/react/css/components/chart-tooltip.css";
+@import "@heroui-pro/react/css/components/kpi.css";
+@import "@heroui-pro/react/css/components/kpi-group.css";
+@import "@heroui-pro/react/css/components/number-value.css";
+@import "@heroui-pro/react/css/components/trend-chip.css";
+@import "@heroui-pro/react/css/components/code-block.css";
 
-/* 完全沿用 HeroUI v3 原生 oklch 设计令牌、表面层级与内置 CSS GPU 动效，仅校品牌主色与图表语义色。 */
+/* 沿用 HeroUI v3 与 HeroUI Pro 原生 oklch 设计令牌与内置动效，校准品牌主色与图表色阶。 */
 :root {
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Segoe UI", Roboto, sans-serif;
   --accent: oklch(0.59 0.185 254);
   --accent-foreground: oklch(0.99 0 0);
-  --umami-chart-uv: #2680eb;
+  --chart-1: oklch(from var(--accent) calc(l - 0.24) c h);
+  --chart-2: oklch(from var(--accent) calc(l - 0.12) c h);
+  --chart-3: var(--accent);
+  --chart-4: oklch(from var(--accent) calc(l + 0.12) c h);
+  --chart-5: oklch(from var(--accent) calc(l + 0.24) c h);
+  --umami-chart-uv: #2563eb;
   --umami-chart-pv: #93c5fd;
   --umami-bar-fill: color-mix(in oklch, var(--accent) 11%, transparent);
 }
@@ -16,8 +29,8 @@
 [data-theme="dark"] {
   --accent: oklch(0.64 0.18 254);
   --accent-foreground: oklch(0.99 0 0);
-  --umami-chart-uv: #3b82f6;
-  --umami-chart-pv: #1e3a8a;
+  --umami-chart-uv: #60a5fa;
+  --umami-chart-pv: #2563eb;
   --umami-bar-fill: color-mix(in oklch, var(--accent) 18%, transparent);
 }
 
@@ -29,4 +42,18 @@ body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* 窄屏下将横向 KPIGroup 自动折排为纵向并转换分隔线方向，避免多指标挤压。 */
+@media (max-width: 767px) {
+  .kpi-group--horizontal {
+    flex-direction: column;
+  }
+
+  .kpi-group--horizontal > .kpi-group__separator {
+    width: auto;
+    height: 1px;
+    margin-block: 0;
+    margin-inline: 1rem;
+  }
 }

@@ -1,3 +1,5 @@
+import { KPI } from "@heroui-pro/react/kpi";
+import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
   Alert,
   Button,
@@ -242,20 +244,40 @@ export function BoardBuilder({
     switch (w.type) {
       case "kpi_stats":
         return (
-          <div className="grid grid-cols-3 gap-3 tabular-nums">
-            <Surface variant="secondary" className="rounded-xl p-3">
-              <div className="text-xs text-muted">访客</div>
-              <div className="mt-1 text-xl font-bold text-foreground">{formatExactNumber(stats?.visitors ?? 0)}</div>
-            </Surface>
-            <Surface variant="secondary" className="rounded-xl p-3">
-              <div className="text-xs text-muted">浏览量</div>
-              <div className="mt-1 text-xl font-bold text-foreground">{formatExactNumber(stats?.pageviews ?? 0)}</div>
-            </Surface>
-            <Surface variant="secondary" className="rounded-xl p-3">
-              <div className="text-xs text-muted">事件</div>
-              <div className="mt-1 text-xl font-bold text-foreground">{formatExactNumber(stats?.events ?? 0)}</div>
-            </Surface>
-          </div>
+          <KPIGroup aria-label="核心概览指标">
+            <KPI>
+              <KPI.Header>
+                <KPI.Title>访客</KPI.Title>
+              </KPI.Header>
+              <KPI.Content>
+                <KPI.Value value={stats?.visitors ?? 0} className="tabular-nums">
+                  {() => formatExactNumber(stats?.visitors ?? 0)}
+                </KPI.Value>
+              </KPI.Content>
+            </KPI>
+            <KPIGroup.Separator />
+            <KPI>
+              <KPI.Header>
+                <KPI.Title>浏览量</KPI.Title>
+              </KPI.Header>
+              <KPI.Content>
+                <KPI.Value value={stats?.pageviews ?? 0} className="tabular-nums">
+                  {() => formatExactNumber(stats?.pageviews ?? 0)}
+                </KPI.Value>
+              </KPI.Content>
+            </KPI>
+            <KPIGroup.Separator />
+            <KPI>
+              <KPI.Header>
+                <KPI.Title>事件</KPI.Title>
+              </KPI.Header>
+              <KPI.Content>
+                <KPI.Value value={stats?.events ?? 0} className="tabular-nums">
+                  {() => formatExactNumber(stats?.events ?? 0)}
+                </KPI.Value>
+              </KPI.Content>
+            </KPI>
+          </KPIGroup>
         );
       case "realtime_active":
         return (

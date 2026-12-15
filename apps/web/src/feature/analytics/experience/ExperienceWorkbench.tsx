@@ -1,3 +1,6 @@
+import { CodeBlock } from "@heroui-pro/react/code-block";
+import { KPI } from "@heroui-pro/react/kpi";
+import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
   Alert,
   Button,
@@ -764,35 +767,54 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                   </Card.Header>
 
                   <Card.Content className="flex flex-col gap-4">
-                    <Surface variant="secondary" className="grid grid-cols-3 gap-3 rounded-xl p-3.5 text-xs tabular-nums">
-                      <div>
-                        <div className="text-muted">发生次数</div>
-                        <div className="mt-0.5 text-base font-bold text-foreground">
-                          {formatExactNumber(selectedIssue.occurrences)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-muted">影响会话</div>
-                        <div className="mt-0.5 text-base font-bold text-foreground">
-                          {formatExactNumber(selectedIssue.affected_sessions)}
-                        </div>
-                      </div>
-                      <div>
-                        <div className="text-muted">最近版本</div>
-                        <div className="mt-0.5 font-mono text-sm font-medium text-foreground">
-                          {selectedIssue.last_release || "—"}
-                        </div>
-                      </div>
-                    </Surface>
+                    <KPIGroup aria-label="错误影响指标">
+                      <KPI>
+                        <KPI.Header>
+                          <KPI.Title>发生次数</KPI.Title>
+                        </KPI.Header>
+                        <KPI.Content>
+                          <KPI.Value value={selectedIssue.occurrences} className="tabular-nums">
+                            {() => formatExactNumber(selectedIssue.occurrences)}
+                          </KPI.Value>
+                        </KPI.Content>
+                      </KPI>
+                      <KPIGroup.Separator />
+                      <KPI>
+                        <KPI.Header>
+                          <KPI.Title>影响会话</KPI.Title>
+                        </KPI.Header>
+                        <KPI.Content>
+                          <KPI.Value value={selectedIssue.affected_sessions} className="tabular-nums">
+                            {() => formatExactNumber(selectedIssue.affected_sessions)}
+                          </KPI.Value>
+                        </KPI.Content>
+                      </KPI>
+                      <KPIGroup.Separator />
+                      <KPI>
+                        <KPI.Header>
+                          <KPI.Title>最近版本</KPI.Title>
+                        </KPI.Header>
+                        <KPI.Content>
+                          <KPI.Value value={0} className="font-mono text-base">
+                            {() => selectedIssue.last_release || "—"}
+                          </KPI.Value>
+                        </KPI.Content>
+                      </KPI>
+                    </KPIGroup>
 
-                    <div>
-                      <div className="mb-1.5 text-xs font-medium text-muted">归一化堆栈</div>
-                      <Surface variant="secondary" className="overflow-x-auto rounded-xl p-3.5">
-                        <pre className="font-mono text-[11px] leading-relaxed text-foreground">
-                          {selectedIssue.normalized_stack || "(无堆栈信息)"}
-                        </pre>
-                      </Surface>
-                    </div>
+                    <CodeBlock className="my-0">
+                      <CodeBlock.Header>
+                        <span className="text-xs font-medium text-muted">归一化堆栈</span>
+                        <CodeBlock.CopyButton
+                          code={selectedIssue.normalized_stack || "(无堆栈信息)"}
+                          aria-label="复制归一化堆栈"
+                        />
+                      </CodeBlock.Header>
+                      <CodeBlock.Code
+                        code={selectedIssue.normalized_stack || "(无堆栈信息)"}
+                        language={selectedIssue.normalized_stack ? "javascript" : "plaintext"}
+                      />
+                    </CodeBlock>
 
                     <div>
                       <div className="mb-2 text-xs font-medium text-muted">近期上报样本（{issueEvents.length}）</div>

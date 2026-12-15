@@ -14,7 +14,7 @@
 3. **注释与文案纪律**：代码注释、提交信息、日志与对外文案严禁口语化、第一人称、情绪词、比喻堆叠、对话原文与感叹号；注释写"为什么"（陈述句 + 判据 + 违约表现）；决策写 `YYYY-MM-DD 定案：...`；`TODO` 必须采用 `// TODO(owner, YYYY-MM-DD): 当 <条件> 成立时，<做什么>，因为 <为什么现在不做>。`；客户答复严禁泄露表名/字段名/SQLSTATE，日志严禁出现凭据与明文隐私。
 4. **SQL 与精确 UV 红线**：OLTP 与固定结构聚合 100% 使用 `sqlc`（生成物在 `db/` 禁止手改）；仅 `analytics/{overview,report,experience}` 允许受控动态构造器（白名单列 + 占位符 + 显式列 + RE2 + `COALESCE` 负向 + `testcontainers-go` 黄金测试）；严禁 `SELECT *` 与字符串拼接；严禁使用 HLL 替代全周期全时区 100% 精确 UV。
 5. **安全基线**：口令使用 Argon2id（`m=64M, t=3, p=4, keyLen=32`）+ 全早退分支 `burnPasswordCycle`；令牌使用 ES256 + `kid` 轮换 + refresh CAS；会话验票只走三元归属 `IsActiveSessionFor`（禁存活缓存）；已登录复用内核码强制 `apperr.DemoteLoginGrade`；新增自定义头同步 `cmd/fx/http.go` 的 `corsAllowHeaders`；公开验凭据端点同步 `authSurfacePrefixes`；浏览器原样交回载荷使用 `json.RawMessage`；Cookie 强制 Host-Only；Replay 与 Heatmap 执行双向 XSS 隔离。
-6. **前端与工具链红线**：Bun 仅用于包管理、脚本、双采集脚本打包与纯逻辑单测（CI 锁定 `oven/bun:1.4-debian`）；SPA 构建强制 Vite 8，生产零 Bun/Node 运行时；UI 锁定纯开源 `@heroui/react 3.2.9`（Apache-2.0）。
+6. **前端与工具链红线**：Bun 仅用于包管理、脚本、双采集脚本打包与纯逻辑单测（CI 锁定 `oven/bun:1.4-debian`）；SPA 构建强制 Vite 8，生产零 Bun/Node 运行时；UI 使用 `@heroui/react 3.2.9`（Apache-2.0）并允许在经用户授权的环境接入 `@heroui-pro/react 1.1.0`（图表、KPI 与代码块组件）。
 
 ## 提交前门禁顺序
 

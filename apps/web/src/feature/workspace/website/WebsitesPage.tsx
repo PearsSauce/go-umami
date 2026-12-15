@@ -1,3 +1,4 @@
+import { CodeBlock } from "@heroui-pro/react/code-block";
 import {
   Alert,
   Button,
@@ -22,7 +23,7 @@ import { type FormEvent, useMemo, useState } from "react";
 
 import { createWebsite, type SystemRole, type WebsiteItem } from "../../../shared/apiClient";
 import { TIMEZONE_OPTIONS } from "../../../shared/dateRange";
-import { CodeIcon, CopyIcon, GlobeIcon, PlusIcon, SettingsIcon } from "../../../shared/icons";
+import { CodeIcon, GlobeIcon, PlusIcon, SettingsIcon } from "../../../shared/icons";
 
 export interface WebsitesPageProps {
   token: string;
@@ -36,7 +37,6 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
   const [query, setQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [codeModalSite, setCodeModalSite] = useState<WebsiteItem | null>(null);
-  const [copied, setCopied] = useState(false);
 
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
@@ -81,16 +81,6 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
 
   const buildTrackingScript = (site: WebsiteItem) =>
     `<script defer src="${window.location.origin}/script.js" data-website-id="${site.ID}"></script>`;
-
-  const handleCopyScript = async (site: WebsiteItem) => {
-    try {
-      await navigator.clipboard.writeText(buildTrackingScript(site));
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      // 忽略剪贴板权限拒绝。
-    }
-  };
 
   return (
     <div className="flex flex-col gap-6">
@@ -324,20 +314,18 @@ export function WebsitesPage({ token, userRole, websites, onRefresh, onOpenWebsi
                   </p>
                 </Modal.Header>
                 <Modal.Body className="flex flex-col gap-3">
-                  <Surface variant="secondary" className="overflow-x-auto rounded-xl p-4">
-                    <pre className="font-mono text-xs leading-relaxed text-foreground">
-                      {buildTrackingScript(codeModalSite)}
-                    </pre>
-                  </Surface>
+                  <CodeBlock className="my-0">
+                    <CodeBlock.Header>
+                      <span className="text-xs font-medium text-muted">HTML · 嵌入 &lt;head&gt;</span>
+                      <CodeBlock.CopyButton code={buildTrackingScript(codeModalSite)} aria-label="复制跟踪代码" />
+                    </CodeBlock.Header>
+                    <CodeBlock.Code code={buildTrackingScript(codeModalSite)} language="html" />
+                  </CodeBlock>
                   <div className="font-mono text-[11px] text-muted">ID: {codeModalSite.ID}</div>
                 </Modal.Body>
                 <Modal.Footer>
-                  <Button size="sm" variant="secondary" onPress={() => setCodeModalSite(null)}>
-                    关闭
-                  </Button>
-                  <Button size="sm" variant="primary" onPress={() => void handleCopyScript(codeModalSite)}>
-                    <CopyIcon className="h-3.5 w-3.5" />
-                    <span>{copied ? "已复制" : "复制代码"}</span>
+                  <Button size="sm" variant="primary" onPress={() => setCodeModalSite(null)}>
+                    完成
                   </Button>
                 </Modal.Footer>
               </>
