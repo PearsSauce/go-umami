@@ -46,7 +46,7 @@ var Groups = map[string]GroupSpec{
 	"me.workspace.board":    {Key: "me.workspace.board", Domain: "workspace", Surface: SurfaceMe, Name: "自定义看板"},
 	"me.analytics.overview":   {Key: "me.analytics.overview", Domain: "analytics", Surface: SurfaceMe, Name: "概览分析"},
 	"me.analytics.report":     {Key: "me.analytics.report", Domain: "analytics", Surface: SurfaceMe, Name: "高级分析报表"},
-	"me.analytics.experience": {Key: "me.analytics.experience", Domain: "analytics", Surface: SurfaceMe, Name: "用户体验（录屏与热图）"},
+	"me.analytics.experience": {Key: "me.analytics.experience", Domain: "analytics", Surface: SurfaceMe, Name: "体验分析（错误监控与性能指标）"},
 }
 
 // Actions 为全仓动作与页面权限码唯一真源，由 cmd/routecheck 与启动期 ValidateCatalogs 共同校验。

@@ -30,12 +30,6 @@ func TestValidateRuntimeSettingsAndSSRFGuard(t *testing.T) {
 		t.Fatal("expected retention <7 days to fail")
 	}
 
-	badRate := DefaultRuntimeSettings()
-	badRate.ReplaySampleRate = 1.5
-	if _, err := ValidateRuntimeSettings(badRate); err == nil {
-		t.Fatal("expected sample rate >1.0 to fail")
-	}
-
 	now := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
 	rows, err := ToRows(clean, now)
 	if err != nil {

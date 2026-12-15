@@ -43,9 +43,6 @@ import (
 	eventrepo "umami-go/internal/ingest/event/infrastructure/repository"
 	eventwal "umami-go/internal/ingest/event/infrastructure/wal"
 	eventhttp "umami-go/internal/ingest/event/interfaces/http"
-	recordingcmd "umami-go/internal/ingest/recording/application/command"
-	recordingdomain "umami-go/internal/ingest/recording/domain"
-	recordingrepo "umami-go/internal/ingest/recording/infrastructure/repository"
 	telecmd "umami-go/internal/ingest/telemetry/application/command"
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	telerepo "umami-go/internal/ingest/telemetry/infrastructure/repository"
@@ -60,7 +57,6 @@ import (
 	websiterepo "umami-go/internal/workspace/website/infrastructure/repository"
 	websitehttp "umami-go/internal/workspace/website/interfaces/http"
 	"umami-go/shared/common/idgen"
-	"umami-go/shared/infrastructure/blobstore"
 	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
 )
@@ -118,10 +114,6 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 	}
 
 	tmpDir := t.TempDir()
-	blobs, err := blobstore.NewLocalFS(filepath.Join(tmpDir, "blobs"))
-	if err != nil {
-		t.Fatal(err)
-	}
 	walBuf, err := eventwal.Open(filepath.Join(tmpDir, "lane1.wal"), eventwal.DefaultMaxBytes)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +127,6 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 	kRepo := apikeyrepo.NewAPIKeyRepo()
 	wRepo := websiterepo.NewWebsiteRepo()
 	evRepo := eventrepo.NewEventRepo()
-	recRepo := recordingrepo.NewRecordingRepo()
 	teleRepo := telerepo.NewTelemetryRepo()
 	vitRepo := vitalsrepo.NewVitalsRepo()
 	rollRepo := rolluprepo.NewRollupRepo()
@@ -163,7 +154,7 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 
 	// 2. 装配站点管理与重置路由。
 	teamPerm := fxapp.NewWebsiteTeamPermissionAdapter(tRepo)
-	dataPurger := fxapp.NewWebsiteDataPurgerAdapter(evRepo, recRepo, teleRepo, vitRepo, rollRepo, blobs)
+	dataPurger := fxapp.NewWebsiteDataPurgerAdapter(evRepo, teleRepo, vitRepo, rollRepo)
 	createSiteUC := websitecmd.NewCreateWebsite(txMgr, wRepo, teamPerm)
 	updateSiteUC := websitecmd.NewUpdateWebsite(txMgr, wRepo, teamPerm)
 	deleteSiteUC := websitecmd.NewDeleteWebsite(txMgr, wRepo, teamPerm)
@@ -572,30 +563,7 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 		t.Fatalf("compat event-data expected 2 plan values (pro/team), got %+v", compatED)
 	}
 
-	// === 场景 5：重置站点统计数据（Reset Website Data）含 BlobStore 物理删除与跨站隔离 ===
-	recFlushUC := recordingcmd.NewFlushRecording(txMgr, recRepo, blobs)
-	if _, err := recFlushUC.HandleReplayBatch(ctx, []recordingdomain.ReplayEnvelope{
-		{
-			WebsiteID: siteA.ID, SessionID: idgen.MustNewV7(), ChunkIndex: 0, EntryURL: "/",
-			EventCount: 2, StartedAt: now.Add(-10 * time.Minute), EndedAt: now.Add(-9 * time.Minute),
-			RawEvents: json.RawMessage(`[{"type":2,"timestamp":1}]`),
-		},
-		{
-			WebsiteID: siteB.ID, SessionID: idgen.MustNewV7(), ChunkIndex: 0, EntryURL: "/b-home",
-			EventCount: 1, StartedAt: now.Add(-10 * time.Minute), EndedAt: now.Add(-9 * time.Minute),
-			RawEvents: json.RawMessage(`[{"type":2,"timestamp":2}]`),
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := recFlushUC.HandleHeatmapSnapshots(ctx, []recordingdomain.HeatmapSnapshotEnvelope{
-		{
-			WebsiteID: siteA.ID, URLPath: "/", PageW: 1200, PageH: 800, ViewportW: 1200, ViewportH: 800,
-			HTML: "<html><body>siteA</body></html>", CapturedAt: now.Add(-5 * time.Minute),
-		},
-	}); err != nil {
-		t.Fatal(err)
-	}
+	// === 场景 5：重置站点统计数据（Reset Website Data）与跨站隔离 ===
 	errRec, _ := teledomain.BuildErrorRecord(teledomain.ErrorInput{
 		WebsiteID: siteA.ID, URLPath: "/pricing", Name: "TypeError", Message: "boom",
 	}, now)
@@ -606,25 +574,6 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 		WebsiteID: siteA.ID, URLPath: "/", MetricName: "LCP", MetricValue: 1200,
 	}, now)
 	if _, err := vitalscmd.NewFlushVitals(txMgr, vitRepo).Handle(ctx, []vitalsdomain.VitalRecord{vitRec}); err != nil {
-		t.Fatal(err)
-	}
-
-	var siteABlobKeys []string
-	rowsKeys, err := pool.Query(ctx, "SELECT object_key FROM ingest_replay_chunks WHERE website_id = $1 UNION SELECT object_key FROM ingest_heatmap_snapshots WHERE website_id = $1", siteA.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for rowsKeys.Next() {
-		var k string
-		_ = rowsKeys.Scan(&k)
-		siteABlobKeys = append(siteABlobKeys, k)
-	}
-	rowsKeys.Close()
-	if len(siteABlobKeys) != 2 {
-		t.Fatalf("expected 2 blobs for siteA (1 pack + 1 snapshot), got %d", len(siteABlobKeys))
-	}
-	var siteBPackKey string
-	if err := pool.QueryRow(ctx, "SELECT object_key FROM ingest_replay_chunks WHERE website_id = $1 LIMIT 1", siteB.ID).Scan(&siteBPackKey); err != nil {
 		t.Fatal(err)
 	}
 
@@ -640,8 +589,8 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 		t.Fatalf("reset must preserve ID/ShareID and populate ResetAt, got %+v", resetSite)
 	}
 
-	// 验证 siteA 全部表归零且 Blob 物理删除，siteB 完好无损。
-	for _, tbl := range []string{"ingest_website_events", "analytics_cagg_uv_hourly", "ingest_replay_chunks", "ingest_error_issues", "ingest_web_vitals"} {
+	// 验证 siteA 全部统计与遥测表归零，siteB 完好无损。
+	for _, tbl := range []string{"ingest_website_events", "analytics_cagg_uv_hourly", "ingest_error_issues", "ingest_web_vitals"} {
 		var cnt int64
 		if err := pool.QueryRow(ctx, "SELECT COUNT(*) FROM "+tbl+" WHERE website_id = $1", siteA.ID).Scan(&cnt); err != nil {
 			t.Fatal(err)
@@ -650,24 +599,13 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 			t.Fatalf("expected %s cleared for siteA after reset, got %d", tbl, cnt)
 		}
 	}
-	for _, k := range siteABlobKeys {
-		if rc, openErr := blobs.GetRange(ctx, k, 0, 16); openErr == nil {
-			_ = rc.Close()
-			t.Fatalf("expected siteA blob %q physically deleted from BlobStore", k)
-		}
-	}
 	var siteBEvents int64
 	_ = pool.QueryRow(ctx, "SELECT COUNT(*) FROM ingest_website_events WHERE website_id = $1", siteB.ID).Scan(&siteBEvents)
 	if siteBEvents != 1 {
 		t.Fatalf("expected siteB events untouched after siteA reset, got %d", siteBEvents)
 	}
-	if rc, openErr := blobs.GetRange(ctx, siteBPackKey, 0, 16); openErr != nil {
-		t.Fatalf("expected siteB blob %q intact after siteA reset: %v", siteBPackKey, openErr)
-	} else {
-		_ = rc.Close()
-	}
 
-	// === 场景 6：数据保留期 GC Worker（含共享 .pack 引用保护与孤儿大对象清理） ===
+	// === 场景 6：数据保留期 GC Worker ===
 	oldAt := now.AddDate(0, 0, -45)
 	freshAt := now.AddDate(0, 0, -2)
 
@@ -683,59 +621,27 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 		t.Fatal(err)
 	}
 
-	// 写入两个 .pack 对象：orphanPack 仅含过期 chunk；sharedPack 同时含 1 条过期 chunk 与 1 条未过期 chunk。
-	orphanPackKey := recordingdomain.ReplayPackObjectKey(siteB.ID, oldAt, idgen.MustNewV7())
-	sharedPackKey := recordingdomain.ReplayPackObjectKey(siteB.ID, oldAt, idgen.MustNewV7())
-	if _, err := blobs.Put(ctx, orphanPackKey, bytes.NewReader([]byte("orphan-pack-bytes"))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := blobs.Put(ctx, sharedPackKey, bytes.NewReader([]byte("shared-pack-bytes"))); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO ingest_replay_chunks (
-			id, website_id, session_id, chunk_index, object_key, byte_offset, byte_length, event_count, encoding, started_at, ended_at, created_at
-		) VALUES
-			($1, $2, $3, 0, $4, 0, 17, 1, 'gzip', $5, $5, $5),
-			($6, $2, $7, 0, $8, 0, 17, 1, 'gzip', $5, $5, $5),
-			($9, $2, $10, 1, $8, 0, 17, 1, 'gzip', $11, $11, $11)
-	`, idgen.MustNewV7(), siteB.ID, idgen.MustNewV7(), orphanPackKey, oldAt,
-		idgen.MustNewV7(), idgen.MustNewV7(), sharedPackKey,
-		idgen.MustNewV7(), idgen.MustNewV7(), freshAt); err != nil {
-		t.Fatal(err)
-	}
-
 	retentionSrc := func() settingsdomain.RuntimeSettings {
 		cfg := settingsdomain.DefaultRuntimeSettings()
 		cfg.DefaultDataRetentionDays = 30
 		return cfg
 	}
-	retentionPurger := fxapp.NewRetentionPurgerAdapter(txMgr, evRepo, recRepo, teleRepo, vitRepo, rollRepo, blobs)
+	retentionPurger := fxapp.NewRetentionPurgerAdapter(txMgr, evRepo, teleRepo, vitRepo, rollRepo)
 	gcWorker := settingsworker.NewRetentionGCWorker(retentionSrc, retentionPurger, time.Second, time.Hour)
 	gcRep, err := gcWorker.RunOnce(ctx, now)
 	if err != nil {
 		t.Fatalf("retention gc RunOnce failed: %v", err)
 	}
-	if gcRep.EventsDeleted < 1 || gcRep.BlobsDeleted != 1 || gcRep.BlobDeleteError != 0 {
-		t.Fatalf("expected >=1 expired event deleted and exactly 1 orphan blob deleted, got %+v", gcRep)
+	if gcRep.EventsDeleted < 1 {
+		t.Fatalf("expected >=1 expired event deleted, got %+v", gcRep)
 	}
 
-	// 验证旧事件已清理、新事件保留；孤儿 .pack 已物理删除；仍有未过期 chunk 引用的 sharedPack 完整保留。
+	// 验证旧事件已清理、新事件保留。
 	var oldLeft, freshLeft int64
 	_ = pool.QueryRow(ctx, "SELECT COUNT(*) FROM ingest_website_events WHERE website_id = $1 AND url_path = '/old'", siteB.ID).Scan(&oldLeft)
 	_ = pool.QueryRow(ctx, "SELECT COUNT(*) FROM ingest_website_events WHERE website_id = $1 AND url_path = '/fresh'", siteB.ID).Scan(&freshLeft)
 	if oldLeft != 0 || freshLeft != 1 {
 		t.Fatalf("expected oldLeft=0 freshLeft=1, got old=%d fresh=%d", oldLeft, freshLeft)
-	}
-	if rc, openErr := blobs.GetRange(ctx, orphanPackKey, 0, 8); openErr == nil {
-		_ = rc.Close()
-		t.Fatalf("expected orphan pack %q physically deleted by retention GC", orphanPackKey)
-	}
-	if rc, openErr := blobs.GetRange(ctx, sharedPackKey, 0, 8); openErr != nil {
-		t.Fatalf("shared pack %q still referenced by fresh chunk must NOT be deleted: %v", sharedPackKey, openErr)
-	} else {
-		_, _ = io.ReadAll(rc)
-		_ = rc.Close()
 	}
 }
 

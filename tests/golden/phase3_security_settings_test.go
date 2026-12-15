@@ -222,7 +222,6 @@ func TestPhase3Security2FAStepUpAndPlatformSettingsEndToEndPG18(t *testing.T) {
 		"allow_public_registration": true,
 		"default_data_retention_days": 180,
 		"max_events_per_minute_per_site": 120000,
-		"replay_sample_rate": 0.25,
 		"allowed_webhook_domains": ["hooks.example.com"],
 		"require_step_up_for_admin_writes": true
 	}`
@@ -233,7 +232,6 @@ func TestPhase3Security2FAStepUpAndPlatformSettingsEndToEndPG18(t *testing.T) {
 		"allow_public_registration": false,
 		"default_data_retention_days": 365,
 		"max_events_per_minute_per_site": 60000,
-		"replay_sample_rate": 0.15,
 		"allowed_webhook_domains": ["169.254.169.254"],
 		"require_step_up_for_admin_writes": false
 	}`

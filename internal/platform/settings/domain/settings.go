@@ -18,7 +18,6 @@ const (
 	KeyAllowPublicRegistration   = "allow_public_registration"
 	KeyDefaultDataRetentionDays  = "default_data_retention_days"
 	KeyMaxEventsPerMinutePerSite = "max_events_per_minute_per_site"
-	KeyReplaySampleRate          = "replay_sample_rate"
 	KeyAllowedWebhookDomains     = "allowed_webhook_domains"
 	KeyRequireStepUpAdminWrites  = "require_step_up_for_admin_writes"
 )
@@ -34,13 +33,12 @@ var (
 
 // RuntimeSettings 定义运营可动态修改的平台配置集合（规范 §11.1，与重启生效的 EnvConfig 严格二分）。
 type RuntimeSettings struct {
-	AllowPublicRegistration      bool      `json:"allow_public_registration"`
-	DefaultDataRetentionDays     int       `json:"default_data_retention_days"`
-	MaxEventsPerMinutePerSite    int       `json:"max_events_per_minute_per_site"`
-	ReplaySampleRate             float64   `json:"replay_sample_rate"`
-	AllowedWebhookDomains        []string  `json:"allowed_webhook_domains"`
-	RequireStepUpForAdminWrites  bool      `json:"require_step_up_for_admin_writes"`
-	UpdatedAt                    time.Time `json:"updated_at"`
+	AllowPublicRegistration     bool      `json:"allow_public_registration"`
+	DefaultDataRetentionDays    int       `json:"default_data_retention_days"`
+	MaxEventsPerMinutePerSite   int       `json:"max_events_per_minute_per_site"`
+	AllowedWebhookDomains       []string  `json:"allowed_webhook_domains"`
+	RequireStepUpForAdminWrites bool      `json:"require_step_up_for_admin_writes"`
+	UpdatedAt                   time.Time `json:"updated_at"`
 }
 
 // SettingRow 表示 platform_settings 单行键值持久化记录。
@@ -57,7 +55,6 @@ func DefaultRuntimeSettings() RuntimeSettings {
 		AllowPublicRegistration:     false,
 		DefaultDataRetentionDays:    365,
 		MaxEventsPerMinutePerSite:   60000,
-		ReplaySampleRate:            0.15,
 		AllowedWebhookDomains:       []string{},
 		RequireStepUpForAdminWrites: false,
 	}
@@ -69,9 +66,6 @@ func ValidateRuntimeSettings(in RuntimeSettings) (RuntimeSettings, error) {
 		return RuntimeSettings{}, ErrInvalidSettingValue
 	}
 	if in.MaxEventsPerMinutePerSite < 100 || in.MaxEventsPerMinutePerSite > 5_000_000 {
-		return RuntimeSettings{}, ErrInvalidSettingValue
-	}
-	if in.ReplaySampleRate < 0 || in.ReplaySampleRate > 1 {
 		return RuntimeSettings{}, ErrInvalidSettingValue
 	}
 	if len(in.AllowedWebhookDomains) > 32 {
@@ -125,11 +119,6 @@ func MergeRows(rows []SettingRow) RuntimeSettings {
 			if json.Unmarshal(r.ValueJSON, &v) == nil {
 				cfg.MaxEventsPerMinutePerSite = v
 			}
-		case KeyReplaySampleRate:
-			var v float64
-			if json.Unmarshal(r.ValueJSON, &v) == nil {
-				cfg.ReplaySampleRate = v
-			}
 		case KeyAllowedWebhookDomains:
 			var v []string
 			if json.Unmarshal(r.ValueJSON, &v) == nil {
@@ -156,7 +145,6 @@ func ToRows(cfg RuntimeSettings, now time.Time) ([]SettingRow, error) {
 		{KeyAllowPublicRegistration, "是否开放自助注册", cfg.AllowPublicRegistration},
 		{KeyDefaultDataRetentionDays, "默认事件数据保留天数（7..3650）", cfg.DefaultDataRetentionDays},
 		{KeyMaxEventsPerMinutePerSite, "单站点每分钟事件采集上限", cfg.MaxEventsPerMinutePerSite},
-		{KeyReplaySampleRate, "会话录屏默认采样率（0.0..1.0）", cfg.ReplaySampleRate},
 		{KeyAllowedWebhookDomains, "允许外发 Webhook 的公网域名白名单", cfg.AllowedWebhookDomains},
 		{KeyRequireStepUpAdminWrites, "已启用 2FA 的管理员修改平台配置时是否强制二次确认票", cfg.RequireStepUpForAdminWrites},
 	}
@@ -190,18 +178,15 @@ type Repository interface {
 
 // RetentionGCReport 记录单次数据保留期后台清理的各域删除数量，供结构化日志与黄金测试断言。
 type RetentionGCReport struct {
-	Cutoff          time.Time
-	EventsDeleted   int64
-	RollupsDeleted  int64
-	RecordingsRows  int64
-	TelemetryRows   int64
-	VitalsRows      int64
-	BlobsDeleted    int
-	BlobDeleteError int
+	Cutoff         time.Time
+	EventsDeleted  int64
+	RollupsDeleted int64
+	TelemetryRows  int64
+	VitalsRows     int64
 }
 
 // RetentionPurger 是 platform.settings 声明的数据保留期清理跨域窄口（通则 §1.8）。
-// 实现由组合根按座开启独立短事务清理过期行，并在事务提交后于事务外删除失联 .pack 与热图快照大对象。
+// 实现由组合根按座开启独立短事务清理过期行。
 type RetentionPurger interface {
 	RunRetentionPurge(ctx context.Context, cutoff time.Time) (RetentionGCReport, error)
 }

@@ -88,7 +88,7 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
             <Card.Description>修改后实时热更新生效，无需重启服务</Card.Description>
           </Card.Header>
           <Card.Content className="flex flex-col gap-5">
-            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <TextField
                 fullWidth
                 variant="secondary"
@@ -109,17 +109,6 @@ export function PlatformSettingsPanel({ token, latestStepUp }: PlatformSettingsP
               >
                 <Label>单站每分钟采集上限</Label>
                 <Input className="font-mono" />
-              </TextField>
-
-              <TextField
-                fullWidth
-                variant="secondary"
-                type="number"
-                value={String(settings.replay_sample_rate)}
-                onChange={(v) => setSettings({ ...settings, replay_sample_rate: Number(v) })}
-              >
-                <Label>会话录屏采样率（0.0–1.0）</Label>
-                <Input step="0.05" className="font-mono" />
               </TextField>
             </div>
 

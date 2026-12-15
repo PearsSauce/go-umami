@@ -3,7 +3,6 @@ package command
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -137,7 +136,7 @@ type ResetWebsiteInput struct {
 	WebsiteID uuid.UUID
 }
 
-// ResetWebsite 在事务内清空全部统计与遥测表并写入 reset_at，在事务提交后于事务外删除已失联的 BlobStore 大对象（规范 §4.3）。
+// ResetWebsite 在事务内清空全部统计与遥测表并写入 reset_at，在事务提交后于事务外失效共享缓存（规范 §4.3）。
 type ResetWebsite struct {
 	txMgr       database.TransactionManager
 	repo        websitedomain.Repository
@@ -168,7 +167,6 @@ func (uc *ResetWebsite) WithCacheInvalidator(inv websitedomain.WebsiteCacheInval
 func (uc *ResetWebsite) Handle(ctx context.Context, in ResetWebsiteInput) (websitedomain.Website, error) {
 	now := time.Now().UTC()
 	var updated websitedomain.Website
-	var orphanBlobs []string
 
 	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		cur, err := uc.repo.FindByID(txCtx, in.WebsiteID)
@@ -179,11 +177,9 @@ func (uc *ResetWebsite) Handle(ctx context.Context, in ResetWebsiteInput) (websi
 			return err
 		}
 		if uc.purger != nil {
-			keys, purgeErr := uc.purger.PurgeWebsiteDataTx(txCtx, in.WebsiteID)
-			if purgeErr != nil {
+			if purgeErr := uc.purger.PurgeWebsiteDataTx(txCtx, in.WebsiteID); purgeErr != nil {
 				return purgeErr
 			}
-			orphanBlobs = keys
 		}
 		updated, err = uc.repo.ResetTimestamp(txCtx, in.WebsiteID, now)
 		return err
@@ -191,12 +187,7 @@ func (uc *ResetWebsite) Handle(ctx context.Context, in ResetWebsiteInput) (websi
 		return websitedomain.Website{}, fmt.Errorf("reset website: %w", err)
 	}
 
-	// BlobStore 物理删除与共享缓存失效均严格在数据库事务提交后执行（规范 §4.3 & §4.4）。
-	if uc.purger != nil && len(orphanBlobs) > 0 {
-		if err := uc.purger.DeleteWebsiteBlobs(ctx, orphanBlobs); err != nil {
-			slog.Warn("delete website blobs after reset failed", "website_id", in.WebsiteID.String(), "count", len(orphanBlobs), "error", err)
-		}
-	}
+	// 共享缓存失效严格在数据库事务提交后执行（规范 §4.4）。
 	if uc.invalidator != nil {
 		uc.invalidator.InvalidateWebsite(ctx, updated.ID, updated.ShareID)
 	}

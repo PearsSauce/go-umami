@@ -91,7 +91,6 @@ export function WebsiteSettingsPage({
 
   const origin = window.location.origin;
   const baseScript = `<script defer src="${origin}/script.js" data-website-id="${website.ID}"></script>`;
-  const experienceScript = `<script defer src="${origin}/recorder.js" data-website-id="${website.ID}"></script>\n<script defer src="${origin}/recorder-heatmap.js" data-website-id="${website.ID}"></script>`;
   const shareUrl = website.ShareID ? `${origin}/share/${website.ShareID}` : "";
 
   const copyText = async (id: string, value: string, label: string) => {
@@ -324,14 +323,6 @@ export function WebsiteSettingsPage({
             <CodeBlock.Code code={baseScript} language="html" />
           </CodeBlock>
 
-          <CodeBlock className="my-0">
-            <CodeBlock.Header>
-              <span className="text-xs font-medium text-muted">体验扩展脚本（含录屏、点击热图与前端错误 · HTML）</span>
-              <CodeBlock.CopyButton code={experienceScript} aria-label="复制体验扩展脚本" />
-            </CodeBlock.Header>
-            <CodeBlock.Code code={experienceScript} language="html" />
-          </CodeBlock>
-
           <Separator />
 
           <div className="flex items-center justify-between">
@@ -410,7 +401,7 @@ export function WebsiteSettingsPage({
                   )}
                 </div>
                 <p className="mt-0.5 text-xs leading-relaxed text-muted">
-                  清空该站点的全部浏览、事件、位图汇总、录屏、热图、错误与性能数据，但保留 Website ID、分享配置与跟踪代码。
+                  清空该站点的全部浏览、事件、位图汇总、错误与性能数据，但保留 Website ID、分享配置与跟踪代码。
                 </p>
               </div>
               <Button
@@ -473,7 +464,7 @@ export function WebsiteSettingsPage({
             <AlertDialog.Body className="flex flex-col gap-3">
               <p className="text-xs leading-relaxed text-muted">
                 即将永久清空网站 <strong className="text-foreground">{website.Name}</strong>（{website.Domain}
-                ）的全部统计事件、汇总报表、录屏与热图数据，同时保留 Website ID 与跟踪代码。请输入完整网站名称以确认操作。
+                ）的全部统计事件、汇总报表、错误与性能数据，同时保留 Website ID 与跟踪代码。请输入完整网站名称以确认操作。
               </p>
               <TextField
                 fullWidth

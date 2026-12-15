@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-func TestWidgetCatalogHas18CanonicalTypes(t *testing.T) {
-	if len(WidgetCatalog) != 18 {
-		t.Fatalf("expected 18 canonical board widget types, got %d", len(WidgetCatalog))
+func TestWidgetCatalogHas16CanonicalTypes(t *testing.T) {
+	if len(WidgetCatalog) != 16 {
+		t.Fatalf("expected 16 canonical board widget types, got %d", len(WidgetCatalog))
 	}
 }
 

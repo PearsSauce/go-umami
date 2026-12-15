@@ -58,7 +58,7 @@ func NewHandlerWithFS(resolveShare *webembedquery.ResolveShareMeta, distFS, scri
 		return nil, fmt.Errorf("read embedded index.html: %w", err)
 	}
 
-	scriptNames := []string{"script.js", "recorder.js", "recorder-heatmap.js"}
+	scriptNames := []string{"script.js"}
 	scripts := make(map[string]embeddedBlob, len(scriptNames))
 	for _, name := range scriptNames {
 		raw, readErr := fs.ReadFile(scriptsFS, name)
@@ -89,10 +89,6 @@ func NewHandlerWithFS(resolveShare *webembedquery.ResolveShareMeta, distFS, scri
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// public-protocol: tracker-script
 	e.GET("/script.js", h.serveScript("script.js"))
-	// public-protocol: recorder-script
-	e.GET("/recorder.js", h.serveScript("recorder.js"))
-	// public-protocol: recorder-heatmap-script
-	e.GET("/recorder-heatmap.js", h.serveScript("recorder-heatmap.js"))
 	// public-protocol: share-page
 	e.GET("/share/:slug", h.ServeSharePage)
 	// public-protocol: share-page-subpath

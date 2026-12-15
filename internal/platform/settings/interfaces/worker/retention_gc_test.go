@@ -20,7 +20,6 @@ func (p *stubPurger) RunRetentionPurge(_ context.Context, cutoff time.Time) (set
 	return settingsdomain.RetentionGCReport{
 		Cutoff:        cutoff,
 		EventsDeleted: 12,
-		BlobsDeleted:  2,
 	}, nil
 }
 

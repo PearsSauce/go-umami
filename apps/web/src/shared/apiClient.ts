@@ -231,63 +231,6 @@ export interface AnnotationItem {
   created_at: string;
 }
 
-export interface ReplaySessionItem {
-  website_id: string;
-  session_id: string;
-  entry_url: string;
-  started_at: string;
-  ended_at: string;
-  duration_ms: number;
-  chunk_count: number;
-  event_count: number;
-  total_bytes: number;
-}
-
-export interface ReplayChunkManifest {
-  id: string;
-  website_id: string;
-  session_id: string;
-  chunk_index: number;
-  byte_length: number;
-  event_count: number;
-  encoding: string;
-  started_at: string;
-  ended_at: string;
-}
-
-export interface HeatmapPointItem {
-  rx: number;
-  ry: number;
-  page_w: number;
-  page_h: number;
-  viewport_w: number;
-  viewport_h: number;
-  selector: string;
-  el_rel_x: number;
-  el_rel_y: number;
-  clicks: number;
-}
-
-export interface HeatmapSnapshotInfo {
-  id: string;
-  url_path: string;
-  page_w: number;
-  page_h: number;
-  viewport_w: number;
-  viewport_h: number;
-  byte_length: number;
-  captured_at: string;
-}
-
-export interface HeatmapQueryResponse {
-  website_id: string;
-  url_path: string;
-  available_urls: string[];
-  total_clicks: number;
-  points: HeatmapPointItem[];
-  snapshot?: HeatmapSnapshotInfo;
-}
-
 export interface ShareScope {
   name: string;
   domain: string;
@@ -531,7 +474,6 @@ export interface PlatformRuntimeSettings {
   allow_public_registration: boolean;
   default_data_retention_days: number;
   max_events_per_minute_per_site: number;
-  replay_sample_rate: number;
   allowed_webhook_domains: string[];
   require_step_up_for_admin_writes: boolean;
   updated_at?: string;
@@ -1128,61 +1070,6 @@ export function deleteAnnotation(token: string, websiteId: string, annotationId:
     { method: "DELETE" },
     token,
   );
-}
-
-export function postRecordPayload(payload: Record<string, unknown>): Promise<{ ok: boolean; kind: string; session_id?: string; queued: number }> {
-  return requestJson<{ ok: boolean; kind: string; session_id?: string; queued: number }>("/api/record", {
-    method: "POST",
-    body: JSON.stringify(payload),
-  });
-}
-
-export function listReplaySessions(token: string, websiteId: string): Promise<{ items: ReplaySessionItem[] }> {
-  return requestJson<{ items: ReplaySessionItem[] }>(`/v1/analytics/experience/me/${websiteId}/replays`, {}, token);
-}
-
-export function listReplayChunks(
-  token: string,
-  websiteId: string,
-  sessionId: string,
-): Promise<{ items: ReplayChunkManifest[] }> {
-  return requestJson<{ items: ReplayChunkManifest[] }>(
-    `/v1/analytics/experience/me/${websiteId}/replays/${sessionId}/chunks`,
-    {},
-    token,
-  );
-}
-
-export function fetchReplayChunkEvents<T = unknown>(
-  token: string,
-  websiteId: string,
-  sessionId: string,
-  chunkId: string,
-): Promise<T[]> {
-  return requestJson<T[]>(
-    `/v1/analytics/experience/me/${websiteId}/replays/${sessionId}/chunks/${chunkId}/stream`,
-    {},
-    token,
-  );
-}
-
-export function fetchHeatmapData(
-  token: string,
-  websiteId: string,
-  urlPath?: string,
-): Promise<HeatmapQueryResponse> {
-  const qs = new URLSearchParams();
-  if (urlPath) qs.set("url_path", urlPath);
-  return requestJson<HeatmapQueryResponse>(`/v1/analytics/experience/me/${websiteId}/heatmaps?${qs}`, {}, token);
-}
-
-export async function fetchHeatmapSnapshotHtml(token: string, websiteId: string, urlPath: string): Promise<string> {
-  const qs = new URLSearchParams({ url_path: urlPath });
-  const res = await fetchWithAuth(`/v1/analytics/experience/me/${websiteId}/heatmaps/snapshot?${qs}`, {}, token);
-  if (!res.ok) {
-    throw new Error(`HTTP ${res.status}`);
-  }
-  return res.text();
 }
 
 export function postErrorReport(payload: Record<string, unknown>): Promise<{ accepted: boolean; fingerprint: string }> {

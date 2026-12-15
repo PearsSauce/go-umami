@@ -13,7 +13,7 @@ func DistFS() (fs.FS, error) {
 	return fs.Sub(embeddedFS, "dist")
 }
 
-// ScriptsFS 返回嵌入的浏览器采集与录屏脚本目录。
+// ScriptsFS 返回嵌入的浏览器采集脚本目录。
 func ScriptsFS() (fs.FS, error) {
 	return fs.Sub(embeddedFS, "scripts")
 }

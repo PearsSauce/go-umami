@@ -24,7 +24,6 @@ import (
 	teamdomain "umami-go/internal/iam/team/domain"
 	userdomain "umami-go/internal/iam/user/domain"
 	eventdomain "umami-go/internal/ingest/event/domain"
-	recordingdomain "umami-go/internal/ingest/recording/domain"
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	settingscmd "umami-go/internal/platform/settings/application/command"
@@ -34,7 +33,6 @@ import (
 	linkdomain "umami-go/internal/workspace/link/domain"
 	segmentdomain "umami-go/internal/workspace/segment/domain"
 	websitedomain "umami-go/internal/workspace/website/domain"
-	"umami-go/shared/infrastructure/blobstore"
 	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
@@ -704,24 +702,6 @@ func (a *boardWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context
 	return boarddomain.AccessNone, nil
 }
 
-// NewBlobStore 依据部署期环境变量初始化本地持久化对象存储（MVP 单二进制卷；后续可无缝替换为 S3/MinIO）。
-func NewBlobStore(env config.EnvConfig) (blobstore.Store, error) {
-	return blobstore.NewLocalFS(env.BlobStoreDir)
-}
-
-type recordingWebsiteLookupAdapter struct {
-	inner eventdomain.WebsiteLookup
-}
-
-// NewRecordingWebsiteLookupAdapter 复用 60s 站点短缓存校验，确保 /api/record 零同步库事务（规范 §4.3）。
-func NewRecordingWebsiteLookupAdapter(inner eventdomain.WebsiteLookup) recordingdomain.WebsiteLookup {
-	return &recordingWebsiteLookupAdapter{inner: inner}
-}
-
-func (a *recordingWebsiteLookupAdapter) ExistsActive(ctx context.Context, websiteID uuid.UUID) (bool, error) {
-	return a.inner.ExistsActive(ctx, websiteID)
-}
-
 type telemetryWebsiteLookupAdapter struct {
 	inner eventdomain.WebsiteLookup
 }
@@ -964,94 +944,65 @@ func (a *eventRateLimitAdapter) MaxEventsPerMinute() int {
 
 type websiteDataPurgerAdapter struct {
 	events  eventdomain.EventPurger
-	rec     recordingdomain.RecordingPurger
 	tele    teledomain.TelemetryPurger
 	vitals  vitalsdomain.VitalsPurger
 	rollups rollupdomain.RollupPurger
-	blobs   blobstore.Store
 }
 
-// NewWebsiteDataPurgerAdapter 将各数据拥有座的按站点清理窄口与 BlobStore 绑定至 workspace.website 重置契约。
+// NewWebsiteDataPurgerAdapter 将各数据拥有座的按站点清理窄口绑定至 workspace.website 重置契约。
 func NewWebsiteDataPurgerAdapter(
 	events eventdomain.EventPurger,
-	rec recordingdomain.RecordingPurger,
 	tele teledomain.TelemetryPurger,
 	vitals vitalsdomain.VitalsPurger,
 	rollups rollupdomain.RollupPurger,
-	blobs blobstore.Store,
 ) websitedomain.WebsiteDataPurger {
 	return &websiteDataPurgerAdapter{
 		events:  events,
-		rec:     rec,
 		tele:    tele,
 		vitals:  vitals,
 		rollups: rollups,
-		blobs:   blobs,
 	}
 }
 
-func (a *websiteDataPurgerAdapter) PurgeWebsiteDataTx(txCtx context.Context, websiteID uuid.UUID) ([]string, error) {
+func (a *websiteDataPurgerAdapter) PurgeWebsiteDataTx(txCtx context.Context, websiteID uuid.UUID) error {
 	if _, err := a.rollups.PurgeWebsiteRollups(txCtx, websiteID); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := a.events.PurgeWebsiteEvents(txCtx, websiteID); err != nil {
-		return nil, err
-	}
-	_, orphanKeys, err := a.rec.PurgeWebsiteRecordings(txCtx, websiteID)
-	if err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := a.tele.PurgeWebsiteTelemetry(txCtx, websiteID); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := a.vitals.PurgeWebsiteVitals(txCtx, websiteID); err != nil {
-		return nil, err
+		return err
 	}
-	return orphanKeys, nil
-}
-
-func (a *websiteDataPurgerAdapter) DeleteWebsiteBlobs(ctx context.Context, objectKeys []string) error {
-	if a.blobs == nil || len(objectKeys) == 0 {
-		return nil
-	}
-	var firstErr error
-	for _, key := range objectKeys {
-		if err := a.blobs.Delete(ctx, key); err != nil && firstErr == nil {
-			firstErr = err
-		}
-	}
-	return firstErr
+	return nil
 }
 
 type retentionPurgerAdapter struct {
 	txMgr   database.TransactionManager
 	events  eventdomain.EventPurger
-	rec     recordingdomain.RecordingPurger
 	tele    teledomain.TelemetryPurger
 	vitals  vitalsdomain.VitalsPurger
 	rollups rollupdomain.RollupPurger
-	blobs   blobstore.Store
 }
 
 // NewRetentionPurgerAdapter 将各数据拥有座的过期清理契约绑定至 platform.settings 数据保留期 GC 窄口。
-// 每个数据座使用独立短事务清理，失去全部索引引用的 .pack 与热图快照大对象在事务提交后于事务外删除。
+// 每个数据座使用独立短事务清理，避免长事务阻塞写入与锁表。
 func NewRetentionPurgerAdapter(
 	txMgr database.TransactionManager,
 	events eventdomain.EventPurger,
-	rec recordingdomain.RecordingPurger,
 	tele teledomain.TelemetryPurger,
 	vitals vitalsdomain.VitalsPurger,
 	rollups rollupdomain.RollupPurger,
-	blobs blobstore.Store,
 ) settingsdomain.RetentionPurger {
 	return &retentionPurgerAdapter{
 		txMgr:   txMgr,
 		events:  events,
-		rec:     rec,
 		tele:    tele,
 		vitals:  vitals,
 		rollups: rollups,
-		blobs:   blobs,
 	}
 }
 
@@ -1074,16 +1025,6 @@ func (a *retentionPurgerAdapter) RunRetentionPurge(ctx context.Context, cutoff t
 		return rep, err
 	}
 
-	var orphanKeys []string
-	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		n, keys, err := a.rec.PurgeExpiredRecordings(txCtx, cutoff)
-		rep.RecordingsRows = n
-		orphanKeys = keys
-		return err
-	}); err != nil {
-		return rep, err
-	}
-
 	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
 		n, err := a.tele.PurgeExpiredTelemetry(txCtx, cutoff)
 		rep.TelemetryRows = n
@@ -1100,16 +1041,6 @@ func (a *retentionPurgerAdapter) RunRetentionPurge(ctx context.Context, cutoff t
 		return rep, err
 	}
 
-	// BlobStore 物理对象删除严格在全部数据库事务提交后执行（规范 §4.3）。
-	if a.blobs != nil {
-		for _, key := range orphanKeys {
-			if err := a.blobs.Delete(ctx, key); err != nil {
-				rep.BlobDeleteError++
-			} else {
-				rep.BlobsDeleted++
-			}
-		}
-	}
 	return rep, nil
 }
 

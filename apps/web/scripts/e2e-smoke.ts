@@ -397,25 +397,21 @@ async function main() {
     }
     assertStep("事件页 JSONB 属性聚合（Event Data）与可选 /api/websites 兼容只读层验证");
 
-    // 用例 7：体验分析 Shadow DOM rrweb-player 深色主题与未加载 Tab 计数隐藏。
+    // 用例 7：体验分析仅保留错误监控与性能指标两项 Tab，并验证未加载 Tab 计数隐藏与切换。
     await navigateTo(`/websites/${demoSiteId}/experience`);
-    await waitFor("体验分析录屏播放器挂载完成", () =>
+    await waitFor("体验分析错误监控与性能指标 Tab 渲染完成", () =>
       client!.eval<boolean>(`(() => {
         const tabs = Array.from(document.querySelectorAll("[role='tab']")).map((t) => (t.textContent || "").trim());
-        const noFakeZero = tabs.some((t) => t === "点击热图") && tabs.some((t) => t === "错误监控");
-        const host = Array.from(document.querySelectorAll("div")).find((d) => d.shadowRoot?.querySelector(".rr-controller"));
-        return Boolean(noFakeZero && host);
+        const noReplayOrHeatmap = !tabs.some((t) => t.includes("录屏") || t.includes("热图"));
+        const hasErrorAndVitals = tabs.some((t) => t.startsWith("错误监控")) && tabs.some((t) => t === "性能指标");
+        return Boolean(noReplayOrHeatmap && hasErrorAndVitals);
       })()`),
     );
-    const rrBg = await client.eval<string>(`(() => {
-      const host = Array.from(document.querySelectorAll("div")).find((d) => d.shadowRoot?.querySelector(".rr-controller"));
-      const ctrl = host?.shadowRoot?.querySelector(".rr-controller");
-      return ctrl ? getComputedStyle(ctrl).backgroundColor : "";
-    })()`);
-    if (rrBg === "rgb(255, 255, 255)") {
-      throw new Error(`深色模式下 rrweb-player 控制条仍为纯白背景：${rrBg}`);
-    }
-    assertStep(`体验分析未加载 Tab 计数隐藏与 Shadow DOM 录屏深色适配（bg=${rrBg}）`);
+    await client.eval(`Array.from(document.querySelectorAll("[role='tab']")).find((t) => (t.textContent || "").trim().startsWith("性能指标"))?.click()`);
+    await waitFor("性能指标视图加载完成", () =>
+      client!.eval<boolean>(`document.body.innerText.includes("载入样本") && (document.body.innerText.includes("Core Web Vitals") || document.body.innerText.includes("达标率"))`),
+    );
+    assertStep("体验分析错误监控与性能指标视图验证（已全量移除录屏与热图）");
 
     // 用例 8：站点设置编辑表单、重置数据强确认弹窗与删除网站强确认弹窗验证。
     await navigateTo(`/websites/${demoSiteId}/settings`);

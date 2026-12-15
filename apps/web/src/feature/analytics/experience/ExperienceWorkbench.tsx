@@ -12,9 +12,7 @@ import {
   Checkbox,
   Chip,
   EmptyState,
-  ListBox,
   SearchField,
-  Select,
   Spinner,
   Surface,
   Table,
@@ -23,43 +21,25 @@ import {
   ToggleButtonGroup,
   toast,
 } from "@heroui/react";
-import { useCallback, useEffect, useRef, useState } from "react";
-import rrwebPlayer from "rrweb-player";
-import rrwebPlayerCss from "rrweb-player/dist/style.css?inline";
+import { useCallback, useEffect, useState } from "react";
 
 import {
   type ErrorEventItem,
   type ErrorIssueItem,
-  fetchHeatmapData,
-  fetchHeatmapSnapshotHtml,
-  fetchReplayChunkEvents,
   fetchVitalsReport,
-  type HeatmapQueryResponse,
   listErrorEvents,
   listErrorIssues,
-  listReplayChunks,
-  listReplaySessions,
   postErrorReport,
-  postRecordPayload,
   postVitalsReport,
-  type ReplaySessionItem,
   updateErrorIssueStatus,
   type VitalsReportResponse,
 } from "../../../shared/apiClient";
 import {
-  formatBytes,
   formatDateTime,
   formatExactNumber,
   formatPercent,
   formatVitalValue,
 } from "../../../shared/dateRange";
-import { HEATMAP_SCENARIOS, sanitizeHeatmapHtml } from "./heatmapEngine";
-import {
-  buildSyntheticReplayWithXSS,
-  type RrwebEventLike,
-  sanitizeReplayEvents,
-  type SanitizeStats,
-} from "./replaySanitizer";
 
 export interface ExperienceWorkbenchProps {
   token: string;
@@ -98,23 +78,12 @@ function issueStatusLabel(status: "open" | "resolved" | "ignored"): string {
 }
 
 export function ExperienceWorkbench({ token, websiteId, websiteName }: ExperienceWorkbenchProps) {
-  const [activeTab, setActiveTab] = useState<"replay" | "heatmap" | "errors" | "vitals">("replay");
+  const [activeTab, setActiveTab] = useState<"errors" | "vitals">("errors");
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const [sessions, setSessions] = useState<ReplaySessionItem[]>([]);
-  const [selectedSessionId, setSelectedSessionId] = useState<string>("");
-  const [sanitizedEvents, setSanitizedEvents] = useState<RrwebEventLike[]>([]);
-  const [sanitizeStats, setSanitizeStats] = useState<SanitizeStats | null>(null);
-  const [chunkCountLoaded, setChunkCountLoaded] = useState<number>(0);
-  const playerHostRef = useRef<HTMLDivElement | null>(null);
-
-  const [heatmapURL, setHeatmapURL] = useState<string>("/pricing");
-  const [heatmapData, setHeatmapData] = useState<HeatmapQueryResponse | null>(null);
-  const [cleanSnapshotHtml, setCleanSnapshotHtml] = useState<string>("");
 
   const [issueFilter, setIssueFilter] = useState<"all" | "open" | "resolved" | "ignored">("all");
   const [issues, setIssues] = useState<ErrorIssueItem[]>([]);
@@ -128,8 +97,6 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   const [debouncedVitalsPath, setDebouncedVitalsPath] = useState<string>("");
 
   useEffect(() => {
-    setHeatmapData(null);
-    setCleanSnapshotHtml("");
     setIssues([]);
     setErrorsLoaded(false);
     setVitalsReport(null);
@@ -147,69 +114,6 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
-
-  const loadReplays = useCallback(async () => {
-    if (!websiteId) return;
-    try {
-      const res = await listReplaySessions(token, websiteId);
-      setSessions(res.items);
-      setSelectedSessionId((prev) => {
-        if (prev && res.items.some((s) => s.session_id === prev)) return prev;
-        return res.items[0]?.session_id ?? "";
-      });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "加载录屏列表失败");
-    }
-  }, [token, websiteId]);
-
-  const loadReplayPlayback = useCallback(
-    async (sessionId: string) => {
-      if (!websiteId || !sessionId) {
-        setSanitizedEvents([]);
-        setSanitizeStats(null);
-        setChunkCountLoaded(0);
-        return;
-      }
-      try {
-        const chunksRes = await listReplayChunks(token, websiteId, sessionId);
-        const allRaw: RrwebEventLike[] = [];
-        for (const ch of chunksRes.items) {
-          const evs = await fetchReplayChunkEvents<RrwebEventLike>(token, websiteId, sessionId, ch.id);
-          allRaw.push(...evs);
-        }
-        const cleaned = sanitizeReplayEvents(allRaw);
-        setSanitizedEvents(cleaned.events);
-        setSanitizeStats(cleaned.stats);
-        setChunkCountLoaded(chunksRes.items.length);
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "加载录屏回放失败");
-      }
-    },
-    [token, websiteId],
-  );
-
-  const loadHeatmap = useCallback(
-    async (targetPath?: string) => {
-      if (!websiteId) return;
-      try {
-        const res = await fetchHeatmapData(token, websiteId, targetPath ?? heatmapURL);
-        setHeatmapData(res);
-        if (res.url_path && res.url_path !== heatmapURL) {
-          setHeatmapURL(res.url_path);
-        }
-        if (res.snapshot) {
-          const rawHtml = await fetchHeatmapSnapshotHtml(token, websiteId, res.url_path);
-          const cleaned = sanitizeHeatmapHtml(rawHtml);
-          setCleanSnapshotHtml(cleaned.html);
-        } else {
-          setCleanSnapshotHtml("");
-        }
-      } catch (err) {
-        setError(err instanceof Error ? err.message : "加载热图数据失败");
-      }
-    },
-    [token, websiteId, heatmapURL],
-  );
 
   const loadErrors = useCallback(async () => {
     if (!websiteId) return;
@@ -261,25 +165,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     }
   }, [token, websiteId, debouncedVitalsPath]);
 
-  // 按当前激活子视图按需懒加载，避免首次打开体验分析即同时拉取录屏分片、热图快照、错误堆栈与性能指标。
-  useEffect(() => {
-    if (activeTab === "replay") {
-      void loadReplays();
-    }
-  }, [activeTab, loadReplays]);
-
-  useEffect(() => {
-    if (activeTab === "replay" && selectedSessionId) {
-      void loadReplayPlayback(selectedSessionId);
-    }
-  }, [activeTab, selectedSessionId, loadReplayPlayback]);
-
-  useEffect(() => {
-    if (activeTab === "heatmap") {
-      void loadHeatmap();
-    }
-  }, [activeTab, loadHeatmap]);
-
+  // 按当前激活子视图按需懒加载，避免首次打开体验分析即同时拉取错误堆栈与性能指标。
   useEffect(() => {
     if (activeTab === "errors") {
       void loadErrors();
@@ -299,164 +185,6 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
       void loadVitals();
     }
   }, [activeTab, loadVitals]);
-
-  // Shadow DOM 隔离挂载 rrweb-player 并严格卸载内部 iframe 防止内存泄漏。
-  useEffect(() => {
-    const host = playerHostRef.current;
-    if (!host || sanitizedEvents.length < 2) return;
-
-    const shadow = host.shadowRoot ?? host.attachShadow({ mode: "open" });
-    shadow.innerHTML = "";
-
-    const styleEl = document.createElement("style");
-    styleEl.textContent = `${rrwebPlayerCss}
-.rr-player { margin: 0 auto; border-radius: 10px; overflow: hidden; background: var(--umami-rr-bg, #ffffff) !important; border: 1px solid var(--umami-rr-border, #e2e8f0); box-shadow: none !important; }
-.rr-player .rr-controller { background: var(--umami-rr-bg, #ffffff) !important; color: var(--umami-rr-fg, #0f172a) !important; border-top: 1px solid var(--umami-rr-border, #e2e8f0); }
-.rr-player .rr-timeline__time { color: var(--umami-rr-muted, #475569) !important; }
-.rr-player .rr-progress { background: var(--umami-rr-track, #e2e8f0) !important; border-top-color: var(--umami-rr-bg, #ffffff) !important; border-bottom-color: var(--umami-rr-bg, #ffffff) !important; }
-.rr-player .rr-progress__step { background: color-mix(in oklch, var(--accent, #2563eb) 38%, transparent) !important; }
-.rr-player .rr-progress__handler { background: var(--accent, #2563eb) !important; }
-.rr-player .rr-controller__btns button { color: var(--umami-rr-fg, #0f172a) !important; }
-.rr-player .rr-controller__btns button:hover { background: var(--umami-rr-track, #e2e8f0) !important; }
-.rr-player .rr-controller__btns button.active { background: var(--accent, #2563eb) !important; color: #ffffff !important; }
-.rr-player .rr-controller__btns svg { fill: currentColor; }
-.rr-player .switch .label { color: var(--umami-rr-muted, #475569) !important; }`;
-    shadow.appendChild(styleEl);
-
-    const target = document.createElement("div");
-    shadow.appendChild(target);
-
-    const player = new rrwebPlayer({
-      target,
-      props: {
-        events: sanitizedEvents as never,
-        width: 640,
-        height: 360,
-        autoPlay: false,
-        showController: true,
-        UNSAFE_replayCanvas: false,
-      },
-    });
-
-    return () => {
-      try {
-        player.pause();
-        const replayer = player.getReplayer();
-        if (replayer && typeof replayer.destroy === "function") {
-          replayer.destroy();
-        }
-      } catch {
-        // 清理期不阻断强制卸载。
-      }
-      shadow.querySelectorAll("iframe").forEach((frame) => {
-        frame.src = "about:blank";
-        frame.remove();
-      });
-      shadow.innerHTML = "";
-    };
-  }, [sanitizedEvents]);
-
-  const handleSeedReplay = async () => {
-    if (!websiteId) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const stream = buildSyntheticReplayWithXSS();
-      const res = await postRecordPayload({
-        website: websiteId,
-        kind: "replay",
-        chunk_index: 0,
-        url: "/pricing",
-        started_at: stream[0].timestamp,
-        ended_at: stream[stream.length - 1].timestamp,
-        events: stream,
-      });
-      window.setTimeout(() => {
-        toast.success("演示录屏样本已生成");
-        void loadReplays().then(() => {
-          if (res.session_id) setSelectedSessionId(res.session_id);
-        });
-        setBusy(false);
-      }, 900);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "生成演示录屏失败");
-      setBusy(false);
-    }
-  };
-
-  const handleSeedHeatmap = async () => {
-    if (!websiteId) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const landing = HEATMAP_SCENARIOS[0];
-      await postRecordPayload({
-        website: websiteId,
-        kind: "snapshot",
-        snapshot: {
-          url: "/pricing",
-          pageW: landing.pageW,
-          pageH: landing.pageH,
-          viewportW: 1280,
-          viewportH: 720,
-          html: landing.rawHtml,
-        },
-      });
-      await postRecordPayload({
-        website: websiteId,
-        kind: "heatmap",
-        events: [
-          {
-            ts: Date.now(),
-            url: "/pricing",
-            pageW: landing.pageW,
-            pageH: landing.pageH,
-            viewportW: 1280,
-            viewportH: 720,
-            rx: 0.16,
-            ry: 0.18,
-            selector: "#primary-cta",
-            elRelX: 0.5,
-            elRelY: 0.5,
-          },
-          {
-            ts: Date.now() + 20,
-            url: "/pricing",
-            pageW: landing.pageW,
-            pageH: landing.pageH,
-            viewportW: 1280,
-            viewportH: 720,
-            rx: 0.16,
-            ry: 0.18,
-            selector: "#primary-cta",
-            elRelX: 0.52,
-            elRelY: 0.48,
-          },
-          {
-            ts: Date.now() + 40,
-            url: "/pricing",
-            pageW: landing.pageW,
-            pageH: landing.pageH,
-            viewportW: 1280,
-            viewportH: 720,
-            rx: 0.5,
-            ry: 0.37,
-            selector: ".grid>div:nth-of-type(2)",
-            elRelX: 0.5,
-            elRelY: 0.45,
-          },
-        ],
-      });
-      window.setTimeout(() => {
-        toast.success("演示热图快照与点击数据已生成");
-        void loadHeatmap("/pricing");
-        setBusy(false);
-      }, 900);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "生成演示热图失败");
-      setBusy(false);
-    }
-  };
 
   const handleSeedErrors = async () => {
     if (!websiteId) return;
@@ -584,68 +312,6 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   };
 
   const selectedIssue = issues.find((i) => i.id === selectedIssueId) ?? null;
-
-  const replayListCard = (
-    <Card className="flex h-full flex-col overflow-hidden p-0">
-      <Card.Header className="flex flex-row items-center justify-between border-b border-border/70 px-4 py-3">
-        <Card.Title className="text-sm">录屏会话</Card.Title>
-        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedReplay()}>
-          {busy && <Spinner size="sm" color="current" />}
-          <span>载入样本</span>
-        </Button>
-      </Card.Header>
-      <Card.Content className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5">
-        {sessions.map((s) => {
-          const active = s.session_id === selectedSessionId;
-          return (
-            <Button
-              key={s.session_id}
-              fullWidth
-              variant={active ? "secondary" : "ghost"}
-              onPress={() => setSelectedSessionId(s.session_id)}
-              className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left text-xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="truncate font-medium text-foreground">{s.entry_url}</span>
-                <span className="shrink-0 text-[11px] text-muted tabular-nums">{s.chunk_count} 分片</span>
-              </div>
-              <span className="font-mono text-[11px] text-muted tabular-nums">
-                {s.session_id.slice(0, 8)} · {formatExactNumber(s.event_count)} 事件 · {formatBytes(s.total_bytes)}
-              </span>
-            </Button>
-          );
-        })}
-        {sessions.length === 0 && (
-          <EmptyState className="py-12 text-center text-xs text-muted">暂无录屏会话</EmptyState>
-        )}
-      </Card.Content>
-    </Card>
-  );
-
-  const replayPlayerCard = (
-    <Card className="flex h-full flex-col">
-      <Card.Header>
-        <Card.Title className="text-sm">会话回放播放器</Card.Title>
-        <Card.Description>
-          已启用隔离沙箱渲染与脚本净化保护{sanitizeStats ? ` · ${chunkCountLoaded} 个分片已加载` : ""}
-        </Card.Description>
-      </Card.Header>
-      <Card.Content className="flex-1 overflow-y-auto">
-        {sanitizedEvents.length >= 2 ? (
-          <Surface
-            variant="secondary"
-            className="flex min-h-[390px] w-full items-center justify-center overflow-x-auto rounded-xl p-3"
-          >
-            <div ref={playerHostRef} className="w-full" />
-          </Surface>
-        ) : (
-          <EmptyState className="flex min-h-[300px] items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted">
-            选择左侧录屏会话以启动回放
-          </EmptyState>
-        )}
-      </Card.Content>
-    </Card>
-  );
 
   const allIssuesChecked = issues.length > 0 && checkedIssueIds.size === issues.length;
   const someIssuesChecked = checkedIssueIds.size > 0 && checkedIssueIds.size < issues.length;
@@ -881,7 +547,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     <div className="flex flex-col gap-6">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-foreground">体验分析</h1>
-        <p className="mt-0.5 text-xs text-muted">{websiteName} · 会话录屏回放、点击热图、前端错误与 Core Web Vitals</p>
+        <p className="mt-0.5 text-xs text-muted">{websiteName} · 前端错误监控与 Core Web Vitals 性能指标</p>
       </div>
 
       {error && (
@@ -895,19 +561,11 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
       <Tabs
         selectedKey={activeTab}
-        onSelectionChange={(k) => setActiveTab(String(k) as "replay" | "heatmap" | "errors" | "vitals")}
+        onSelectionChange={(k) => setActiveTab(String(k) as "errors" | "vitals")}
         className="w-full"
       >
         <Tabs.ListContainer>
           <Tabs.List aria-label="体验分析子视图">
-            <Tabs.Tab id="replay">
-              会话录屏（{sessions.length}）
-              <Tabs.Indicator />
-            </Tabs.Tab>
-            <Tabs.Tab id="heatmap">
-              {heatmapData ? `点击热图（${heatmapData.total_clicks}）` : "点击热图"}
-              <Tabs.Indicator />
-            </Tabs.Tab>
             <Tabs.Tab id="errors">
               {errorsLoaded ? `错误监控（${issues.length}）` : "错误监控"}
               <Tabs.Indicator />
@@ -919,104 +577,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
           </Tabs.List>
         </Tabs.ListContainer>
 
-        {/* 1. 会话录屏 */}
-        <Tabs.Panel id="replay" className="pt-5">
-          {isDesktop ? (
-            <div className="h-[540px]">
-              <Resizable autoSaveId="umami-experience-replay-split" orientation="horizontal">
-                <Resizable.Panel id="replay-list" defaultSize={32} minSize={22} maxSize={48} className="pr-2.5">
-                  {replayListCard}
-                </Resizable.Panel>
-                <Resizable.Handle type="drag" aria-label="拖拽调整录屏列表与播放器宽度" />
-                <Resizable.Panel id="replay-player" defaultSize={68} minSize={52} className="pl-2.5">
-                  {replayPlayerCard}
-                </Resizable.Panel>
-              </Resizable>
-            </div>
-          ) : (
-            <div className="flex flex-col gap-5">
-              {replayListCard}
-              {replayPlayerCard}
-            </div>
-          )}
-        </Tabs.Panel>
-
-        {/* 2. 点击热图 */}
-        <Tabs.Panel id="heatmap" className="pt-5">
-          <Card>
-            <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-3">
-                <Card.Title className="text-sm">页面点击热图</Card.Title>
-                {heatmapData && heatmapData.available_urls.length > 0 && (
-                  <Select
-                    aria-label="选择热图页面路径"
-                    variant="secondary"
-                    value={heatmapData.url_path}
-                    onChange={(k) => k != null && void loadHeatmap(String(k))}
-                    className="w-48"
-                  >
-                    <Select.Trigger>
-                      <Select.Value />
-                      <Select.Indicator />
-                    </Select.Trigger>
-                    <Select.Popover>
-                      <ListBox>
-                        {heatmapData.available_urls.map((u) => (
-                          <ListBox.Item key={u} id={u} textValue={u}>
-                            {u}
-                            <ListBox.ItemIndicator />
-                          </ListBox.Item>
-                        ))}
-                      </ListBox>
-                    </Select.Popover>
-                  </Select>
-                )}
-              </div>
-              <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedHeatmap()}>
-                {busy && <Spinner size="sm" color="current" />}
-                <span>载入样本</span>
-              </Button>
-            </Card.Header>
-
-            <Card.Content>
-              {cleanSnapshotHtml ? (
-                <Surface
-                  variant="secondary"
-                  className="relative mx-auto w-full max-w-[820px] overflow-hidden rounded-xl ring-1 ring-border/70"
-                >
-                  <div className="relative h-[440px] w-full">
-                    <iframe
-                      title="热图沙箱画布"
-                      sandbox=""
-                      srcDoc={cleanSnapshotHtml}
-                      className="h-full w-full border-0 bg-white"
-                    />
-                    <div className="pointer-events-none absolute inset-0">
-                      {heatmapData?.points.map((pt, idx) => (
-                        <div
-                          key={`${pt.rx}-${pt.ry}-${idx}`}
-                          title={`${pt.selector || "页面坐标"} · ${pt.clicks} 次点击`}
-                          style={{ left: `${pt.rx * 100}%`, top: `${pt.ry * 100}%` }}
-                          className="absolute -translate-x-1/2 -translate-y-1/2"
-                        >
-                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-red-500/60 font-mono text-[11px] font-bold text-white shadow-[0_0_22px_rgba(239,68,68,0.8)] ring-2 ring-red-400/70">
-                            {pt.clicks}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </Surface>
-              ) : (
-                <EmptyState className="flex min-h-[260px] items-center justify-center rounded-xl border border-dashed border-border text-xs text-muted">
-                  当前页面暂无热图快照数据
-                </EmptyState>
-              )}
-            </Card.Content>
-          </Card>
-        </Tabs.Panel>
-
-        {/* 3. 错误监控 */}
+        {/* 1. 错误监控 */}
         <Tabs.Panel id="errors" className="pt-5">
           {isDesktop ? (
             <div className="h-[600px]">

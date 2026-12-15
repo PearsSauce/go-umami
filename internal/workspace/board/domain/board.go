@@ -42,7 +42,7 @@ type WidgetTypeSpec struct {
 	DefaultColSpan int    `json:"default_col_span"`
 }
 
-// WidgetCatalog 为 Umami 18 类看板组件的单一真源目录（规范 §2.1）。
+// WidgetCatalog 为 Umami 16 类看板组件的单一真源目录。
 var WidgetCatalog = []WidgetTypeSpec{
 	{Type: "kpi_stats", Label: "核心概览 KPI（UV / PV / 事件）", Category: "overview", DefaultColSpan: 12},
 	{Type: "pv_uv_timeseries", Label: "按日 PV / 精确 UV 时序图", Category: "overview", DefaultColSpan: 8},
@@ -58,8 +58,6 @@ var WidgetCatalog = []WidgetTypeSpec{
 	{Type: "funnel_summary", Label: "转化漏斗摘要", Category: "reports", DefaultColSpan: 6},
 	{Type: "retention_cohort", Label: "全时区精确留存矩阵", Category: "reports", DefaultColSpan: 6},
 	{Type: "attribution_model", Label: "渠道归因对比", Category: "reports", DefaultColSpan: 6},
-	{Type: "replay_sessions", Label: "最近录屏会话", Category: "experience", DefaultColSpan: 6},
-	{Type: "heatmap_clicks", Label: "页面点击热图摘要", Category: "experience", DefaultColSpan: 6},
 	{Type: "error_issues", Label: "活跃前端错误问题", Category: "experience", DefaultColSpan: 6},
 	{Type: "web_vitals", Label: "Core Web Vitals 健康分位", Category: "experience", DefaultColSpan: 6},
 }
@@ -112,7 +110,7 @@ func ValidateDescription(raw string) string {
 	return desc
 }
 
-// ValidateWidgets 严格校验 18 类组件白名单、布局跨度与唯一 ID，拒绝非法结构污染 JSONB。
+// ValidateWidgets 严格校验受支持组件白名单、布局跨度与唯一 ID，拒绝非法结构污染 JSONB。
 func ValidateWidgets(raw []WidgetConfig) ([]WidgetConfig, error) {
 	if len(raw) > MaxWidgetsPerBoard {
 		return nil, ErrInvalidWidgets

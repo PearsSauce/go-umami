@@ -50,21 +50,18 @@ test-poc-pg18:
 
 frontend-check:
 	bun run --cwd packages/tracker build
-	bun run --cwd packages/recorder build
 	bun run --cwd packages/tracker check:size
 	bun run --cwd packages/tracker test
-	bun run --cwd packages/recorder check:size
 	bun run --cwd apps/web build
 	bun run --cwd apps/web test
 
-# 构建前端 SPA 与双采集脚本并嵌入 Go 单二进制（运行时零 Bun/Node 依赖，规范 §11.2）。
+# 构建前端 SPA 与采集脚本并嵌入 Go 单二进制（运行时零 Bun/Node 依赖，规范 §11.2）。
 build-single-binary: frontend-check
 	mkdir -p bin internal/platform/webembed/assets/dist internal/platform/webembed/assets/scripts
 	find internal/platform/webembed/assets/dist -mindepth 1 ! -name '.gitkeep' -delete
+	find internal/platform/webembed/assets/scripts -mindepth 1 ! -name '.gitkeep' -delete
 	cp -R apps/web/dist/. internal/platform/webembed/assets/dist/
 	cp packages/tracker/dist/script.js internal/platform/webembed/assets/scripts/script.js
-	cp packages/recorder/dist/recorder.js internal/platform/webembed/assets/scripts/recorder.js
-	cp packages/recorder/dist/recorder-heatmap.js internal/platform/webembed/assets/scripts/recorder-heatmap.js
 	go build -trimpath -ldflags="-s -w" -o bin/umami-server ./cmd/server
 	ls -lh bin/umami-server
 

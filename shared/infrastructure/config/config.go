@@ -18,11 +18,9 @@ type EnvConfig struct {
 	DatabaseReplicaURL    string
 	RedisURL              string
 	RedisKeyPrefix        string
-	BlobStoreDir          string
 	IngestWALPath         string
 	IngestSalt            string
 	FieldEncryptionKey    string
-	ReplaySandboxOrigin   string
 	CORSAllowedOrigins    []string
 	IPLocationURL         string
 	IPLocationTimeout     time.Duration
@@ -34,10 +32,6 @@ func LoadEnv() EnvConfig {
 	listen := os.Getenv("LISTEN_ADDR")
 	if listen == "" {
 		listen = ":8080"
-	}
-	blobDir := os.Getenv("BLOB_STORE_DIR")
-	if blobDir == "" {
-		blobDir = "./data/blobs"
 	}
 	walPath := os.Getenv("INGEST_WAL_PATH")
 	if walPath == "" {
@@ -88,11 +82,9 @@ func LoadEnv() EnvConfig {
 		DatabaseReplicaURL:    os.Getenv("DATABASE_REPLICA_URL"),
 		RedisURL:              strings.TrimSpace(os.Getenv("REDIS_URL")),
 		RedisKeyPrefix:        redisKeyPrefix,
-		BlobStoreDir:          blobDir,
 		IngestWALPath:         walPath,
 		IngestSalt:            ingestSalt,
 		FieldEncryptionKey:    fieldKey,
-		ReplaySandboxOrigin:   os.Getenv("REPLAY_SANDBOX_ORIGIN"),
 		CORSAllowedOrigins:    origins,
 		IPLocationURL:         ipLocationURL,
 		IPLocationTimeout:     ipLocationTimeout,

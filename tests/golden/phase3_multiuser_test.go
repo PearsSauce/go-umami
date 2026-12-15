@@ -258,7 +258,6 @@ func TestPhase3MultiUserManagementAndSelfRegistrationEndToEndPG18(t *testing.T) 
 			AllowPublicRegistration:   true,
 			DefaultDataRetentionDays:  365,
 			MaxEventsPerMinutePerSite: 60000,
-			ReplaySampleRate:          0.1,
 		},
 	}); err != nil {
 		t.Fatalf("enable public registration failed: %v", err)

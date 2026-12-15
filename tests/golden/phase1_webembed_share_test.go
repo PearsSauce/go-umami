@@ -135,9 +135,7 @@ func TestPhase1WebEmbedAndPublicShareEndToEndPG18(t *testing.T) {
 		"assets/entry-a.js": &fstest.MapFile{Data: []byte("window.__UMAMI=1;")},
 	}
 	scriptsFS := fstest.MapFS{
-		"script.js":           &fstest.MapFile{Data: []byte("(()=>{console.log('tracker')})()")},
-		"recorder.js":         &fstest.MapFile{Data: []byte("(()=>{console.log('recorder')})()")},
-		"recorder-heatmap.js": &fstest.MapFile{Data: []byte("(()=>{console.log('heatmap')})()")},
+		"script.js": &fstest.MapFile{Data: []byte("(()=>{console.log('tracker')})()")},
 	}
 	resolveShareUC := webembedquery.NewResolveShareMeta(txMgr, fxapp.NewWebembedShareReaderAdapter(wRepo))
 	embedHandler, err := webembedhttp.NewHandlerWithFS(resolveShareUC, distFS, scriptsFS)

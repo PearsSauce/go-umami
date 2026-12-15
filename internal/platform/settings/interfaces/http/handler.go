@@ -50,7 +50,6 @@ type updateSettingsReq struct {
 	AllowPublicRegistration     bool     `json:"allow_public_registration"`
 	DefaultDataRetentionDays    int      `json:"default_data_retention_days"`
 	MaxEventsPerMinutePerSite   int      `json:"max_events_per_minute_per_site"`
-	ReplaySampleRate            float64  `json:"replay_sample_rate"`
 	AllowedWebhookDomains       []string `json:"allowed_webhook_domains"`
 	RequireStepUpForAdminWrites bool     `json:"require_step_up_for_admin_writes"`
 }
@@ -73,7 +72,6 @@ func (h *Handler) UpdateSettings(c *echo.Context) error {
 			AllowPublicRegistration:     req.AllowPublicRegistration,
 			DefaultDataRetentionDays:    req.DefaultDataRetentionDays,
 			MaxEventsPerMinutePerSite:   req.MaxEventsPerMinutePerSite,
-			ReplaySampleRate:            req.ReplaySampleRate,
 			AllowedWebhookDomains:       req.AllowedWebhookDomains,
 			RequireStepUpForAdminWrites: req.RequireStepUpForAdminWrites,
 		},

@@ -39,7 +39,6 @@ import (
 	vitalsworker "umami-go/internal/ingest/vitals/interfaces/worker"
 	websitecmd "umami-go/internal/workspace/website/application/command"
 	websiterepo "umami-go/internal/workspace/website/infrastructure/repository"
-	"umami-go/shared/infrastructure/blobstore"
 	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
 )
@@ -88,11 +87,6 @@ func TestPhase3Lane3TelemetryAndVitalsEndToEndPG18(t *testing.T) {
 		t.Fatalf("embedded migrations failed: %v", err)
 	}
 
-	blobs, err := blobstore.NewLocalFS(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	txMgr := database.NewPoolManager(pool, pool)
 	uRepo := userrepo.NewUserRepo()
 	tRepo := teamrepo.NewTeamRepo()
@@ -126,7 +120,7 @@ func TestPhase3Lane3TelemetryAndVitalsEndToEndPG18(t *testing.T) {
 	expAccess := fxapp.NewExperienceWebsiteAccessAdapter(wRepo, tRepo)
 	expStatusWriter := fxapp.NewExperienceErrorIssueStatusAdapter(teleRepo)
 	exphttp.NewHandler(
-		expquery.NewGetExperience(txMgr, txMgr, expAccess, expRepo, blobs),
+		expquery.NewGetExperience(txMgr, txMgr, expAccess, expRepo),
 		expcmd.NewUpdateErrorIssue(txMgr, expAccess, expStatusWriter),
 		authMW,
 	).RegisterRoutes(e)

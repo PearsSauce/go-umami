@@ -1,13 +1,13 @@
 # Umami Go
 
-以 Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB 与 Bun + Vite 8 + React 19 + HeroUI v3（纯开源 `@heroui/react 3.2.9`）构建的 Umami v3.5.1 全量自托管分析系统。前端 SPA 与双采集脚本内嵌进单个 Go 二进制，生产环境零 Bun/Node 运行时依赖。
+以 Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB 与 Bun + Vite 8 + React 19 + HeroUI v3（纯开源 `@heroui/react 3.2.9`）构建的 Umami v3.5.1 全量自托管分析系统。前端 SPA 与轻量采集脚本内嵌进单个 Go 二进制，生产环境零 Bun/Node 运行时依赖。
 
-## 架构概览（五域十八座）
+## 架构概览
 
 - **`iam`**：`authn`（Argon2id + ES256 `kid` 轮换 + refresh CAS + 三元会话归属）、`user`、`team`（四角色 RBAC）、`security`（认证面限流 + RFC 6238 SHA-256 TOTP + 独立恢复码 + Step-Up）、`apikey`（开放 Bearer `umk_*`）。
-- **`workspace`**：`website`（主报表时区 + 公开分享）、`segment`（分段 / Cohort / 时间线标注）、`link`（短链 `/q/:slug` + 1×1 GIF 像素 `/p/:slug`）、`board`（18 类组件自定义看板）。
-- **`ingest`**：`event`（泳道 1 本地环形 WAL + 1:1 `session_seq` + `xid8` 水位）、`vitals`（Core Web Vitals 服务端评级）、`recording`（泳道 2 `/api/record` 1 MiB 硬限 + 按站独立 `.pack` 对象存储）、`telemetry`（泳道 3 `/api/error` 令牌桶防风暴 + RE2 堆栈去重）。
-- **`analytics`**：`rollup`（`xid8` 安全水位增量推进）、`overview`（三层全时区 100% 精确 UV 路由）、`report`（漏斗 / 全时区留存 / 归因）、`experience`（鉴权零解压录屏流 / 零脚本热图沙箱 / 错误聚类 / CWV 精确分位数）。
+- **`workspace`**：`website`（主报表时区 + 公开分享）、`segment`（分段 / Cohort / 时间线标注）、`link`（短链 `/q/:slug` + 1×1 GIF 像素 `/p/:slug`）、`board`（16 类组件自定义看板）。
+- **`ingest`**：`event`（泳道 1 本地环形 WAL + 1:1 `session_seq` + `xid8` 水位）、`vitals`（Core Web Vitals 服务端评级）、`telemetry`（泳道 3 `/api/error` 令牌桶防风暴 + RE2 堆栈去重）。
+- **`analytics`**：`rollup`（`xid8` 安全水位增量推进）、`overview`（三层全时区 100% 精确 UV 路由）、`report`（漏斗 / 全时区留存 / 归因 / 转化目标 / 路径流向）、`experience`（前端错误聚类 / CWV 精确分位数）。
 - **`platform`**：`settings`（`config.Source` 动态配置 + 15 秒周期刷新）、`health`（`/v1/health/drain`）、`webembed`（SPA 与采集脚本 `embed.FS` 宿主 + `/share/:slug` 动态 OG Meta）。
 
 开发红线与工程判据详见 [AGENTS.md](AGENTS.md)、[docs/standards/服务端工程通则-1.1.md](docs/standards/服务端工程通则-1.1.md) 与 [docs/standards/服务端开发规范-1.0.md](docs/standards/服务端开发规范-1.0.md)。

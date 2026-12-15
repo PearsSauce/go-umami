@@ -255,7 +255,7 @@ func TestPhase3WorkspaceLinkAndBoardEndToEndPG18(t *testing.T) {
 		t.Fatalf("delete pixel failed: %d", rec.Code)
 	}
 
-	// 6. workspace.board：18 类组件目录校验、非法组件拒绝、CRUD 持久与 RBAC 隔离。
+	// 6. workspace.board：16 类组件目录校验、非法组件拒绝、CRUD 持久与 RBAC 隔离。
 	boardBase := fmt.Sprintf("/v1/workspace/board/me/%s", siteA.ID)
 	if rec := doJSON(e, http.MethodPost, boardBase, `{"name":"非法看板","widgets":[{"type":"not_allowed"}]}`, ownerATok.AccessToken); rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on unsupported widget type, got %d", rec.Code)
@@ -300,7 +300,7 @@ func TestPhase3WorkspaceLinkAndBoardEndToEndPG18(t *testing.T) {
 		Catalog []boarddomain.WidgetTypeSpec `json:"catalog"`
 	}
 	_ = json.Unmarshal(listBoardRec.Body.Bytes(), &listBoardResp)
-	if len(listBoardResp.Catalog) != 18 || len(listBoardResp.Items) != 1 || listBoardResp.Items[0].Widgets[1].Type != "error_issues" {
+	if len(listBoardResp.Catalog) != 16 || len(listBoardResp.Items) != 1 || listBoardResp.Items[0].Widgets[1].Type != "error_issues" {
 		t.Fatalf("unexpected board list/catalog response: catalog=%d items=%+v", len(listBoardResp.Catalog), listBoardResp.Items)
 	}
 

@@ -60,9 +60,7 @@ func newTestServer(t *testing.T, shares map[string]webembeddomain.ShareMetadata)
 		"assets/app-123.js": &fstest.MapFile{Data: []byte("console.log('ok');")},
 	}
 	scriptsFS := fstest.MapFS{
-		"script.js":           &fstest.MapFile{Data: []byte("/*tracker*/(()=>{})()")},
-		"recorder.js":         &fstest.MapFile{Data: []byte("/*recorder*/(()=>{})()")},
-		"recorder-heatmap.js": &fstest.MapFile{Data: []byte("/*heatmap*/(()=>{})()")},
+		"script.js": &fstest.MapFile{Data: []byte("/*tracker*/(()=>{})()")},
 	}
 	uc := webembedquery.NewResolveShareMeta(fakeTxMgr{}, &stubShareReader{items: shares})
 	h, err := webembedhttp.NewHandlerWithFS(uc, distFS, scriptsFS)

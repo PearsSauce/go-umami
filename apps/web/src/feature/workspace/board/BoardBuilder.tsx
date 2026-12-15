@@ -36,21 +36,17 @@ import {
   deleteWorkspaceBoard,
   type ErrorIssueItem,
   fetchActiveVisitors,
-  fetchHeatmapData,
   fetchOverviewMetrics,
   fetchOverviewStats,
   fetchOverviewTimeSeries,
   fetchRetentionReport,
   fetchVitalsReport,
   type FunnelResponse,
-  type HeatmapQueryResponse,
   listAnnotations,
   listErrorIssues,
-  listReplaySessions,
   listWorkspaceBoards,
   type MetricItem,
   type OverviewStats,
-  type ReplaySessionItem,
   type RetentionResponse,
   runAttributionReport,
   runFunnelReport,
@@ -65,10 +61,8 @@ import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import {
   type CustomDateRange,
   type DateRangePreset,
-  formatDurationSeconds,
   formatExactNumber,
   formatPercent,
-  formatShortDateTime,
   formatShortNumber,
   formatVitalValue,
 } from "../../../shared/dateRange";
@@ -220,8 +214,6 @@ export function BoardBuilder({
   const [cityItems, setCityItems] = useState<MetricItem[]>([]);
   const [issues, setIssues] = useState<ErrorIssueItem[]>([]);
   const [vitals, setVitals] = useState<VitalsReportResponse | null>(null);
-  const [replays, setReplays] = useState<ReplaySessionItem[]>([]);
-  const [heatmap, setHeatmap] = useState<HeatmapQueryResponse | null>(null);
   const [funnel, setFunnel] = useState<FunnelResponse | null>(null);
   const [retention, setRetention] = useState<RetentionResponse | null>(null);
   const [attribution, setAttribution] = useState<AttributionResponse | null>(null);
@@ -329,20 +321,6 @@ export function BoardBuilder({
       tasks.push(
         fetchVitalsReport(token, selectedWebsiteId)
           .then(setVitals)
-          .catch(() => {}),
-      );
-    }
-    if (types.has("replay_sessions")) {
-      tasks.push(
-        listReplaySessions(token, selectedWebsiteId)
-          .then((res) => setReplays(res.items))
-          .catch(() => {}),
-      );
-    }
-    if (types.has("heatmap_clicks")) {
-      tasks.push(
-        fetchHeatmapData(token, selectedWebsiteId)
-          .then(setHeatmap)
           .catch(() => {}),
       );
     }
@@ -721,44 +699,6 @@ export function BoardBuilder({
               <EmptyState className="col-span-3 py-4 text-center text-xs text-muted">暂无性能指标样本</EmptyState>
             )}
           </div>
-        );
-
-      case "replay_sessions":
-        return (
-          <div className="flex flex-col gap-1.5 text-xs tabular-nums">
-            {replays.slice(0, 4).map((rep) => (
-              <Surface key={rep.session_id} variant="secondary" className="flex items-center justify-between gap-2 rounded-xl px-3 py-2">
-                <div className="min-w-0">
-                  <div className="truncate font-mono text-foreground">{rep.entry_url || "/"}</div>
-                  <div className="text-[11px] text-muted">{formatShortDateTime(rep.started_at)}</div>
-                </div>
-                <Chip size="sm" variant="soft">
-                  <Chip.Label>{formatDurationSeconds(Math.round(rep.duration_ms / 1000))}</Chip.Label>
-                </Chip>
-              </Surface>
-            ))}
-            {replays.length === 0 && <EmptyState className="py-4 text-center text-xs text-muted">暂无录屏会话</EmptyState>}
-          </div>
-        );
-
-      case "heatmap_clicks":
-        return (
-          <Surface variant="secondary" className="flex flex-col gap-2 rounded-xl p-4 text-xs">
-            <div className="flex items-center justify-between">
-              <span className="text-muted">热图采集路径</span>
-              <span className="font-mono font-medium text-foreground">{heatmap?.url_path || "/"}</span>
-            </div>
-            <div className="flex items-center justify-between tabular-nums">
-              <span className="text-muted">累计点击热点数</span>
-              <span className="text-base font-bold text-foreground">
-                {formatExactNumber(heatmap?.total_clicks ?? 0)}
-              </span>
-            </div>
-            <div className="flex items-center justify-between tabular-nums">
-              <span className="text-muted">已覆盖页面数</span>
-              <span className="font-medium text-foreground">{heatmap?.available_urls.length ?? 0} 个页面</span>
-            </div>
-          </Surface>
         );
 
       case "funnel_summary":
