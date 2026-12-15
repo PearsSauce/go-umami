@@ -23,6 +23,10 @@ data/
 tmp/
 *.wal
 
+# Local documentation (excluded from git commit and push)
+doc/
+docs/
+
 # OS & Editor
 .DS_Store
 .idea/

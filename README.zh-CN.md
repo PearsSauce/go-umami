@@ -1,0 +1,257 @@
+# Umami Go
+
+[English](./README.md) | **简体中文**
+
+Umami Go 是面向自托管场景构建的 Umami v3.5.1 全量复刻分析系统，后端采用 **Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB**，前端采用 **Bun + Vite 8 + React 19 + HeroUI v3**。管理控制台 SPA 与零依赖采集脚本（`script.js`，gzip <= 2.2 KB）均内嵌至单个 Go 可执行文件，生产环境零 Bun/Node.js 运行时依赖。
+
+---
+
+## 核心特性
+
+- **单二进制自托管**：将后端 API、后台工作协程、内嵌数据库迁移脚本、React 19 SPA 与 `script.js` 采集脚本编译为单个独立可执行文件 `umami-server`。
+- **全周期全时区 100% 精确 UV**：基于 PostgreSQL 18 + TimescaleDB 与 `xid8` 事务水位驱动的增量 RoaringBitmap 汇总，确保任意时间范围与 IANA 时区下独立访客数 100% 精确，不使用 HyperLogLog 近似估算。
+- **高吞吐非阻塞采集**：公开采集入口（`/api/send`、`/api/batch`）不在请求路径同步开启数据库事务；事件先经单站点令牌桶限流与本地环形 WAL 缓冲，补充 IP 归属地解析后由后台批量异步落库。
+- **完整分析能力与可视化**：
+  - 站点概览（含环比变化）、实时访客流、会话列表与右侧访问轨迹抽屉、事件流与事件属性（Event Data）聚合分析。
+  - 概览页与公开分享页均支持三态零气泡访客分布地图（**2D 世界**、**2D 中国省级热力**与 **3D 飞线地球**）。
+  - 高级报表工作台：漏斗（Funnel）、全时区精确留存（Retention）、归因（Attribution）、转化目标（Goals）与用户路径流向（Journey）。
+  - 前端体验监控：错误问题聚类（RE2 堆栈去重）与 Core Web Vitals（`LCP`、`INP`、`CLS`、`FCP`、`TTFB`）服务端评级及精确分位数。
+  - 工作区资产：自定义多组件看板（Board）、分段与时间线标注（Segment / Annotation）、短链（`/q/:slug`）与二维码生成、1x1 GIF 追踪像素（`/p/:slug`）、站点数据重置（Reset）及带动态 OG Meta 的公开分享页（`/share/:slug`）。
+- **企业级 IAM 与安全基线**：
+  - 全业务实体统一采用 UUID v7 主键；口令采用 Argon2id（`m=64 MiB, t=3, p=4, keyLen=32`），所有早退分支执行恒定耗时伪验证。
+  - ES256 JWT 访问令牌（支持 `kid` 轮换）、原子 refresh CAS、Host-Only Cookie 及实时三元会话归属核验（`IsActiveSessionFor`）。
+  - 多用户管理、四角色团队 RBAC、开放 API Key（`Bearer umk_*`）、RFC 6238 SHA-256 TOTP 双因素认证（含恢复码与敏感操作 Step-Up）以及 OpenID Connect / OAuth 2.0 单点登录（PKCE `S256` + Back-Channel Logout 1.0 + 资料同步）。
+- **可选扩展组件**：支持接入 Redis 7/8 实现分布式限流与共享缓存（未配置 `REDIS_URL` 时自动回落本地内存模式），并支持可选 PostgreSQL 只读副本分流分析查询。
+- **生产级历史数据迁移工具**：内置 `umami-migrate`，支持从原版 Umami v2/v3 在线 PostgreSQL、在线 MySQL/MariaDB 或离线 `.sql` / `.dump` / `.sql.gz` 备份（含 `pg_dump -Fc` `PGDMP` 自定义归档与 `mysqldump`）迁移数据，具备断点续传、自动重建精确 Rollup 汇总与按站点对账能力。
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart LR
+    Browser["被采集站点 (script.js <= 2.2 KB)"] -->|"POST /api/send, /api/batch, /api/vitals, /api/error"| Ingest["采集域 ingest (环形 WAL + 令牌桶 + IP 归属地)"]
+    Admin["控制台 SPA / 公开分享页 (内嵌 React 19 + HeroUI v3)"] -->|"REST /v1/* 与 /api/share/*"| API["Echo v5 HTTP 入口 + IAM 鉴权/RBAC"]
+    API --> Workspace["工作区域 workspace (站点、分段、短链、看板)"]
+    API --> Analytics["分析域 analytics (概览、报表、体验监控)"]
+    Ingest -->|"异步批量 RunTx"| PG[("PostgreSQL 18 / TimescaleDB")]
+    PG -->|"xid8 增量水位"| Rollup["精确汇总协程 rollup (RoaringBitmap 精确 UV)"]
+    Rollup --> PG
+    Workspace --> PG
+    Analytics -->|"主库或只读副本"| PG
+    API -. "可选接入" .-> Redis[("Redis 7/8 (分布式限流与共享缓存)")]
+```
+
+### 领域边界（5 域 19 座模块）
+
+服务端严格遵循分层边界（`internal/<域>/<座>/{domain,application,infrastructure,interfaces}`），在源码目录、HTTP 路由（`/v1/<域>/<座>/{admin|me}`）、权限码与前端功能目录（`apps/web/src/feature/<域>/<座>`）之间执行四层同形。跨域协作仅通过消费方领域窄口与 [cmd/fx/adapters.go](./cmd/fx/adapters.go) 装配。
+
+| 域 | 座模块 | 核心职责 |
+| --- | --- | --- |
+| **`iam`** | `user`, `team`, `security`, `authn`, `apikey` | 用户管理、四角色团队 RBAC、认证面限流、TOTP 2FA 与 Step-Up、Argon2id/ES256/OIDC SSO 鉴权、开放 API Key（`umk_*`） |
+| **`workspace`** | `website`, `segment`, `link`, `board` | 站点与主报表时区管理、数据重置与公开分享、分段/群体/标注、短链（`/q/:slug`）与追踪像素（`/p/:slug`）、自定义看板 |
+| **`ingest`** | `event`, `vitals`, `telemetry` | 泳道 1 本地环形 WAL 采集管道、1:1 `session_seq`、单站点限流、IP 归属地解析、Core Web Vitals 评级、前端错误采集与 RE2 堆栈去重 |
+| **`analytics`** | `rollup`, `overview`, `report`, `experience` | `xid8` 水位 RoaringBitmap 汇总、三层全时区精确 UV 概览/实时/会话/事件、漏斗/留存/归因/目标/路径报表、错误与 CWV 分析 |
+| **`platform`** | `settings`, `health`, `webembed` | 动态运行时配置（`config.Source` 15 秒刷新）与数据保留期 GC 协程、就绪/摘流探针（`/v1/health/drain`）、`embed.FS` 前端脚本宿主与 `/share/:slug` OG Meta |
+
+---
+
+## 技术栈
+
+| 层级 | 技术选型 |
+| --- | --- |
+| **后端** | Go 1.27、Echo v5、Uber Fx、`pgx/v5`、`sqlc`、`RoaringBitmap/roaring/v2`、`golang.org/x/crypto`（Argon2id） |
+| **存储与缓存** | PostgreSQL 18 + TimescaleDB 2.x（必需）、PostgreSQL 只读副本（可选）、Redis 7/8 `go-redis/v9`（可选） |
+| **前端** | Bun 1.4（仅构建与测试工具链）、Vite 8、React 19、TypeScript 6、Tailwind CSS v4、`@heroui/react 3.2.9`、`@heroui-pro/react 1.1.0`、Recharts、MapLibre GL 6 |
+| **采集脚本** | 零依赖 TypeScript IIFE 产物（`packages/tracker`），gzip 体积门禁 <= 2,252 字节（`2.2 KB`） |
+
+---
+
+## 快速开始
+
+### 方式一：Docker Compose（推荐）
+
+```bash
+cp .env.example .env
+# 编辑 .env，替换 POSTGRES_PASSWORD、INGEST_SALT、FIELD_ENCRYPTION_KEY 与 BOOTSTRAP_ADMIN_PASSWORD
+docker compose up -d --build
+```
+
+[docker-compose.yml](./docker-compose.yml) 启动的服务包括：
+- `timescaledb`：内置 TimescaleDB 扩展初始化的 PostgreSQL 18 实例
+- `redis`：Redis 7 LRU 共享缓存与分布式限流存储
+- `umami`：多阶段构建的生产运行镜像（Debian bookworm-slim，零 Bun/Node 运行时），监听 `http://localhost:8080`
+
+健康检查：
+
+```bash
+curl -fsS http://localhost:8080/v1/health/drain
+```
+
+### 方式二：本地构建并运行单二进制
+
+前置依赖：Go 1.27+、Bun 1.4+ 与可访问的 PostgreSQL 18 实例。
+
+```bash
+# 安装前端依赖并编译内嵌 SPA 与采集脚本的单二进制
+bun install --frozen-lockfile
+make build-single-binary
+
+# 启动 umami-server（启动时自动按序执行内嵌建表迁移）
+LISTEN_ADDR=":8080" \
+DATABASE_URL="postgres://umami:password@localhost:5432/umami?sslmode=disable" \
+INGEST_SALT="replace-with-random-ingest-salt" \
+FIELD_ENCRYPTION_KEY="replace-with-32byte-random-key" \
+BOOTSTRAP_ADMIN_USERNAME="admin" \
+BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
+./bin/umami-server
+```
+
+启动后访问 `http://localhost:8080/`，使用引导初始化的管理员账号登录。
+
+---
+
+## 采集脚本与接口集成
+
+### 引入 `script.js`
+
+在需要统计的站点 `<head>` 中加入以下标签（站点 ID 可在 **网站 -> 设置** 获取）：
+
+```html
+<script
+  defer
+  src="https://analytics.example.com/script.js"
+  data-website-id="01950000-0000-7000-8000-000000000001"
+></script>
+```
+
+支持的脚本属性与客户端 API：
+- 标签属性：`data-host-url`、`data-auto-track="false"`、`data-domains="a.com,b.com"`、`data-do-not-track="true"`、`data-exclude-search="true"`、`data-exclude-hash="true"`、`data-tag="prod"`、`data-before-send="myHook"`。
+- 声明式点击埋点：`data-umami-event="signup"` 与 `data-umami-event-<key>="<value>"`。
+- 编程式 API：`window.umami.track(eventName, props)`、`window.umami.track((props) => ({ ...props, url }))` 与 `window.umami.identify(distinctId, traits)`。
+
+### HTTP 接口与兼容层
+
+- **控制台原生接口**：`/v1/<域>/<座>/{admin|me}/*`（支持 Host-Only Cookie、ES256 Bearer 令牌与 `Bearer umk_*` API Key）。
+- **公开采集与访问面**：`POST /api/send`、`POST /api/batch`、`POST /api/vitals`、`POST /api/error`、`GET /share/:slug`、`GET /api/share/:slug/overview`、`GET /q/:slug`、`GET /p/:slug`。
+- **可选 Umami 只读兼容层**（`UMAMI_COMPAT_API_ENABLED=true` 时启用，供既有 Umami 生态工具零改动直连）：
+  - `GET /api/me`
+  - `GET /api/websites`
+  - `GET /api/websites/:website_id/active`
+  - `GET /api/websites/:website_id/stats`
+  - `GET /api/websites/:website_id/pageviews`
+  - `GET /api/websites/:website_id/metrics`
+  - `GET /api/websites/:website_id/event-data/events`
+
+---
+
+## 环境变量配置
+
+部署期配置通过环境变量加载（完整模板见 [.env.example](./.env.example)，加载逻辑见 [shared/infrastructure/config/config.go](./shared/infrastructure/config/config.go)）。运营期动态策略（注册开关、单站点每分钟采集限流、默认数据保留天数）可在控制台 **系统设置** 中实时修改，15 秒内免重启生效。
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `LISTEN_ADDR` | `:8080` | HTTP 服务监听地址 |
+| `DATABASE_URL` | *（必填）* | 主库 PostgreSQL 18 / TimescaleDB 连接串 |
+| `DATABASE_REPLICA_URL` | *（空）* | 可选 PostgreSQL 只读副本连接串，用于分流分析读查询 |
+| `REDIS_URL` | *（空）* | 可选 Redis 连接串（`redis://host:6379/0`），留空自动回落本地内存模式 |
+| `REDIS_KEY_PREFIX` | `umami` | Redis 键名前缀 |
+| `INGEST_WAL_PATH` | `./data/lane1.wal` | 泳道 1 事件缓冲本地环形 WAL 文件路径 |
+| `INGEST_SALT` | *（开发默认值）* | 隐私会话散列高熵盐值，生产环境必须替换 |
+| `FIELD_ENCRYPTION_KEY` | *（开发默认值）* | TOTP 密钥与凭据字段加密主密钥，生产环境必须替换 |
+| `CORS_ALLOWED_ORIGINS` | *（空）* | 逗号分隔的跨域允许源（同域单二进制托管时可留空） |
+| `IP_LOCATION_URL` | `https://v1.tqq.me/v1/ipLocation` | 可选 IP 归属地查询接口；设为 `off` 或 `disabled` 可关闭 |
+| `IP_LOCATION_TIMEOUT_MS` | `1200` | IP 归属地 HTTP 查询超时时间（毫秒，`100`..`10000`） |
+| `UMAMI_COMPAT_API_ENABLED` | `true` | 是否开启只读 `/api/websites/*` Umami 生态兼容接口 |
+| `BOOTSTRAP_ADMIN_USERNAME` | `admin` | 首任管理员用户名（幂等初始化，不覆盖已有账号） |
+| `BOOTSTRAP_ADMIN_PASSWORD` | *（无）* | 首任管理员初始口令 |
+| `BOOTSTRAP_DEMO_SEED` | `false` | 空库初始化时是否写入演示站点与样本事件 |
+| `TQQ_SSO_ENABLED` | `false` | 是否启用 OpenID Connect / OAuth 2.0 单点登录（PKCE `S256` + Back-Channel Logout 1.0） |
+| `TQQ_SSO_DISPLAY_NAME` | `青桔通行证` | 登录页与账号绑定界面展示的 SSO 名称 |
+| `TQQ_SSO_ISSUER` | `https://accounts.tqq.me` | OIDC Issuer 基础地址 |
+| `TQQ_SSO_CLIENT_ID` | *（空）* | OIDC Client ID |
+| `TQQ_SSO_CLIENT_SECRET` | *（空）* | 可选 OIDC Client Secret（公开 PKCE 客户端留空即可） |
+| `TQQ_SSO_REDIRECT_URI` | *（空）* | 固定 OIDC 回调地址，须与上游白名单完全一致 |
+| `TQQ_SSO_SCOPES` | `openid profile email offline_access` | 空格分隔的 OIDC Scope 列表 |
+| `TQQ_SSO_LOCAL_LOGIN_ENABLED` | `true` | 启用 SSO 时是否保留本地账号口令登录 |
+| `TQQ_SSO_AUTO_PROVISION` | `true` | 首次通过 SSO 登录时是否自动创建本地账号 |
+| `TQQ_SSO_ADMIN_EMAILS` | *（空）* | 逗号分隔的已验证邮箱清单，匹配时授予管理员权限 |
+| `TQQ_SSO_ADMIN_SUBJECTS` | *（空）* | 逗号分隔的 OIDC `sub` 清单，匹配时授予管理员权限 |
+
+---
+
+## 从原版 Umami v2 / v3 迁移历史数据
+
+仓库内置独立迁移 CLI（`cmd/migrate-umami`），通过运行时动态探测表与列兼容原版 Umami v2.0 至 v3.5+ 结构演进（涵盖 `session.subdivision1` 与 `session.region`、`website.share_id` 与 v3.5+ `public.share`、`event_data` JSONB 折叠以及 v3 资产 `team`、`link`、`pixel`、`segment`、`board`）。
+
+### 支持的数据源
+
+1. **在线源库（`--source-dsn`）**：支持 PostgreSQL 与 MySQL / MariaDB（兼容 Prisma `mysql://` 连接串与 Go MySQL DSN）。
+2. **离线备份文件（`--source-sql`）**：
+   - `pg_dump` 纯文本 SQL（`COPY` / `INSERT`），支持 `.sql` 与 `.sql.gz`
+   - `pg_dump -Fc` 自定义二进制归档（`PGDMP`），支持裸 `.dump` 及外层 gzip 的 `.sql.gz`（经 `pg_restore` 透明流式解包）
+   - `mysqldump` 多元组 `INSERT` 备份，支持 `.sql` 与 `.sql.gz`
+
+### 本地二进制执行
+
+```bash
+make build-migrate-cli
+
+# 1. 先执行只读干跑预检（不向目标库写入任何数据）
+./bin/umami-migrate \
+  --source-sql "/path/to/umami_backup.sql.gz" \
+  --target-dsn "postgres://umami:password@localhost:5432/umami?sslmode=disable" \
+  --dry-run
+
+# 2. 执行全量迁移（启用断点续传、自动重建精确 Rollup 汇总并按站点对账）
+./bin/umami-migrate \
+  --source-sql "/path/to/umami_backup.sql.gz" \
+  --target-dsn "postgres://umami:password@localhost:5432/umami?sslmode=disable" \
+  --default-tz "Asia/Shanghai" \
+  --merge-users=true \
+  --batch-size 5000 \
+  --checkpoint-file "./data/migrate.checkpoint.json" \
+  --verify=true
+```
+
+直接连接在线 PostgreSQL 或 MySQL 源库迁移时，将 `--source-sql` 替换为 `--source-dsn` 即可：
+
+```bash
+./bin/umami-migrate \
+  --source-dsn "mysql://umami:password@legacy-host:3306/umami" \
+  --target-dsn "postgres://umami:password@localhost:5432/umami?sslmode=disable" \
+  --default-tz "Asia/Shanghai" \
+  --verify=true
+```
+
+### Docker Compose Profile 执行
+
+```bash
+docker compose --profile migrate run --rm migrate \
+  --source-dsn "postgres://umami:password@legacy-host:5432/umami?sslmode=disable" \
+  --target-dsn "postgres://umami:umami_change_me@timescaledb:5432/umami?sslmode=disable" \
+  --default-tz "Asia/Shanghai" \
+  --verify=true
+```
+
+> **口令与重名账号策略**：原版 Umami 使用 `bcrypt` 口令散列，Umami Go 强制采用 `Argon2id`。新迁入的历史用户将写入由 `--temp-password` 派生的临时 Argon2id 口令（未指定时自动生成不可猜随机占位散列），切流后应引导用户重设口令。默认 `--merge-users=true` 下，目标库已存在的重名账号（例如 `admin`）会自动复用目标用户 ID，完整保留其现有口令与单点登录绑定。
+
+---
+
+## 目录结构
+
+```text
+.
+├── api/                    # OpenAPI 接口契约定义
+├── apps/web/               # React 19 + Vite 8 + HeroUI v3 控制台 SPA 与 E2E 冒烟测试
+├── bench/                  # PostgreSQL 18 精确 UV 与负载验证 PoC
+├── cmd/
+│   ├── server/             # 单二进制服务端入口（umami-server）
+│   ├── migrate-umami/      # Umami v2/v3 在线与离线 SQL/PGDMP 迁移 CLI（umami-migrate）
+│   └── fx/                 # 模块总装、HTTP 生命周期与跨座窄口适配器
+├── deploy/postgres/        # TimescaleDB 初始化 SQL
+├── internal/               # 五域（iam、workspace、ingest、analytics、platform）十九座业务模块
+├── packages/tracker/       # 零依赖 script.js 采集脚本（gzip <= 2.2 KB）
+├── shared/                 # 公共配置、数据库事务守卫、缓存、鉴权与错误类型
+└── tests/golden/           # PostgreSQL 18 集成测试与全时区精确 UV 黄金测试
+```

@@ -115,7 +115,11 @@ services:
       timescaledb:
         condition: service_healthy
     environment:
+      SOURCE_DATABASE_URL: "${SOURCE_DATABASE_URL:-}"
+      SOURCE_SQL_FILE: "${SOURCE_SQL_FILE:-}"
       TARGET_DATABASE_URL: "postgres://${POSTGRES_USER:-umami}:${POSTGRES_PASSWORD:-umami_change_me}@timescaledb:5432/${POSTGRES_DB:-umami}?sslmode=disable"
+    volumes:
+      - umami_data:/data
     entrypoint: ["/usr/local/bin/umami-migrate"]
 
 volumes:

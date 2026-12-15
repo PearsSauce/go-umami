@@ -10,6 +10,7 @@ internal/platform/webembed/assets/dist/*
 !internal/platform/webembed/assets/dist/.gitkeep
 internal/platform/webembed/assets/scripts/*.js
 bench/
+doc/
 docs/
 *.log
 .env
