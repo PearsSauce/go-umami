@@ -81,7 +81,11 @@ func BootstrapAdminAndDemo(
 	if err := env.ValidateProductionSafety(); err != nil {
 		return err
 	}
-	slog.Info("runtime environment initialized", "app_env", env.AppEnv)
+	slog.Info("runtime environment initialized",
+		"app_env", env.AppEnv,
+		"trusted_proxy_cidrs", len(env.TrustedProxyCIDRs),
+		"trusted_client_ip_headers", env.TrustedClientIPHeaders,
+	)
 
 	username := strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_USERNAME"))
 	password := os.Getenv("BOOTSTRAP_ADMIN_PASSWORD")

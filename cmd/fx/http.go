@@ -1,7 +1,9 @@
 package fxapp
 
 import (
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 
 	"github.com/labstack/echo/v5"
@@ -65,9 +67,131 @@ func publicIngestCORSMiddleware() echo.MiddlewareFunc {
 	}
 }
 
-// NewEcho 创建符合控制台 2 MiB 全局请求体上限、RequestID 与双访问面隔离 CORS 配置的 Echo v5 实例。
+// parseTrustedProxyPrefixes 将部署期配置的 CIDR 或单 IP 清单解析为 netip.Prefix 集合；非法条目静默跳过。
+func parseTrustedProxyPrefixes(raw []string) []netip.Prefix {
+	prefixes := make([]netip.Prefix, 0, len(raw))
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(trimmed); err == nil {
+			prefixes = append(prefixes, p)
+			continue
+		}
+		if addr, err := netip.ParseAddr(trimmed); err == nil {
+			unmapped := addr.Unmap()
+			prefixes = append(prefixes, netip.PrefixFrom(unmapped, unmapped.BitLen()))
+		}
+	}
+	return prefixes
+}
+
+func isTrustedProxyAddr(addr netip.Addr, prefixes []netip.Prefix) bool {
+	if !addr.IsValid() || len(prefixes) == 0 {
+		return false
+	}
+	unmapped := addr.Unmap()
+	for _, p := range prefixes {
+		if p.Contains(unmapped) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseIPCandidate(raw string) (netip.Addr, bool) {
+	cand := strings.TrimSpace(raw)
+	if cand == "" {
+		return netip.Addr{}, false
+	}
+	if host, _, err := net.SplitHostPort(cand); err == nil {
+		cand = host
+	}
+	cand = strings.Trim(cand, "[]")
+	addr, err := netip.ParseAddr(cand)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return addr.Unmap(), true
+}
+
+// newClientIPExtractor 构造防伪造的客户端真实 IP 提取器：
+// 1. 仅当直连对端（RemoteAddr）命中 TrustedProxyCIDRs 时才采信反代头，公网直连一律返回对端 IP；
+// 2. 命中可信代理后优先读取显式配置的 TrustedClientIPHeaders（如阿里云 ESA 的 True-Client-IP）；
+// 3. 否则自右向左扫描 X-Forwarded-For 取首个非可信代理 IP（防止客户端伪造左侧 XFF 绕过限流），
+//    再回落至 X-Real-IP 与直连对端 IP。
+func newClientIPExtractor(env config.EnvConfig) echo.IPExtractor {
+	var trustedPrefixes []netip.Prefix
+	if !env.TrustedProxyDisabled {
+		cidrs := env.TrustedProxyCIDRs
+		if len(cidrs) == 0 {
+			cidrs = config.DefaultTrustedProxyCIDRs()
+		}
+		trustedPrefixes = parseTrustedProxyPrefixes(cidrs)
+	}
+	priorityHeaders := make([]string, 0, len(env.TrustedClientIPHeaders))
+	for _, h := range env.TrustedClientIPHeaders {
+		if trimmed := strings.TrimSpace(h); trimmed != "" {
+			priorityHeaders = append(priorityHeaders, trimmed)
+		}
+	}
+	return func(req *http.Request) string {
+		if req == nil {
+			return ""
+		}
+		peerAddr, peerOK := parseIPCandidate(req.RemoteAddr)
+		if !peerOK {
+			return strings.TrimSpace(req.RemoteAddr)
+		}
+		if !isTrustedProxyAddr(peerAddr, trustedPrefixes) {
+			return peerAddr.String()
+		}
+
+		for _, headerName := range priorityHeaders {
+			val := strings.TrimSpace(req.Header.Get(headerName))
+			if val == "" {
+				continue
+			}
+			for _, part := range strings.Split(val, ",") {
+				if addr, ok := parseIPCandidate(part); ok {
+					return addr.String()
+				}
+			}
+		}
+
+		if xff := strings.TrimSpace(req.Header.Get("X-Forwarded-For")); xff != "" {
+			parts := strings.Split(xff, ",")
+			var leftmostValid netip.Addr
+			for i := len(parts) - 1; i >= 0; i-- {
+				addr, ok := parseIPCandidate(parts[i])
+				if !ok {
+					continue
+				}
+				leftmostValid = addr
+				if !isTrustedProxyAddr(addr, trustedPrefixes) {
+					return addr.String()
+				}
+			}
+			if leftmostValid.IsValid() {
+				return leftmostValid.String()
+			}
+		}
+
+		if xri := strings.TrimSpace(req.Header.Get("X-Real-IP")); xri != "" {
+			if addr, ok := parseIPCandidate(xri); ok {
+				return addr.String()
+			}
+		}
+
+		return peerAddr.String()
+	}
+}
+
+// NewEcho 创建符合控制台 2 MiB 全局请求体上限、可信代理真实 IP 提取、RequestID 与双访问面隔离 CORS 配置的 Echo v5 实例。
 func NewEcho(env config.EnvConfig) *echo.Echo {
 	e := echo.New()
+	e.IPExtractor = newClientIPExtractor(env)
 	e.Use(middleware.RequestID())
 	e.Use(middleware.Recover())
 	e.Use(middleware.BodyLimit(2 << 20))

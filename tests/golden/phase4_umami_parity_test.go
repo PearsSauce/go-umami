@@ -271,6 +271,7 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 	sendEvent := func(body any, clientIP string) *httptest.ResponseRecorder {
 		raw, _ := json.Marshal(body)
 		req := httptest.NewRequest(http.MethodPost, "/api/send", bytes.NewReader(raw))
+		req.RemoteAddr = "127.0.0.1:12345"
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36")
 		req.Header.Set("X-Forwarded-For", clientIP)

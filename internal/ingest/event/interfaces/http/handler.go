@@ -268,6 +268,16 @@ func (h *Handler) resolveGeo(c *echo.Context, clientIP string) eventdomain.GeoLo
 }
 
 func extractClientIP(c *echo.Context) string {
+	// 生产主链路已通过 cmd/fx/http.go 挂载受信任代理 IPExtractor（支持 True-Client-IP、反伪造 XFF 与 X-Real-IP），
+	// 优先复用统一提取结果；仅在未挂载 IPExtractor 的独立单测 Echo 实例下回落本地头解析。
+	if c.Echo() != nil && c.Echo().IPExtractor != nil {
+		return strings.TrimSpace(c.RealIP())
+	}
+	if tcip := strings.TrimSpace(c.Request().Header.Get("True-Client-IP")); tcip != "" {
+		if addr, err := netip.ParseAddr(tcip); err == nil {
+			return addr.Unmap().String()
+		}
+	}
 	if xff := strings.TrimSpace(c.Request().Header.Get("X-Forwarded-For")); xff != "" {
 		for _, part := range strings.Split(xff, ",") {
 			cand := strings.TrimSpace(part)

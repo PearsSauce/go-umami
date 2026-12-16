@@ -33,6 +33,9 @@ type EnvConfig struct {
 	IngestSalt              string
 	FieldEncryptionKey      string
 	CORSAllowedOrigins      []string
+	TrustedProxyCIDRs       []string
+	TrustedProxyDisabled    bool
+	TrustedClientIPHeaders  []string
 	IPLocationURL           string
 	IPLocationTimeout       time.Duration
 	UmamiCompatAPIEnabled   bool
@@ -193,6 +196,21 @@ func LoadEnv() EnvConfig {
 			}
 		}
 	}
+	trustedProxyCIDRs := DefaultTrustedProxyCIDRs()
+	trustedProxyDisabled := false
+	if rawCIDRs, exists := os.LookupEnv("TRUSTED_PROXY_CIDRS"); exists {
+		trimmed := strings.TrimSpace(rawCIDRs)
+		switch strings.ToLower(trimmed) {
+		case "none", "off", "disabled":
+			trustedProxyCIDRs = nil
+			trustedProxyDisabled = true
+		case "":
+			// 留空保持默认环回与内网/Docker 网桥可信代理集合。
+		default:
+			trustedProxyCIDRs = parseCSVUnique(trimmed, false)
+		}
+	}
+	trustedClientIPHeaders := parseCSVUnique(os.Getenv("TRUSTED_CLIENT_IP_HEADER"), false)
 	ipLocationURL := strings.TrimSpace(os.Getenv("IP_LOCATION_URL"))
 	if _, exists := os.LookupEnv("IP_LOCATION_URL"); !exists {
 		ipLocationURL = "https://v1.tqq.me/v1/ipLocation"
@@ -236,6 +254,9 @@ func LoadEnv() EnvConfig {
 		IngestSalt:              ingestSalt,
 		FieldEncryptionKey:      fieldKey,
 		CORSAllowedOrigins:      origins,
+		TrustedProxyCIDRs:       trustedProxyCIDRs,
+		TrustedProxyDisabled:    trustedProxyDisabled,
+		TrustedClientIPHeaders:  trustedClientIPHeaders,
 		IPLocationURL:           ipLocationURL,
 		IPLocationTimeout:       ipLocationTimeout,
 		UmamiCompatAPIEnabled:   compatAPIEnabled,
@@ -251,5 +272,17 @@ func LoadEnv() EnvConfig {
 		TqqSSOAutoProvision:     ssoAutoProvision,
 		TqqSSOAdminEmails:       parseCSVUnique(os.Getenv("TQQ_SSO_ADMIN_EMAILS"), true),
 		TqqSSOAdminSubjects:     parseCSVUnique(os.Getenv("TQQ_SSO_ADMIN_SUBJECTS"), false),
+	}
+}
+
+// DefaultTrustedProxyCIDRs 返回环回、RFC1918 私有网段（含 Docker 网桥）与 IPv6 ULA 默认可信代理范围。
+func DefaultTrustedProxyCIDRs() []string {
+	return []string{
+		"127.0.0.0/8",
+		"::1/128",
+		"10.0.0.0/8",
+		"172.16.0.0/12",
+		"192.168.0.0/16",
+		"fc00::/7",
 	}
 }

@@ -42,3 +42,23 @@ func TestAppEnvAndProductionSafetyValidation(t *testing.T) {
 		t.Fatalf("expected dev mode fallback secrets to pass, got %v", err)
 	}
 }
+
+func TestTrustedProxyConfigLoading(t *testing.T) {
+	t.Setenv("TRUSTED_PROXY_CIDRS", "")
+	t.Setenv("TRUSTED_CLIENT_IP_HEADER", "True-Client-IP")
+
+	cfg := LoadEnv()
+	if len(cfg.TrustedProxyCIDRs) == 0 {
+		t.Fatal("expected default trusted proxy CIDRs to be populated")
+	}
+	if len(cfg.TrustedClientIPHeaders) != 1 || cfg.TrustedClientIPHeaders[0] != "True-Client-IP" {
+		t.Fatalf("expected True-Client-IP header, got %+v", cfg.TrustedClientIPHeaders)
+	}
+
+	t.Setenv("TRUSTED_PROXY_CIDRS", "none")
+	disabled := LoadEnv()
+	if !disabled.TrustedProxyDisabled || len(disabled.TrustedProxyCIDRs) != 0 {
+		t.Fatalf("expected TRUSTED_PROXY_CIDRS=none to disable proxy trust, got disabled=%v cidrs=%+v",
+			disabled.TrustedProxyDisabled, disabled.TrustedProxyCIDRs)
+	}
+}
