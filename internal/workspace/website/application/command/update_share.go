@@ -18,6 +18,7 @@ type UpdateShareInput struct {
 	UserID    uuid.UUID
 	WebsiteID uuid.UUID
 	Enabled   bool
+	AsAdmin   bool
 }
 
 // UpdateShare 在单条事务内开启（生成随机 share_id）或关闭（清空 share_id）站点公开分享。
@@ -50,7 +51,7 @@ func (uc *UpdateShare) Handle(ctx context.Context, in UpdateShareInput) (website
 		if err != nil {
 			return err
 		}
-		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, uc.teamPerm); err != nil {
+		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, in.AsAdmin, uc.teamPerm); err != nil {
 			return err
 		}
 		prevShareID = cur.ShareID
@@ -82,9 +83,10 @@ func authorizeWebsiteWrite(
 	ctx context.Context,
 	site websitedomain.Website,
 	actorID uuid.UUID,
+	asAdmin bool,
 	teamPerm websitedomain.TeamPermissionReader,
 ) error {
-	if site.UserID == actorID {
+	if asAdmin || site.UserID == actorID {
 		return nil
 	}
 	if site.TeamID == nil {
@@ -94,10 +96,38 @@ func authorizeWebsiteWrite(
 	if err != nil {
 		return err
 	}
-	switch level {
-	case websitedomain.TeamAccessWrite:
+	switch {
+	case level >= websitedomain.TeamAccessWrite:
 		return nil
-	case websitedomain.TeamAccessRead:
+	case level == websitedomain.TeamAccessRead:
+		return websitedomain.ErrWebsiteForbidden
+	default:
+		return websitedomain.ErrWebsiteNotFound
+	}
+}
+
+// authorizeWebsiteManage 校验高危站点动作（删除站点、清空统计数据）：仅站点所有者、团队所有者/管理员或平台管理员可执行。
+func authorizeWebsiteManage(
+	ctx context.Context,
+	site websitedomain.Website,
+	actorID uuid.UUID,
+	asAdmin bool,
+	teamPerm websitedomain.TeamPermissionReader,
+) error {
+	if asAdmin || site.UserID == actorID {
+		return nil
+	}
+	if site.TeamID == nil {
+		return websitedomain.ErrWebsiteNotFound
+	}
+	level, err := teamPerm.CheckTeamAccess(ctx, *site.TeamID, actorID)
+	if err != nil {
+		return err
+	}
+	switch {
+	case level >= websitedomain.TeamAccessManage:
+		return nil
+	case level >= websitedomain.TeamAccessRead:
 		return websitedomain.ErrWebsiteForbidden
 	default:
 		return websitedomain.ErrWebsiteNotFound

@@ -70,6 +70,12 @@ func selfTest() error {
 	if err := validateRoutes(badPerm); err == nil {
 		return fmt.Errorf("expected cross-surface permission mismatch to fail")
 	}
+	badAdminPerm := []routeRecord{
+		{file: "synthetic.go", line: 12, method: "GET", path: "/v1/iam/team/admin/:team_id/members", perm: "me.iam.team.read"},
+	}
+	if err := validateRoutes(badAdminPerm); err == nil {
+		return fmt.Errorf("expected admin route with me permission to fail")
+	}
 	badAuthSurface := []routeRecord{
 		{file: "synthetic.go", line: 20, method: "POST", path: "/v1/iam/authn/me/unlisted-login", authSurface: true},
 	}
@@ -197,10 +203,15 @@ func validateRoutes(routes []routeRecord) error {
 			errs = append(errs, fmt.Sprintf("%s:%d: permission %q not registered in teamdomain.Actions", r.file, r.line, r.perm))
 			continue
 		}
-		if strings.Contains(r.path, "/me") && action.Surface != teamdomain.SurfaceMe {
+		segments := strings.Split(strings.TrimPrefix(r.path, "/"), "/")
+		surfaceSeg := ""
+		if len(segments) >= 4 {
+			surfaceSeg = segments[3]
+		}
+		if surfaceSeg == "me" && action.Surface != teamdomain.SurfaceMe {
 			errs = append(errs, fmt.Sprintf("%s:%d: /me route %q bound to non-me permission %q", r.file, r.line, r.path, r.perm))
 		}
-		if strings.Contains(r.path, "/admin") && action.Surface != teamdomain.SurfaceAdmin {
+		if surfaceSeg == "admin" && action.Surface != teamdomain.SurfaceAdmin {
 			errs = append(errs, fmt.Sprintf("%s:%d: /admin route %q bound to non-admin permission %q", r.file, r.line, r.path, r.perm))
 		}
 		if strings.Contains(r.path, "/login") || strings.Contains(r.path, "/refresh") || strings.Contains(r.path, "/2fa/verify") {

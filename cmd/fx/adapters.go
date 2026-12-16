@@ -372,17 +372,17 @@ func (a *websiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID
 		return overviewdomain.WebsiteScope{}, err
 	}
 	if site.UserID != principalID {
-		if site.TeamID == nil {
-			return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
-		}
-		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-		if mErr != nil {
-			if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-				return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
+		allowed := false
+		if site.TeamID != nil {
+			member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+			if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+				return overviewdomain.WebsiteScope{}, mErr
 			}
-			return overviewdomain.WebsiteScope{}, mErr
+			if mErr == nil && teamdomain.CanReadWebsite(member.Role) {
+				allowed = true
+			}
 		}
-		if !teamdomain.CanReadWebsite(member.Role) {
+		if !allowed && !auth.IsAdminInspect(ctx, principalID) {
 			return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
 		}
 	}
@@ -410,9 +410,11 @@ func (a *teamUserDirectoryAdapter) FindByUsername(ctx context.Context, username 
 		return teamdomain.UserSummary{}, err
 	}
 	return teamdomain.UserSummary{
-		ID:       u.ID,
-		Username: u.Username,
-		Disabled: u.Disabled,
+		ID:          u.ID,
+		Username:    u.Username,
+		DisplayName: u.DisplayName,
+		Email:       u.Email,
+		Disabled:    u.Disabled,
 	}, nil
 }
 
@@ -424,9 +426,11 @@ func (a *teamUserDirectoryAdapter) FindByIDs(ctx context.Context, ids []uuid.UUI
 	out := make(map[uuid.UUID]teamdomain.UserSummary, len(rows))
 	for _, u := range rows {
 		out[u.ID] = teamdomain.UserSummary{
-			ID:       u.ID,
-			Username: u.Username,
-			Disabled: u.Disabled,
+			ID:          u.ID,
+			Username:    u.Username,
+			DisplayName: u.DisplayName,
+			Email:       u.Email,
+			Disabled:    u.Disabled,
 		}
 	}
 	return out, nil
@@ -461,6 +465,9 @@ func (a *websiteTeamPermissionAdapter) CheckTeamAccess(ctx context.Context, team
 		}
 		return websitedomain.TeamAccessNone, err
 	}
+	if teamdomain.CanManageTeam(member.Role) {
+		return websitedomain.TeamAccessManage, nil
+	}
 	if teamdomain.CanWriteWebsite(member.Role) {
 		return websitedomain.TeamAccessWrite, nil
 	}
@@ -468,6 +475,138 @@ func (a *websiteTeamPermissionAdapter) CheckTeamAccess(ctx context.Context, team
 		return websitedomain.TeamAccessRead, nil
 	}
 	return websitedomain.TeamAccessNone, nil
+}
+
+type websiteOwnershipDirectoryAdapter struct {
+	users userdomain.Repository
+	teams teamdomain.Repository
+}
+
+// NewWebsiteOwnershipDirectoryAdapter 将 iam.user 与 iam.team 绑定至 workspace.website 归属目录与过户校验窄口。
+func NewWebsiteOwnershipDirectoryAdapter(users userdomain.Repository, teams teamdomain.Repository) websitedomain.OwnershipDirectoryReader {
+	return &websiteOwnershipDirectoryAdapter{users: users, teams: teams}
+}
+
+func (a *websiteOwnershipDirectoryAdapter) FindUsersByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]websitedomain.OwnerSummary, error) {
+	rows, err := a.users.FindByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]websitedomain.OwnerSummary, len(rows))
+	for _, u := range rows {
+		out[u.ID] = websitedomain.OwnerSummary{
+			ID:          u.ID,
+			Username:    u.Username,
+			DisplayName: u.DisplayName,
+			Email:       u.Email,
+			Role:        u.Role,
+			Disabled:    u.Disabled,
+		}
+	}
+	return out, nil
+}
+
+func (a *websiteOwnershipDirectoryAdapter) FindUserByID(ctx context.Context, id uuid.UUID) (websitedomain.OwnerSummary, error) {
+	u, err := a.users.FindByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, userdomain.ErrUserNotFound) {
+			return websitedomain.OwnerSummary{}, websitedomain.ErrInvalidTargetUser
+		}
+		return websitedomain.OwnerSummary{}, err
+	}
+	return websitedomain.OwnerSummary{
+		ID:          u.ID,
+		Username:    u.Username,
+		DisplayName: u.DisplayName,
+		Email:       u.Email,
+		Role:        u.Role,
+		Disabled:    u.Disabled,
+	}, nil
+}
+
+func (a *websiteOwnershipDirectoryAdapter) FindTeamsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]websitedomain.TeamSummary, error) {
+	rows, err := a.teams.ListTeamsByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]websitedomain.TeamSummary, len(rows))
+	for _, t := range rows {
+		out[t.ID] = websitedomain.TeamSummary{
+			ID:   t.ID,
+			Name: t.Name,
+		}
+	}
+	return out, nil
+}
+
+func (a *websiteOwnershipDirectoryAdapter) TeamExists(ctx context.Context, teamID uuid.UUID) (bool, error) {
+	_, err := a.teams.FindTeamByID(ctx, teamID)
+	if err != nil {
+		if errors.Is(err, teamdomain.ErrTeamNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+type teamWebsitePortAdapter struct {
+	sites websitedomain.Repository
+	users userdomain.Repository
+}
+
+// NewTeamWebsitePortAdapter 将 workspace.website 绑定至 iam.team 托管站点统计、列表与解散解绑窄口。
+func NewTeamWebsitePortAdapter(sites websitedomain.Repository, users userdomain.Repository) teamdomain.TeamWebsitePort {
+	return &teamWebsitePortAdapter{sites: sites, users: users}
+}
+
+func (a *teamWebsitePortAdapter) CountByTeamIDs(ctx context.Context, teamIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
+	return a.sites.CountByTeamIDs(ctx, teamIDs)
+}
+
+func (a *teamWebsitePortAdapter) ListByTeam(ctx context.Context, teamID uuid.UUID) ([]teamdomain.TeamWebsiteItem, error) {
+	sites, err := a.sites.ListByTeam(ctx, teamID)
+	if err != nil {
+		return nil, err
+	}
+	if len(sites) == 0 {
+		return []teamdomain.TeamWebsiteItem{}, nil
+	}
+	userIDs := make([]uuid.UUID, 0, len(sites))
+	seen := make(map[uuid.UUID]struct{}, len(sites))
+	for _, s := range sites {
+		if _, ok := seen[s.UserID]; !ok {
+			seen[s.UserID] = struct{}{}
+			userIDs = append(userIDs, s.UserID)
+		}
+	}
+	usersRows, err := a.users.FindByIDs(ctx, userIDs)
+	if err != nil {
+		return nil, err
+	}
+	usersMap := make(map[uuid.UUID]userdomain.User, len(usersRows))
+	for _, u := range usersRows {
+		usersMap[u.ID] = u
+	}
+	out := make([]teamdomain.TeamWebsiteItem, 0, len(sites))
+	for _, s := range sites {
+		u := usersMap[s.UserID]
+		out = append(out, teamdomain.TeamWebsiteItem{
+			ID:               s.ID,
+			Name:             s.Name,
+			Domain:           s.Domain,
+			UserID:           s.UserID,
+			OwnerUsername:    u.Username,
+			OwnerDisplayName: u.DisplayName,
+			ShareID:          s.ShareID,
+			CreatedAt:        s.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (a *teamWebsitePortAdapter) DetachTeam(ctx context.Context, teamID uuid.UUID, updatedAt time.Time) (int64, error) {
+	return a.sites.DetachTeam(ctx, teamID, updatedAt)
 }
 
 type shareSiteAccessAdapter struct {
@@ -562,17 +701,17 @@ func (a *reportWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, princ
 		return reportdomain.WebsiteScope{}, err
 	}
 	if site.UserID != principalID {
-		if site.TeamID == nil {
-			return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
-		}
-		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-		if mErr != nil {
-			if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-				return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
+		allowed := false
+		if site.TeamID != nil {
+			member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+			if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+				return reportdomain.WebsiteScope{}, mErr
 			}
-			return reportdomain.WebsiteScope{}, mErr
+			if mErr == nil && teamdomain.CanReadWebsite(member.Role) {
+				allowed = true
+			}
 		}
-		if !teamdomain.CanReadWebsite(member.Role) {
+		if !allowed && !auth.IsAdminInspect(ctx, principalID) {
 			return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
 		}
 	}
@@ -626,20 +765,21 @@ func (a *segmentWebsitePermissionAdapter) CheckWebsiteAccess(ctx context.Context
 	if site.UserID == principalID {
 		return segmentdomain.AccessWrite, nil
 	}
-	if site.TeamID == nil {
-		return segmentdomain.AccessNone, nil
-	}
-	member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-	if mErr != nil {
-		if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-			return segmentdomain.AccessNone, nil
+	if site.TeamID != nil {
+		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+		if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+			return segmentdomain.AccessNone, mErr
 		}
-		return segmentdomain.AccessNone, mErr
+		if mErr == nil {
+			if teamdomain.CanWriteWebsite(member.Role) {
+				return segmentdomain.AccessWrite, nil
+			}
+			if teamdomain.CanReadWebsite(member.Role) {
+				return segmentdomain.AccessRead, nil
+			}
+		}
 	}
-	if teamdomain.CanWriteWebsite(member.Role) {
-		return segmentdomain.AccessWrite, nil
-	}
-	if teamdomain.CanReadWebsite(member.Role) {
+	if auth.IsAdminInspect(ctx, principalID) {
 		return segmentdomain.AccessRead, nil
 	}
 	return segmentdomain.AccessNone, nil
@@ -666,20 +806,21 @@ func (a *linkWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context,
 	if site.UserID == principalID {
 		return linkdomain.AccessWrite, nil
 	}
-	if site.TeamID == nil {
-		return linkdomain.AccessNone, nil
-	}
-	member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-	if mErr != nil {
-		if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-			return linkdomain.AccessNone, nil
+	if site.TeamID != nil {
+		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+		if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+			return linkdomain.AccessNone, mErr
 		}
-		return linkdomain.AccessNone, mErr
+		if mErr == nil {
+			if teamdomain.CanWriteWebsite(member.Role) {
+				return linkdomain.AccessWrite, nil
+			}
+			if teamdomain.CanReadWebsite(member.Role) {
+				return linkdomain.AccessRead, nil
+			}
+		}
 	}
-	if teamdomain.CanWriteWebsite(member.Role) {
-		return linkdomain.AccessWrite, nil
-	}
-	if teamdomain.CanReadWebsite(member.Role) {
+	if auth.IsAdminInspect(ctx, principalID) {
 		return linkdomain.AccessRead, nil
 	}
 	return linkdomain.AccessNone, nil
@@ -706,20 +847,21 @@ func (a *boardWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context
 	if site.UserID == principalID {
 		return boarddomain.AccessWrite, nil
 	}
-	if site.TeamID == nil {
-		return boarddomain.AccessNone, nil
-	}
-	member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-	if mErr != nil {
-		if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-			return boarddomain.AccessNone, nil
+	if site.TeamID != nil {
+		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+		if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+			return boarddomain.AccessNone, mErr
 		}
-		return boarddomain.AccessNone, mErr
+		if mErr == nil {
+			if teamdomain.CanWriteWebsite(member.Role) {
+				return boarddomain.AccessWrite, nil
+			}
+			if teamdomain.CanReadWebsite(member.Role) {
+				return boarddomain.AccessRead, nil
+			}
+		}
 	}
-	if teamdomain.CanWriteWebsite(member.Role) {
-		return boarddomain.AccessWrite, nil
-	}
-	if teamdomain.CanReadWebsite(member.Role) {
+	if auth.IsAdminInspect(ctx, principalID) {
 		return boarddomain.AccessRead, nil
 	}
 	return boarddomain.AccessNone, nil
@@ -778,21 +920,22 @@ func (a *experienceWebsiteAccessAdapter) authorize(ctx context.Context, principa
 		return expdomain.WebsiteScope{}, err
 	}
 	if site.UserID != principalID {
-		if site.TeamID == nil {
-			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
-		}
-		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-		if mErr != nil {
-			if errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-				return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
+		allowed := false
+		if site.TeamID != nil {
+			member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
+			if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
+				return expdomain.WebsiteScope{}, mErr
 			}
-			return expdomain.WebsiteScope{}, mErr
-		}
-		if requireWrite {
-			if !teamdomain.CanWriteWebsite(member.Role) {
-				return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
+			if mErr == nil {
+				if requireWrite {
+					allowed = teamdomain.CanWriteWebsite(member.Role)
+				} else {
+					allowed = teamdomain.CanReadWebsite(member.Role)
+				}
 			}
-		} else if !teamdomain.CanReadWebsite(member.Role) {
+		}
+		// 边界 2A：非成员平台管理员对他人站点错误监控与性能指标仅放行只读巡检，不代改错误状态。
+		if !allowed && (requireWrite || !auth.IsAdminInspect(ctx, principalID)) {
 			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
 		}
 	}

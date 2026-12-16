@@ -1,5 +1,5 @@
 import { Card, EmptyState, Toast, toast } from "@heroui/react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   broadcastAuthLogout,
@@ -8,6 +8,7 @@ import {
   fetchMyProfile,
   fetchPublicSiteSettings,
   getActiveAccessToken,
+  listAdminWebsites,
   listWebsites,
   type LoginResponse,
   logoutSession,
@@ -215,6 +216,9 @@ export function App() {
   const [bootstrapping, setBootstrapping] = useState<boolean>(() => !shareSlug && !loadStoredSession());
   const [route, setRoute] = useState<AppRoute>(() => parseRouteFromPath(window.location.pathname));
   const [websites, setWebsites] = useState<WebsiteItem[]>([]);
+  const [adminWebsites, setAdminWebsites] = useState<WebsiteItem[]>([]);
+  const [adminWebsitesTotal, setAdminWebsitesTotal] = useState<number>(0);
+  const [websitesLoaded, setWebsitesLoaded] = useState<boolean>(false);
   const [activeSiteId, setActiveSiteId] = useState<string>("");
   const [datePreset, setDatePreset] = useState<DateRangePreset>("7d");
   const [customDateRange, setCustomDateRange] = useState<CustomDateRange | null>(null);
@@ -296,6 +300,9 @@ export function App() {
     setActiveAccessToken(null);
     setSession(null);
     setWebsites([]);
+    setAdminWebsites([]);
+    setAdminWebsitesTotal(0);
+    setWebsitesLoaded(false);
     setActiveSiteId("");
     try {
       window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
@@ -399,12 +406,30 @@ export function App() {
         saveStoredSession(nextSession);
       }
       setWebsites(res.items);
-      if (res.items.length > 0) {
+      let pool = res.items;
+      if (profile.role === "admin") {
+        try {
+          const adminRes = await listAdminWebsites(latestToken, 200, 0);
+          setAdminWebsites(adminRes.items);
+          setAdminWebsitesTotal(adminRes.total);
+          if (adminRes.items.length > 0) {
+            pool = adminRes.items;
+          }
+        } catch {
+          setAdminWebsites([]);
+          setAdminWebsitesTotal(0);
+        }
+      } else {
+        setAdminWebsites([]);
+        setAdminWebsitesTotal(0);
+      }
+      setWebsitesLoaded(true);
+      if (pool.length > 0) {
         setActiveSiteId((prev) => {
-          if (prev && res.items.some((w) => w.ID === prev)) return prev;
-          return res.items[0].ID;
+          if (prev && pool.some((w) => w.ID === prev)) return prev;
+          return pool[0].ID;
         });
-        setTimezone((prev) => prev || res.items[0].ReportTimezone || "Asia/Shanghai");
+        setTimezone((prev) => prev || pool[0].ReportTimezone || "Asia/Shanghai");
       }
     } catch (err) {
       if (
@@ -421,6 +446,16 @@ export function App() {
     if (!active?.token) return;
     const res = await listWebsites(active.token);
     setWebsites(res.items);
+    if (active.role === "admin") {
+      try {
+        const adminRes = await listAdminWebsites(active.token, 200, 0);
+        setAdminWebsites(adminRes.items);
+        setAdminWebsitesTotal(adminRes.total);
+      } catch {
+        // 保留上次全站缓存。
+      }
+    }
+    setWebsitesLoaded(true);
   }, []);
 
   const sessionPrincipalKey = session ? `${session.principalId}:${Boolean(session.token)}` : "";
@@ -445,12 +480,13 @@ export function App() {
     if (route.section === "websites" && route.websiteId) {
       const tab = route.websiteTab ?? "overview";
       const tabTitle = WEBSITE_TAB_TITLES[tab] ?? "站点概览";
-      const matchedSite = websites.find((w) => w.ID === route.websiteId);
+      const matchedSite =
+        websites.find((w) => w.ID === route.websiteId) ?? adminWebsites.find((w) => w.ID === route.websiteId);
       document.title = matchedSite ? `${tabTitle} · ${matchedSite.Name} - ${brandName}` : `${tabTitle} - ${brandName}`;
       return;
     }
     document.title = `${SECTION_TITLES[route.section] ?? "控制台"} - ${brandName}`;
-  }, [shareSlug, bootstrapping, session, route, websites, siteSettings.site_name]);
+  }, [shareSlug, bootstrapping, session, route, websites, adminWebsites, siteSettings.site_name]);
 
   const handleLoginSuccess = (username: string, res: LoginResponse) => {
     const stored: StoredSession = {
@@ -526,17 +562,26 @@ export function App() {
       );
     }
 
+    const allKnownWebsites =
+      session.role === "admin" && adminWebsites.length > 0 ? adminWebsites : websites;
+    const myWebsiteIdSet = new Set(websites.map((w) => w.ID));
+
     const currentWebsite =
-      (route.websiteId ? websites.find((w) => w.ID === route.websiteId) : undefined) ??
-      websites.find((w) => w.ID === activeSiteId) ??
-      websites[0] ??
+      (route.websiteId ? allKnownWebsites.find((w) => w.ID === route.websiteId) : undefined) ??
+      allKnownWebsites.find((w) => w.ID === activeSiteId) ??
+      allKnownWebsites[0] ??
       null;
+
+    const patchWebsiteInState = (updated: WebsiteItem) => {
+      setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? { ...w, ...updated } : w)));
+      setAdminWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? { ...w, ...updated } : w)));
+    };
 
     const renderMainContent = () => {
       if (route.section === "websites" && route.websiteId) {
-        const site = websites.find((w) => w.ID === route.websiteId);
+        const site = allKnownWebsites.find((w) => w.ID === route.websiteId);
         if (!site) {
-          if (websites.length === 0) {
+          if (!websitesLoaded) {
             return <PageViewSkeleton />;
           }
           return (
@@ -549,12 +594,43 @@ export function App() {
             </Card>
           );
         }
+        const isForeignSite = session.role === "admin" && !myWebsiteIdSet.has(site.ID);
+        const ownerDisplay = site.owner_display_name || site.owner_username || site.UserID?.slice(0, 8) || "未知用户";
+        const inspectBanner = isForeignSite ? (
+          <div
+            role="status"
+            className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/25 bg-accent-soft/60 px-4 py-2.5 text-xs text-foreground"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-md bg-accent/15 px-2 py-0.5 font-semibold text-accent">管理员巡检视图</span>
+              <span>
+                归属用户：<strong>{ownerDisplay}</strong>
+                {site.owner_email ? <span className="text-muted"> ({site.owner_email})</span> : null}
+                {site.team_name ? <span className="text-muted"> · 所属团队「{site.team_name}」</span> : null}
+              </span>
+            </div>
+            <span className="text-[11px] text-muted">
+              分析报表与辅助配置为只读巡检，站点设置与过户经管理面执行并记录审计
+            </span>
+          </div>
+        ) : null;
+
         const tab = route.websiteTab ?? "overview";
+        const wrapSiteView = (node: ReactNode) =>
+          inspectBanner ? (
+            <div>
+              {inspectBanner}
+              {node}
+            </div>
+          ) : (
+            node
+          );
+
         switch (tab) {
           case "realtime":
-            return <RealtimePage token={session.token} website={site} />;
+            return wrapSiteView(<RealtimePage token={session.token} website={site} />);
           case "sessions":
-            return (
+            return wrapSiteView(
               <SessionsPage
                 token={session.token}
                 website={site}
@@ -563,10 +639,10 @@ export function App() {
                 customDateRange={customDateRange}
                 onCustomDateRangeChange={setCustomDateRange}
                 timezone={timezone}
-              />
+              />,
             );
           case "events":
-            return (
+            return wrapSiteView(
               <EventsPage
                 token={session.token}
                 website={site}
@@ -575,10 +651,10 @@ export function App() {
                 customDateRange={customDateRange}
                 onCustomDateRangeChange={setCustomDateRange}
                 timezone={timezone}
-              />
+              />,
             );
           case "reports":
-            return (
+            return wrapSiteView(
               <ReportWorkbench
                 token={session.token}
                 websiteId={site.ID}
@@ -590,42 +666,45 @@ export function App() {
                 startAt={windowBounds.startAt}
                 endAt={windowBounds.endAt}
                 timezone={timezone}
-              />
+              />,
             );
           case "segments":
-            return <SegmentAnnotationManager token={session.token} websiteId={site.ID} websiteName={site.Name} />;
+            return wrapSiteView(
+              <SegmentAnnotationManager token={session.token} websiteId={site.ID} websiteName={site.Name} />,
+            );
           case "experience":
-            return (
+            return wrapSiteView(
               <ExperienceWorkbench
                 token={session.token}
                 websiteId={site.ID}
                 websiteName={site.Name}
                 demoMode={siteSettings.demo_mode}
                 siteUrl={siteSettings.site_url}
-              />
+              />,
             );
           case "settings":
-            return (
+            return wrapSiteView(
               <WebsiteSettingsPage
                 token={session.token}
                 userRole={session.role}
                 website={site}
                 siteUrl={siteSettings.site_url}
-                onWebsiteUpdated={(updated) =>
-                  setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)))
-                }
+                isAdminManaged={isForeignSite}
+                onWebsiteUpdated={patchWebsiteInState}
+                onWebsitesChanged={refreshWebsitesOnly}
                 onWebsiteDeleted={(deletedId) => {
-                  setWebsites((prev) => {
+                  setWebsites((prev) => prev.filter((w) => w.ID !== deletedId));
+                  setAdminWebsites((prev) => {
                     const remaining = prev.filter((w) => w.ID !== deletedId);
                     setActiveSiteId((cur) => (cur === deletedId ? (remaining[0]?.ID ?? "") : cur));
                     return remaining;
                   });
                   navigate({ section: "websites" });
                 }}
-              />
+              />,
             );
           default:
-            return (
+            return wrapSiteView(
               <WebsiteOverviewPage
                 token={session.token}
                 website={site}
@@ -638,7 +717,7 @@ export function App() {
                 onOpenSettings={() =>
                   navigate({ section: "websites", websiteId: site.ID, websiteTab: "settings" })
                 }
-              />
+              />,
             );
         }
       }
@@ -649,7 +728,7 @@ export function App() {
             <LinkPixelManager
               token={session.token}
               mode="link"
-              websites={websites}
+              websites={allKnownWebsites}
               selectedWebsiteId={currentWebsite?.ID ?? ""}
               onSelectWebsite={setActiveSiteId}
             />
@@ -659,7 +738,7 @@ export function App() {
             <LinkPixelManager
               token={session.token}
               mode="pixel"
-              websites={websites}
+              websites={allKnownWebsites}
               selectedWebsiteId={currentWebsite?.ID ?? ""}
               onSelectWebsite={setActiveSiteId}
             />
@@ -668,7 +747,7 @@ export function App() {
           return (
             <BoardBuilder
               token={session.token}
-              websites={websites}
+              websites={allKnownWebsites}
               selectedWebsiteId={currentWebsite?.ID ?? ""}
               onSelectWebsite={setActiveSiteId}
               datePreset={datePreset}
@@ -686,8 +765,10 @@ export function App() {
             <TeamWorkspace
               token={session.token}
               currentUserId={session.principalId}
+              currentUserRole={session.role}
               websites={websites}
               onWebsitesChanged={refreshWebsitesOnly}
+              onOpenWebsite={(websiteId) => navigate({ section: "websites", websiteId, websiteTab: "overview" })}
             />
           );
         case "users":
@@ -713,13 +794,14 @@ export function App() {
             <WebsitesPage
               token={session.token}
               userRole={session.role}
+              currentUserId={session.principalId}
               websites={websites}
+              adminWebsites={adminWebsites}
+              adminWebsitesTotal={adminWebsitesTotal}
               defaultTimezone={siteSettings.default_timezone}
               siteUrl={siteSettings.site_url}
               onRefresh={refreshWebsitesOnly}
-              onWebsiteUpdated={(updated) =>
-                setWebsites((prev) => prev.map((w) => (w.ID === updated.ID ? updated : w)))
-              }
+              onWebsiteUpdated={patchWebsiteInState}
               onOpenWebsite={(websiteId, tab = "overview") =>
                 navigate({ section: "websites", websiteId, websiteTab: tab })
               }
@@ -732,7 +814,7 @@ export function App() {
       <Suspense fallback={<PageFallback />}>
         <AppShell
           route={route}
-          websites={websites}
+          websites={allKnownWebsites}
           username={session.username}
           displayName={session.displayName}
           avatarUrl={session.avatarUrl}

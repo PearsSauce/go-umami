@@ -1,1 +1,0 @@
-import{Fr as e,Qi as t,Wr as n,Zi as r,da as i,la as a,ma as o}from"./index-sswSdNVZ.js";var s=o(i(),1),c=s.forwardRef(({children:i,...o},c)=>{c=r(c);let{pressProps:l}=e({...o,ref:c}),{focusableProps:u}=n(o,c),d=s.Children.only(i);(0,s.useEffect)(()=>{},[c,o.isDisabled]);let f=d.props.ref;return s.cloneElement(d,{...t(l,u,d.props),ref:a(f,c)})});export{c as t};

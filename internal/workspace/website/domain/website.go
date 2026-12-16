@@ -9,26 +9,32 @@ import (
 )
 
 var (
-	ErrWebsiteNotFound  = errors.New("website: not found")
-	ErrWebsiteForbidden = errors.New("website: forbidden")
-	ErrInvalidName      = errors.New("website: invalid name")
-	ErrInvalidDomain    = errors.New("website: invalid domain")
-	ErrInvalidTimezone  = errors.New("website: invalid report_timezone")
+	ErrWebsiteNotFound   = errors.New("website: not found")
+	ErrWebsiteForbidden  = errors.New("website: forbidden")
+	ErrInvalidName       = errors.New("website: invalid name")
+	ErrInvalidDomain     = errors.New("website: invalid domain")
+	ErrInvalidTimezone   = errors.New("website: invalid report_timezone")
+	ErrInvalidTargetUser = errors.New("website: target user not found or disabled")
+	ErrInvalidTargetTeam = errors.New("website: target team not found")
 )
 
 // Website 为被分析站点聚合根。
 // ReportTimezone 决定站点主报表日/月精确 UV 位图的自然日边界（含夏令时切分）。
 type Website struct {
-	ID             uuid.UUID
-	UserID         uuid.UUID
-	TeamID         *uuid.UUID
-	Name           string
-	Domain         string
-	ShareID        string
-	ReportTimezone string
-	ResetAt        *time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
+	ID               uuid.UUID
+	UserID           uuid.UUID
+	TeamID           *uuid.UUID
+	Name             string
+	Domain           string
+	ShareID          string
+	ReportTimezone   string
+	ResetAt          *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	OwnerUsername    string `json:"owner_username,omitempty"`
+	OwnerDisplayName string `json:"owner_display_name,omitempty"`
+	OwnerEmail       string `json:"owner_email,omitempty"`
+	TeamName         string `json:"team_name,omitempty"`
 }
 
 // ValidateFields 在领域层执行站点名称、域名与主报表时区的纯判据校验（通则 §2.1）。

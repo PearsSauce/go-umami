@@ -19,6 +19,7 @@ type UpdateWebsiteInput struct {
 	Name           *string
 	Domain         *string
 	ReportTimezone *string
+	AsAdmin        bool
 }
 
 // UpdateWebsite 在单条事务内校验写权限与领域判据并更新站点基础配置（规范 §4.3）。
@@ -50,7 +51,7 @@ func (uc *UpdateWebsite) Handle(ctx context.Context, in UpdateWebsiteInput) (web
 		if err != nil {
 			return err
 		}
-		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, uc.teamPerm); err != nil {
+		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, in.AsAdmin, uc.teamPerm); err != nil {
 			return err
 		}
 		nextName := cur.Name
@@ -85,6 +86,7 @@ func (uc *UpdateWebsite) Handle(ctx context.Context, in UpdateWebsiteInput) (web
 type DeleteWebsiteInput struct {
 	UserID    uuid.UUID
 	WebsiteID uuid.UUID
+	AsAdmin   bool
 }
 
 // DeleteWebsite 在单条事务内校验写权限并软删除站点，同时即时清空公开分享标识。
@@ -116,7 +118,7 @@ func (uc *DeleteWebsite) Handle(ctx context.Context, in DeleteWebsiteInput) erro
 		if err != nil {
 			return err
 		}
-		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, uc.teamPerm); err != nil {
+		if err := authorizeWebsiteManage(txCtx, cur, in.UserID, in.AsAdmin, uc.teamPerm); err != nil {
 			return err
 		}
 		prevShareID = cur.ShareID
@@ -134,6 +136,7 @@ func (uc *DeleteWebsite) Handle(ctx context.Context, in DeleteWebsiteInput) erro
 type ResetWebsiteInput struct {
 	UserID    uuid.UUID
 	WebsiteID uuid.UUID
+	AsAdmin   bool
 }
 
 // ResetWebsite 在事务内清空全部统计与遥测表并写入 reset_at，在事务提交后于事务外失效共享缓存（规范 §4.3）。
@@ -173,7 +176,7 @@ func (uc *ResetWebsite) Handle(ctx context.Context, in ResetWebsiteInput) (websi
 		if err != nil {
 			return err
 		}
-		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, uc.teamPerm); err != nil {
+		if err := authorizeWebsiteManage(txCtx, cur, in.UserID, in.AsAdmin, uc.teamPerm); err != nil {
 			return err
 		}
 		if uc.purger != nil {

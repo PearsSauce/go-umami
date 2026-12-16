@@ -105,6 +105,56 @@ func (r *TeamRepo) ListTeamsByUser(ctx context.Context, userID uuid.UUID) ([]tea
 	return out, nil
 }
 
+func (r *TeamRepo) ListAllTeams(ctx context.Context, limit, offset int32) ([]teamdomain.Team, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListAllTeams(ctx, db.ListAllTeamsParams{
+		Limit:  limit,
+		Offset: offset,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list all teams: %w", err)
+	}
+	out := make([]teamdomain.Team, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainTeam(row))
+	}
+	return out, nil
+}
+
+func (r *TeamRepo) CountAllTeams(ctx context.Context) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	total, err := q.CountAllTeams(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count all teams: %w", err)
+	}
+	return total, nil
+}
+
+func (r *TeamRepo) ListTeamsByIDs(ctx context.Context, teamIDs []uuid.UUID) ([]teamdomain.Team, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(teamIDs) == 0 {
+		return []teamdomain.Team{}, nil
+	}
+	rows, err := q.ListTeamsByIDs(ctx, teamIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list teams by ids: %w", err)
+	}
+	out := make([]teamdomain.Team, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainTeam(row))
+	}
+	return out, nil
+}
+
 func (r *TeamRepo) UpdateAccessCode(ctx context.Context, teamID uuid.UUID, accessCode string, updatedAt time.Time) (teamdomain.Team, error) {
 	q, err := inTx(ctx)
 	if err != nil {
@@ -182,6 +232,25 @@ func (r *TeamRepo) ListMembers(ctx context.Context, teamID uuid.UUID) ([]teamdom
 	rows, err := q.ListTeamMembers(ctx, teamID)
 	if err != nil {
 		return nil, fmt.Errorf("list team members: %w", err)
+	}
+	out := make([]teamdomain.TeamMember, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, toDomainMember(row))
+	}
+	return out, nil
+}
+
+func (r *TeamRepo) ListMembersByTeamIDs(ctx context.Context, teamIDs []uuid.UUID) ([]teamdomain.TeamMember, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(teamIDs) == 0 {
+		return []teamdomain.TeamMember{}, nil
+	}
+	rows, err := q.ListMembersByTeamIDs(ctx, teamIDs)
+	if err != nil {
+		return nil, fmt.Errorf("list members by team ids: %w", err)
 	}
 	out := make([]teamdomain.TeamMember, 0, len(rows))
 	for _, row := range rows {

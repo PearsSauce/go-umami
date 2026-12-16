@@ -61,14 +61,43 @@ type TeamMembershipView struct {
 	CreatedAt  time.Time `json:"created_at"`
 }
 
-// TeamMemberDetail 表示团队成员清单项（由 iam.user 窄口补充用户名）。
+// TeamAdminView 描述平台管理面全站团队台账项，含所有者、成员数、托管站点数及管理员加入标记。
+type TeamAdminView struct {
+	ID               uuid.UUID `json:"id"`
+	Name             string    `json:"name"`
+	AccessCode       string    `json:"access_code"`
+	OwnerUserID      uuid.UUID `json:"owner_user_id,omitempty"`
+	OwnerUsername    string    `json:"owner_username,omitempty"`
+	OwnerDisplayName string    `json:"owner_display_name,omitempty"`
+	MemberCount      int64     `json:"member_count"`
+	WebsiteCount     int64     `json:"website_count"`
+	MyRole           Role      `json:"my_role,omitempty"`
+	IsMember         bool      `json:"is_member"`
+	CreatedAt        time.Time `json:"created_at"`
+}
+
+// TeamMemberDetail 表示团队成员清单项（由 iam.user 窄口补充用户名、展示名及管理面邮箱）。
 type TeamMemberDetail struct {
-	ID        uuid.UUID `json:"id"`
-	TeamID    uuid.UUID `json:"team_id"`
-	UserID    uuid.UUID `json:"user_id"`
-	Username  string    `json:"username"`
-	Role      Role      `json:"role"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          uuid.UUID `json:"id"`
+	TeamID      uuid.UUID `json:"team_id"`
+	UserID      uuid.UUID `json:"user_id"`
+	Username    string    `json:"username"`
+	DisplayName string    `json:"display_name,omitempty"`
+	Email       string    `json:"email,omitempty"`
+	Role        Role      `json:"role"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// TeamWebsiteItem 描述团队下托管的站点摘要，用于团队详情与平台治理巡检展示。
+type TeamWebsiteItem struct {
+	ID               uuid.UUID `json:"id"`
+	Name             string    `json:"name"`
+	Domain           string    `json:"domain"`
+	UserID           uuid.UUID `json:"user_id"`
+	OwnerUsername    string    `json:"owner_username,omitempty"`
+	OwnerDisplayName string    `json:"owner_display_name,omitempty"`
+	ShareID          string    `json:"share_id,omitempty"`
+	CreatedAt        time.Time `json:"created_at"`
 }
 
 // NewTeam 执行纯领域规则校验并构造团队实体；时间点由调用方显式传入（通则 §2.1）。

@@ -59,6 +59,51 @@ func (q *Queries) AssignWebsiteTeam(ctx context.Context, arg AssignWebsiteTeamPa
 	return i, err
 }
 
+const countAllWebsites = `-- name: CountAllWebsites :one
+SELECT COUNT(*)::bigint
+FROM workspace_websites
+WHERE deleted_at IS NULL
+`
+
+func (q *Queries) CountAllWebsites(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countAllWebsites)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countWebsitesByTeamIDs = `-- name: CountWebsitesByTeamIDs :many
+SELECT team_id, COUNT(*)::bigint AS site_count
+FROM workspace_websites
+WHERE team_id = ANY($1::uuid[]) AND deleted_at IS NULL
+GROUP BY team_id
+`
+
+type CountWebsitesByTeamIDsRow struct {
+	TeamID    pgtype.UUID `json:"team_id"`
+	SiteCount int64       `json:"site_count"`
+}
+
+func (q *Queries) CountWebsitesByTeamIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]CountWebsitesByTeamIDsRow, error) {
+	rows, err := q.db.Query(ctx, countWebsitesByTeamIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []CountWebsitesByTeamIDsRow{}
+	for rows.Next() {
+		var i CountWebsitesByTeamIDsRow
+		if err := rows.Scan(&i.TeamID, &i.SiteCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createWebsite = `-- name: CreateWebsite :exec
 INSERT INTO workspace_websites (
     id, user_id, team_id, name, domain, share_id, report_timezone, created_at, updated_at
@@ -92,6 +137,27 @@ func (q *Queries) CreateWebsite(ctx context.Context, arg CreateWebsiteParams) er
 		arg.UpdatedAt,
 	)
 	return err
+}
+
+const detachTeamWebsites = `-- name: DetachTeamWebsites :execrows
+UPDATE workspace_websites
+SET team_id = NULL,
+    updated_at = $2
+WHERE team_id = $1
+  AND deleted_at IS NULL
+`
+
+type DetachTeamWebsitesParams struct {
+	TeamID    pgtype.UUID `json:"team_id"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+func (q *Queries) DetachTeamWebsites(ctx context.Context, arg DetachTeamWebsitesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, detachTeamWebsites, arg.TeamID, arg.UpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const getWebsiteByID = `-- name: GetWebsiteByID :one
@@ -170,6 +236,64 @@ func (q *Queries) GetWebsiteByShareID(ctx context.Context, shareID pgtype.Text) 
 	return i, err
 }
 
+const listAllWebsites = `-- name: ListAllWebsites :many
+SELECT
+    id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
+FROM workspace_websites
+WHERE deleted_at IS NULL
+ORDER BY created_at DESC
+LIMIT $1 OFFSET $2
+`
+
+type ListAllWebsitesParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+type ListAllWebsitesRow struct {
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) ListAllWebsites(ctx context.Context, arg ListAllWebsitesParams) ([]ListAllWebsitesRow, error) {
+	rows, err := q.db.Query(ctx, listAllWebsites, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListAllWebsitesRow{}
+	for rows.Next() {
+		var i ListAllWebsitesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.TeamID,
+			&i.Name,
+			&i.Domain,
+			&i.ShareID,
+			&i.ReportTimezone,
+			&i.ResetAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listVisibleWebsites = `-- name: ListVisibleWebsites :many
 SELECT
     id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
@@ -214,6 +338,58 @@ func (q *Queries) ListVisibleWebsites(ctx context.Context, arg ListVisibleWebsit
 	items := []ListVisibleWebsitesRow{}
 	for rows.Next() {
 		var i ListVisibleWebsitesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.UserID,
+			&i.TeamID,
+			&i.Name,
+			&i.Domain,
+			&i.ShareID,
+			&i.ReportTimezone,
+			&i.ResetAt,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWebsitesByTeam = `-- name: ListWebsitesByTeam :many
+SELECT
+    id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
+FROM workspace_websites
+WHERE team_id = $1 AND deleted_at IS NULL
+ORDER BY created_at DESC
+`
+
+type ListWebsitesByTeamRow struct {
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) ListWebsitesByTeam(ctx context.Context, teamID pgtype.UUID) ([]ListWebsitesByTeamRow, error) {
+	rows, err := q.db.Query(ctx, listWebsitesByTeam, teamID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWebsitesByTeamRow{}
+	for rows.Next() {
+		var i ListWebsitesByTeamRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.UserID,
@@ -360,6 +536,59 @@ func (q *Queries) SoftDeleteWebsite(ctx context.Context, arg SoftDeleteWebsitePa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const transferWebsiteOwnership = `-- name: TransferWebsiteOwnership :one
+UPDATE workspace_websites
+SET user_id = $2,
+    team_id = $3,
+    updated_at = $4
+WHERE id = $1
+  AND deleted_at IS NULL
+RETURNING id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
+`
+
+type TransferWebsiteOwnershipParams struct {
+	ID        uuid.UUID   `json:"id"`
+	UserID    uuid.UUID   `json:"user_id"`
+	TeamID    pgtype.UUID `json:"team_id"`
+	UpdatedAt time.Time   `json:"updated_at"`
+}
+
+type TransferWebsiteOwnershipRow struct {
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) TransferWebsiteOwnership(ctx context.Context, arg TransferWebsiteOwnershipParams) (TransferWebsiteOwnershipRow, error) {
+	row := q.db.QueryRow(ctx, transferWebsiteOwnership,
+		arg.ID,
+		arg.UserID,
+		arg.TeamID,
+		arg.UpdatedAt,
+	)
+	var i TransferWebsiteOwnershipRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TeamID,
+		&i.Name,
+		&i.Domain,
+		&i.ShareID,
+		&i.ReportTimezone,
+		&i.ResetAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
 }
 
 const updateWebsite = `-- name: UpdateWebsite :one

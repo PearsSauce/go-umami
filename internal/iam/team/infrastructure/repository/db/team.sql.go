@@ -40,6 +40,18 @@ func (q *Queries) AddTeamMember(ctx context.Context, arg AddTeamMemberParams) er
 	return err
 }
 
+const countAllTeams = `-- name: CountAllTeams :one
+SELECT COUNT(*)::bigint
+FROM iam_teams
+`
+
+func (q *Queries) CountAllTeams(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countAllTeams)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countTeamOwners = `-- name: CountTeamOwners :one
 SELECT COUNT(*)::bigint
 FROM iam_team_members
@@ -155,6 +167,79 @@ func (q *Queries) GetTeamMember(ctx context.Context, arg GetTeamMemberParams) (I
 	return i, err
 }
 
+const listAllTeams = `-- name: ListAllTeams :many
+SELECT
+    id, name, access_code, created_at, updated_at
+FROM iam_teams
+ORDER BY created_at DESC
+LIMIT $1 OFFSET $2
+`
+
+type ListAllTeamsParams struct {
+	Limit  int32 `json:"limit"`
+	Offset int32 `json:"offset"`
+}
+
+func (q *Queries) ListAllTeams(ctx context.Context, arg ListAllTeamsParams) ([]IamTeam, error) {
+	rows, err := q.db.Query(ctx, listAllTeams, arg.Limit, arg.Offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IamTeam{}
+	for rows.Next() {
+		var i IamTeam
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.AccessCode,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listMembersByTeamIDs = `-- name: ListMembersByTeamIDs :many
+SELECT
+    id, team_id, user_id, role, created_at
+FROM iam_team_members
+WHERE team_id = ANY($1::uuid[])
+ORDER BY created_at ASC
+`
+
+func (q *Queries) ListMembersByTeamIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]IamTeamMember, error) {
+	rows, err := q.db.Query(ctx, listMembersByTeamIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IamTeamMember{}
+	for rows.Next() {
+		var i IamTeamMember
+		if err := rows.Scan(
+			&i.ID,
+			&i.TeamID,
+			&i.UserID,
+			&i.Role,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTeamMembers = `-- name: ListTeamMembers :many
 SELECT
     id, team_id, user_id, role, created_at
@@ -178,6 +263,39 @@ func (q *Queries) ListTeamMembers(ctx context.Context, teamID uuid.UUID) ([]IamT
 			&i.UserID,
 			&i.Role,
 			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listTeamsByIDs = `-- name: ListTeamsByIDs :many
+SELECT
+    id, name, access_code, created_at, updated_at
+FROM iam_teams
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListTeamsByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]IamTeam, error) {
+	rows, err := q.db.Query(ctx, listTeamsByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []IamTeam{}
+	for rows.Next() {
+		var i IamTeam
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.AccessCode,
+			&i.CreatedAt,
+			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}

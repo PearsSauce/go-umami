@@ -52,18 +52,36 @@ var Module = fx.Module("workspace.website",
 			return websitecmd.NewUpdateShare(txMgr, repo, teamPerm).WithCacheInvalidator(inv)
 		},
 		websitecmd.NewAssignTeam,
-		websitequery.NewListWebsites,
+		func(
+			txMgr database.TransactionManager,
+			repo websitedomain.Repository,
+			dir websitedomain.OwnershipDirectoryReader,
+			inv websitedomain.WebsiteCacheInvalidator,
+		) *websitecmd.TransferWebsite {
+			return websitecmd.NewTransferWebsite(txMgr, repo, dir).WithCacheInvalidator(inv)
+		},
+		func(
+			txMgr database.TransactionManager,
+			repo websitedomain.Repository,
+			teamPerm websitedomain.TeamPermissionReader,
+			dir websitedomain.OwnershipDirectoryReader,
+		) *websitequery.ListWebsites {
+			return websitequery.NewListWebsites(txMgr, repo, teamPerm).WithOwnershipDirectory(dir)
+		},
 		func(
 			create *websitecmd.CreateWebsite,
 			update *websitecmd.UpdateWebsite,
 			remove *websitecmd.DeleteWebsite,
 			reset *websitecmd.ResetWebsite,
+			transfer *websitecmd.TransferWebsite,
 			updateShare *websitecmd.UpdateShare,
 			assignTeam *websitecmd.AssignTeam,
 			list *websitequery.ListWebsites,
 			authMW echo.MiddlewareFunc,
 		) *websitehttp.Handler {
-			return websitehttp.NewHandler(create, update, remove, updateShare, assignTeam, list, authMW).WithReset(reset)
+			return websitehttp.NewHandler(create, update, remove, updateShare, assignTeam, list, authMW).
+				WithReset(reset).
+				WithTransfer(transfer)
 		},
 	),
 	fx.Invoke((*websitehttp.Handler).RegisterRoutes),

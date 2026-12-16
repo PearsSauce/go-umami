@@ -16,6 +16,7 @@ type AssignTeamInput struct {
 	UserID    uuid.UUID
 	WebsiteID uuid.UUID
 	TeamID    *uuid.UUID
+	AsAdmin   bool
 }
 
 // AssignTeam 校验当前站点写权限与目标团队写权限后，原子变更站点团队归属。
@@ -41,10 +42,10 @@ func (uc *AssignTeam) Handle(ctx context.Context, in AssignTeamInput) (websitedo
 		if err != nil {
 			return err
 		}
-		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, uc.teamPerm); err != nil {
+		if err := authorizeWebsiteWrite(txCtx, cur, in.UserID, in.AsAdmin, uc.teamPerm); err != nil {
 			return err
 		}
-		if in.TeamID != nil {
+		if in.TeamID != nil && !in.AsAdmin {
 			level, permErr := uc.teamPerm.CheckTeamAccess(txCtx, *in.TeamID, in.UserID)
 			if permErr != nil {
 				return permErr

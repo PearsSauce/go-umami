@@ -261,6 +261,113 @@ func (r *WebsiteRepo) ListVisible(ctx context.Context, userID uuid.UUID, teamIDs
 	return out, nil
 }
 
+func (r *WebsiteRepo) ListAll(ctx context.Context, limit, offset int32) ([]websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListAllWebsites(ctx, db.ListAllWebsitesParams{
+		Limit:  limit,
+		Offset: offset,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list all websites: %w", err)
+	}
+	out := make([]websitedomain.Website, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt))
+	}
+	return out, nil
+}
+
+func (r *WebsiteRepo) CountAll(ctx context.Context) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	total, err := q.CountAllWebsites(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("count all websites: %w", err)
+	}
+	return total, nil
+}
+
+func (r *WebsiteRepo) TransferOwnership(ctx context.Context, websiteID, userID uuid.UUID, teamID *uuid.UUID, updatedAt time.Time) (websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.Website{}, err
+	}
+	var nullableTeam pgtype.UUID
+	if teamID != nil {
+		nullableTeam = pgtype.UUID{Bytes: *teamID, Valid: true}
+	}
+	row, err := q.TransferWebsiteOwnership(ctx, db.TransferWebsiteOwnershipParams{
+		ID:        websiteID,
+		UserID:    userID,
+		TeamID:    nullableTeam,
+		UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.Website{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.Website{}, fmt.Errorf("transfer website ownership: %w", err)
+	}
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
+}
+
+func (r *WebsiteRepo) ListByTeam(ctx context.Context, teamID uuid.UUID) ([]websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := q.ListWebsitesByTeam(ctx, pgtype.UUID{Bytes: teamID, Valid: true})
+	if err != nil {
+		return nil, fmt.Errorf("list websites by team: %w", err)
+	}
+	out := make([]websitedomain.Website, 0, len(rows))
+	for _, row := range rows {
+		out = append(out, mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt))
+	}
+	return out, nil
+}
+
+func (r *WebsiteRepo) CountByTeamIDs(ctx context.Context, teamIDs []uuid.UUID) (map[uuid.UUID]int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(teamIDs) == 0 {
+		return map[uuid.UUID]int64{}, nil
+	}
+	rows, err := q.CountWebsitesByTeamIDs(ctx, teamIDs)
+	if err != nil {
+		return nil, fmt.Errorf("count websites by team ids: %w", err)
+	}
+	out := make(map[uuid.UUID]int64, len(rows))
+	for _, row := range rows {
+		if row.TeamID.Valid {
+			out[uuid.UUID(row.TeamID.Bytes)] = row.SiteCount
+		}
+	}
+	return out, nil
+}
+
+func (r *WebsiteRepo) DetachTeam(ctx context.Context, teamID uuid.UUID, updatedAt time.Time) (int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	affected, err := q.DetachTeamWebsites(ctx, db.DetachTeamWebsitesParams{
+		TeamID:    pgtype.UUID{Bytes: teamID, Valid: true},
+		UpdatedAt: updatedAt,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("detach team websites: %w", err)
+	}
+	return affected, nil
+}
+
 func mapWebsite(
 	id, userID uuid.UUID,
 	teamID pgtype.UUID,

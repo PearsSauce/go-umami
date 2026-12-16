@@ -32,9 +32,10 @@ type ActionSpec struct {
 
 // Groups 为全仓权限组唯一真源（规范 §10.1）。
 var Groups = map[string]GroupSpec{
-	"admin.iam.user":        {Key: "admin.iam.user", Domain: "iam", Surface: SurfaceAdmin, Name: "用户管理"},
-	"admin.iam.team":        {Key: "admin.iam.team", Domain: "iam", Surface: SurfaceAdmin, Name: "团队与权限管理"},
-	"admin.platform.config": {Key: "admin.platform.config", Domain: "platform", Surface: SurfaceAdmin, Name: "平台运行配置"},
+	"admin.iam.user":          {Key: "admin.iam.user", Domain: "iam", Surface: SurfaceAdmin, Name: "用户管理"},
+	"admin.iam.team":          {Key: "admin.iam.team", Domain: "iam", Surface: SurfaceAdmin, Name: "团队与权限管理"},
+	"admin.workspace.website": {Key: "admin.workspace.website", Domain: "workspace", Surface: SurfaceAdmin, Name: "全站站点托管治理"},
+	"admin.platform.config":   {Key: "admin.platform.config", Domain: "platform", Surface: SurfaceAdmin, Name: "平台运行配置"},
 	"me.iam.user":           {Key: "me.iam.user", Domain: "iam", Surface: SurfaceMe, Name: "个人档案与口令管理"},
 	"me.iam.authn":          {Key: "me.iam.authn", Domain: "iam", Surface: SurfaceMe, Name: "个人会话管理"},
 	"me.iam.security":       {Key: "me.iam.security", Domain: "iam", Surface: SurfaceMe, Name: "双因素认证与二次确认"},
@@ -54,6 +55,9 @@ var Actions = map[string]ActionSpec{
 	"iam.user.read":              {Code: "iam.user.read", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.user"},
 	"iam.user.write":             {Code: "iam.user.write", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.user"},
 	"iam.team.read":              {Code: "iam.team.read", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.team"},
+	"iam.team.write":             {Code: "iam.team.write", Domain: "iam", Surface: SurfaceAdmin, GroupKey: "admin.iam.team"},
+	"workspace.website.read":     {Code: "workspace.website.read", Domain: "workspace", Surface: SurfaceAdmin, GroupKey: "admin.workspace.website"},
+	"workspace.website.write":    {Code: "workspace.website.write", Domain: "workspace", Surface: SurfaceAdmin, GroupKey: "admin.workspace.website"},
 	"platform.settings.read":     {Code: "platform.settings.read", Domain: "platform", Surface: SurfaceAdmin, GroupKey: "admin.platform.config"},
 	"platform.settings.write":    {Code: "platform.settings.write", Domain: "platform", Surface: SurfaceAdmin, GroupKey: "admin.platform.config"},
 	"me.iam.user.read":           {Code: "me.iam.user.read", Domain: "iam", Surface: SurfaceMe, GroupKey: "me.iam.user"},

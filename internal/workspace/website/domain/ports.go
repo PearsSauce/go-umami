@@ -13,7 +13,33 @@ const (
 	TeamAccessNone TeamAccessLevel = iota
 	TeamAccessRead
 	TeamAccessWrite
+	// TeamAccessManage 对应 team-owner 与 team-manager，允许执行删除与重置统计等高危操作。
+	TeamAccessManage
 )
+
+// OwnerSummary 为 workspace.website 向 iam.user 读取站点归属人的脱敏值对象。
+type OwnerSummary struct {
+	ID          uuid.UUID
+	Username    string
+	DisplayName string
+	Email       string
+	Role        string
+	Disabled    bool
+}
+
+// TeamSummary 为 workspace.website 向 iam.team 读取归属团队名称的值对象。
+type TeamSummary struct {
+	ID   uuid.UUID
+	Name string
+}
+
+// OwnershipDirectoryReader 是 workspace.website 读取归属用户与归属团队元数据的消费方窄口（通则 §1.8）。
+type OwnershipDirectoryReader interface {
+	FindUsersByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]OwnerSummary, error)
+	FindUserByID(ctx context.Context, id uuid.UUID) (OwnerSummary, error)
+	FindTeamsByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]TeamSummary, error)
+	TeamExists(ctx context.Context, teamID uuid.UUID) (bool, error)
+}
 
 // TeamPermissionReader 是 workspace.website 向 iam.team 声明的消费方窄口（通则 §1.8）。
 type TeamPermissionReader interface {

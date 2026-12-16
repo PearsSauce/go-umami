@@ -1,5 +1,6 @@
 import {
   Alert,
+  AlertDialog,
   Avatar,
   Button,
   Card,
@@ -14,28 +15,43 @@ import {
   Spinner,
   Surface,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   toast,
 } from "@heroui/react";
-import { type FormEvent, useCallback, useEffect, useState } from "react";
+import { type FormEvent, useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   addTeamMember,
+  adminAddTeamMember,
+  adminDeleteTeam,
+  adminListTeamMembers,
+  adminListTeamWebsites,
+  adminRemoveTeamMember,
+  adminRotateTeamAccessCode,
+  adminUpdateTeamMemberRole,
   assignWebsiteTeam,
   createTeam,
+  deleteMyTeam,
   joinTeamByCode,
+  listAdminTeams,
   listMyTeams,
   listTeamMembers,
+  listTeamWebsites,
   removeTeamMember,
   rotateTeamAccessCode,
+  type SystemRole,
+  type TeamAdminView,
   type TeamMemberDetail,
   type TeamMembershipView,
   type TeamRole,
+  type TeamWebsiteItem,
   updateTeamMemberRole,
   type WebsiteItem,
 } from "../../../shared/apiClient";
 import { copyToClipboard } from "../../../shared/clipboard";
 import { ConfirmDialog } from "../../../shared/ConfirmDialog";
-import { CopyIcon, PlusIcon } from "../../../shared/icons";
+import { CopyIcon, PlusIcon, TrashIcon } from "../../../shared/icons";
 
 const ROLE_LABELS: Record<TeamRole, string> = {
   "team-owner": "所有者",
@@ -57,17 +73,45 @@ function roleChipColor(role: TeamRole): "accent" | "success" | "default" | "warn
   }
 }
 
+interface UnifiedTeamItem {
+  id: string;
+  name: string;
+  accessCode: string;
+  myRole?: TeamRole;
+  isMember: boolean;
+  ownerLabel?: string;
+  memberCount?: number;
+  websiteCount?: number;
+  createdAt: string;
+}
+
 export interface TeamWorkspaceProps {
   token: string;
   currentUserId: string;
+  currentUserRole: SystemRole;
   websites: WebsiteItem[];
   onWebsitesChanged: () => Promise<void>;
+  onOpenWebsite?: (websiteId: string) => void;
 }
 
-export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChanged }: TeamWorkspaceProps) {
-  const [teams, setTeams] = useState<TeamMembershipView[]>([]);
+export function TeamWorkspace({
+  token,
+  currentUserId,
+  currentUserRole,
+  websites,
+  onWebsitesChanged,
+  onOpenWebsite,
+}: TeamWorkspaceProps) {
+  const isAdmin = currentUserRole === "admin";
+  // 方案 1A：平台管理员默认落在「全站团队」视图，可随时切回「我的团队」。
+  const [scope, setScope] = useState<"all" | "mine">(() => (isAdmin ? "all" : "mine"));
+  const [myTeams, setMyTeams] = useState<TeamMembershipView[]>([]);
+  const [adminTeams, setAdminTeams] = useState<TeamAdminView[]>([]);
+  const [adminTeamsTotal, setAdminTeamsTotal] = useState<number>(0);
+
   const [selectedTeamId, setSelectedTeamId] = useState<string>("");
   const [members, setMembers] = useState<TeamMemberDetail[]>([]);
+  const [teamSites, setTeamSites] = useState<TeamWebsiteItem[]>([]);
   const [modalMode, setModalMode] = useState<"create" | "join" | null>(null);
 
   const [teamName, setTeamName] = useState("");
@@ -79,31 +123,85 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
   const [error, setError] = useState<string | null>(null);
   const [pendingRemoveMember, setPendingRemoveMember] = useState<TeamMemberDetail | null>(null);
   const [rotateConfirmOpen, setRotateConfirmOpen] = useState(false);
+  const [dissolveOpen, setDissolveOpen] = useState(false);
+  const [dissolveConfirmText, setDissolveConfirmText] = useState("");
+  const [dissolveBusy, setDissolveBusy] = useState(false);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setScope("mine");
+    }
+  }, [isAdmin]);
 
   const loadTeams = useCallback(async () => {
     try {
-      const res = await listMyTeams(token);
-      setTeams(res.items);
-      setSelectedTeamId((prev) => {
-        if (prev && res.items.some((t) => t.id === prev)) return prev;
-        return res.items[0]?.id ?? "";
-      });
+      const [mineRes, adminRes] = await Promise.all([
+        listMyTeams(token),
+        isAdmin ? listAdminTeams(token, 100, 0) : Promise.resolve(null),
+      ]);
+      setMyTeams(mineRes.items);
+      if (adminRes) {
+        setAdminTeams(adminRes.items);
+        setAdminTeamsTotal(adminRes.total);
+      } else {
+        setAdminTeams([]);
+        setAdminTeamsTotal(0);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "加载团队列表失败");
     }
-  }, [token]);
+  }, [token, isAdmin]);
 
-  const loadMembers = useCallback(
-    async (teamId: string) => {
+  const displayedTeams = useMemo<UnifiedTeamItem[]>(() => {
+    if (isAdmin && scope === "all") {
+      return adminTeams.map((t) => ({
+        id: t.id,
+        name: t.name,
+        accessCode: t.access_code || "",
+        myRole: t.my_role,
+        isMember: t.is_member,
+        ownerLabel: t.owner_display_name || t.owner_username || "",
+        memberCount: t.member_count,
+        websiteCount: t.website_count,
+        createdAt: t.created_at,
+      }));
+    }
+    return myTeams.map((t) => ({
+      id: t.id,
+      name: t.name,
+      accessCode: t.access_code || "",
+      myRole: t.role,
+      isMember: true,
+      createdAt: t.created_at,
+    }));
+  }, [isAdmin, scope, adminTeams, myTeams]);
+
+  useEffect(() => {
+    setSelectedTeamId((prev) => {
+      if (prev && displayedTeams.some((t) => t.id === prev)) return prev;
+      return displayedTeams[0]?.id ?? "";
+    });
+  }, [displayedTeams]);
+
+  const selectedTeam = displayedTeams.find((t) => t.id === selectedTeamId) ?? null;
+  const useAdminApi = Boolean(isAdmin && selectedTeam && (scope === "all" || !selectedTeam.isMember));
+
+  const loadSelectedDetails = useCallback(
+    async (teamId: string, asAdmin: boolean) => {
       if (!teamId) {
         setMembers([]);
+        setTeamSites([]);
         return;
       }
       try {
-        const res = await listTeamMembers(token, teamId);
-        setMembers(res.items);
+        const [mRes, wRes] = await Promise.all([
+          asAdmin ? adminListTeamMembers(token, teamId) : listTeamMembers(token, teamId),
+          asAdmin ? adminListTeamWebsites(token, teamId) : listTeamWebsites(token, teamId),
+        ]);
+        setMembers(mRes.items);
+        setTeamSites(wRes.items);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "加载团队成员失败");
+        setError(err instanceof Error ? err.message : "加载团队成员与托管站点失败");
       }
     },
     [token],
@@ -115,18 +213,19 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
 
   useEffect(() => {
     if (selectedTeamId) {
-      void loadMembers(selectedTeamId);
+      void loadSelectedDetails(selectedTeamId, useAdminApi);
     } else {
       setMembers([]);
+      setTeamSites([]);
     }
-  }, [selectedTeamId, loadMembers]);
+  }, [selectedTeamId, useAdminApi, loadSelectedDetails]);
 
-  const selectedTeam = teams.find((t) => t.id === selectedTeamId) ?? null;
-  const canManage = selectedTeam?.role === "team-owner" || selectedTeam?.role === "team-manager";
-  const isOwner = selectedTeam?.role === "team-owner";
+  const canManage =
+    useAdminApi || selectedTeam?.myRole === "team-owner" || selectedTeam?.myRole === "team-manager";
+  const isOwnerLevel = useAdminApi || selectedTeam?.myRole === "team-owner";
 
   const assignableRoles: { id: TeamRole; label: string }[] = [
-    ...(isOwner ? [{ id: "team-owner" as const, label: "所有者" }] : []),
+    ...(isOwnerLevel ? [{ id: "team-owner" as const, label: "所有者" }] : []),
     { id: "team-manager", label: "管理员" },
     { id: "team-member", label: "成员" },
     { id: "team-view-only", label: "只读访客" },
@@ -176,10 +275,13 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     setBusy(true);
     setError(null);
     try {
-      const added = await addTeamMember(token, selectedTeam.id, inviteUsername.trim(), inviteRole);
+      const added = useAdminApi
+        ? await adminAddTeamMember(token, selectedTeam.id, inviteUsername.trim(), inviteRole)
+        : await addTeamMember(token, selectedTeam.id, inviteUsername.trim(), inviteRole);
       setInviteUsername("");
       toast.success(`已将 ${added.username} 添加到团队`);
-      await loadMembers(selectedTeam.id);
+      await loadTeams();
+      await loadSelectedDetails(selectedTeam.id, useAdminApi);
     } catch (err) {
       setError(err instanceof Error ? err.message : "添加成员失败");
     } finally {
@@ -192,9 +294,14 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     setBusy(true);
     setError(null);
     try {
-      await updateTeamMemberRole(token, selectedTeam.id, member.user_id, nextRole);
+      if (useAdminApi) {
+        await adminUpdateTeamMemberRole(token, selectedTeam.id, member.user_id, nextRole);
+      } else {
+        await updateTeamMemberRole(token, selectedTeam.id, member.user_id, nextRole);
+      }
       toast.success(`已将 ${member.username} 调整为「${ROLE_LABELS[nextRole]}」`);
-      await loadMembers(selectedTeam.id);
+      await loadTeams();
+      await loadSelectedDetails(selectedTeam.id, useAdminApi);
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新成员角色失败");
     } finally {
@@ -209,11 +316,15 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     setBusy(true);
     setError(null);
     try {
-      await removeTeamMember(token, selectedTeam.id, target.user_id);
+      if (useAdminApi) {
+        await adminRemoveTeamMember(token, selectedTeam.id, target.user_id);
+      } else {
+        await removeTeamMember(token, selectedTeam.id, target.user_id);
+      }
       setPendingRemoveMember(null);
       toast.success(isSelf ? `已退出团队「${selectedTeam.name}」` : `已将 ${target.username} 移出团队`);
       await loadTeams();
-      await loadMembers(selectedTeam.id);
+      await loadSelectedDetails(selectedTeam.id, useAdminApi);
       await onWebsitesChanged();
     } catch (err) {
       setError(err instanceof Error ? err.message : "移出成员失败");
@@ -227,7 +338,11 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     setBusy(true);
     setError(null);
     try {
-      await rotateTeamAccessCode(token, selectedTeam.id);
+      if (useAdminApi) {
+        await adminRotateTeamAccessCode(token, selectedTeam.id);
+      } else {
+        await rotateTeamAccessCode(token, selectedTeam.id);
+      }
       setRotateConfirmOpen(false);
       toast.success("团队邀请码已重置，旧邀请码已立即失效");
       await loadTeams();
@@ -238,6 +353,33 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     }
   };
 
+  const handleConfirmDissolveTeam = async () => {
+    if (!selectedTeam || dissolveConfirmText.trim() !== selectedTeam.name) return;
+    setDissolveBusy(true);
+    setError(null);
+    try {
+      const res = useAdminApi
+        ? await adminDeleteTeam(token, selectedTeam.id)
+        : await deleteMyTeam(token, selectedTeam.id);
+      const removedName = selectedTeam.name;
+      setDissolveOpen(false);
+      setDissolveConfirmText("");
+      setSelectedTeamId("");
+      toast.success(`已解散团队「${removedName}」`, {
+        description:
+          res.detached_websites > 0
+            ? `${res.detached_websites} 个团队站点已安全回退至各自创建者个人名下，历史统计未丢失。`
+            : "团队与成员关系已清理完成。",
+      });
+      await loadTeams();
+      await onWebsitesChanged();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "解散团队失败");
+    } finally {
+      setDissolveBusy(false);
+    }
+  };
+
   const handleAssignSite = async (site: WebsiteItem, targetTeamId: string | null) => {
     setBusy(true);
     setError(null);
@@ -245,6 +387,10 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
       await assignWebsiteTeam(token, site.ID, targetTeamId);
       toast.success(targetTeamId ? `已将「${site.Name}」共享给本团队` : `已取消「${site.Name}」的团队共享`);
       await onWebsitesChanged();
+      await loadTeams();
+      if (selectedTeam) {
+        await loadSelectedDetails(selectedTeam.id, useAdminApi);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "变更站点归属失败");
     } finally {
@@ -260,14 +406,41 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
     }
   };
 
+  const myBindableWebsites = useMemo(
+    () => (selectedTeam && selectedTeam.isMember ? websites : []),
+    [selectedTeam, websites],
+  );
+
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">团队</h1>
-          <p className="mt-0.5 text-xs text-muted">管理协作团队、成员权限与共享网站</p>
+          <p className="mt-0.5 text-xs text-muted">
+            {isAdmin && scope === "all"
+              ? "全站团队台账：查看所有团队所有者、成员与托管站点，支持跨团队代管治理与安全解散"
+              : "管理协作团队、成员权限与共享网站"}
+          </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <ToggleButtonGroup
+              size="sm"
+              selectionMode="single"
+              disallowEmptySelection
+              aria-label="团队视角切换"
+              selectedKeys={new Set([scope])}
+              onSelectionChange={(keys) => {
+                const next = [...keys][0];
+                if (next === "all" || next === "mine") {
+                  setScope(next);
+                }
+              }}
+            >
+              <ToggleButton id="all">全站团队（{adminTeamsTotal || adminTeams.length}）</ToggleButton>
+              <ToggleButton id="mine">我的团队（{myTeams.length}）</ToggleButton>
+            </ToggleButtonGroup>
+          )}
           <Button
             size="sm"
             variant="secondary"
@@ -305,10 +478,14 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
       <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-3">
         <Card className="overflow-hidden p-0">
           <Card.Header className="border-b border-border/70 px-4 py-3.5">
-            <Card.Title className="text-sm">我的团队（{teams.length}）</Card.Title>
+            <Card.Title className="text-sm">
+              {isAdmin && scope === "all"
+                ? `全站团队（${adminTeamsTotal || displayedTeams.length}）`
+                : `我的团队（${displayedTeams.length}）`}
+            </Card.Title>
           </Card.Header>
           <Card.Content className="flex flex-col gap-1 p-2.5">
-            {teams.map((t) => {
+            {displayedTeams.map((t) => {
               const active = t.id === selectedTeamId;
               return (
                 <Button
@@ -316,17 +493,35 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
                   fullWidth
                   variant={active ? "secondary" : "ghost"}
                   onPress={() => setSelectedTeamId(t.id)}
-                  className="h-auto justify-between gap-2 px-3 py-2.5 text-left"
+                  className="h-auto flex-col items-stretch gap-1 px-3 py-2.5 text-left"
                 >
-                  <span className="truncate text-[13.5px] font-medium text-foreground">{t.name}</span>
-                  <Chip color={roleChipColor(t.role)} variant="soft" size="sm">
-                    <Chip.Label>{ROLE_LABELS[t.role]}</Chip.Label>
-                  </Chip>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate text-[13.5px] font-medium text-foreground">{t.name}</span>
+                    {t.myRole ? (
+                      <Chip color={roleChipColor(t.myRole)} variant="soft" size="sm" className="shrink-0">
+                        <Chip.Label>{ROLE_LABELS[t.myRole]}</Chip.Label>
+                      </Chip>
+                    ) : (
+                      <Chip color="default" variant="soft" size="sm" className="shrink-0">
+                        <Chip.Label>平台治理</Chip.Label>
+                      </Chip>
+                    )}
+                  </div>
+                  {isAdmin && scope === "all" && (
+                    <div className="flex items-center justify-between text-[11px] font-normal text-muted tabular-nums">
+                      <span className="truncate">所有者：{t.ownerLabel || "—"}</span>
+                      <span className="shrink-0">
+                        {t.memberCount ?? 0} 成员 · {t.websiteCount ?? 0} 站点
+                      </span>
+                    </div>
+                  )}
                 </Button>
               );
             })}
-            {teams.length === 0 && (
-              <EmptyState className="py-12 text-center text-xs text-muted">尚未加入任何团队</EmptyState>
+            {displayedTeams.length === 0 && (
+              <EmptyState className="py-12 text-center text-xs text-muted">
+                {isAdmin && scope === "all" ? "当前平台尚无任何协作团队" : "尚未加入任何团队"}
+              </EmptyState>
             )}
           </Card.Content>
         </Card>
@@ -337,25 +532,52 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
               <Card>
                 <Card.Header className="flex flex-row flex-wrap items-center justify-between gap-3">
                   <div>
-                    <Card.Title className="text-base">{selectedTeam.name}</Card.Title>
-                    <Card.Description>我的角色：{ROLE_LABELS[selectedTeam.role]}</Card.Description>
-                  </div>
-                  {selectedTeam.access_code && (
                     <div className="flex flex-wrap items-center gap-2">
-                      <Surface variant="secondary" className="rounded-lg px-2.5 py-1 font-mono text-xs text-foreground">
-                        {selectedTeam.access_code}
-                      </Surface>
-                      <Button size="sm" variant="secondary" onPress={() => void copyAccessCode(selectedTeam.access_code!)}>
-                        <CopyIcon className="h-3.5 w-3.5" />
-                        <span>{copiedCode ? "已复制" : "复制"}</span>
-                      </Button>
-                      {canManage && (
-                        <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => setRotateConfirmOpen(true)}>
-                          重置
-                        </Button>
+                      <Card.Title className="text-base">{selectedTeam.name}</Card.Title>
+                      {useAdminApi && !selectedTeam.isMember && (
+                        <Chip size="sm" variant="soft" color="accent">
+                          <Chip.Label>平台管理视角</Chip.Label>
+                        </Chip>
                       )}
                     </div>
-                  )}
+                    <Card.Description>
+                      {selectedTeam.myRole
+                        ? `我的角色：${ROLE_LABELS[selectedTeam.myRole]}`
+                        : `所有者：${selectedTeam.ownerLabel || "—"} · ${members.length} 名成员`}
+                    </Card.Description>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedTeam.accessCode && (
+                      <>
+                        <Surface variant="secondary" className="rounded-lg px-2.5 py-1 font-mono text-xs text-foreground">
+                          {selectedTeam.accessCode}
+                        </Surface>
+                        <Button size="sm" variant="secondary" onPress={() => void copyAccessCode(selectedTeam.accessCode)}>
+                          <CopyIcon className="h-3.5 w-3.5" />
+                          <span>{copiedCode ? "已复制" : "复制"}</span>
+                        </Button>
+                        {canManage && (
+                          <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => setRotateConfirmOpen(true)}>
+                            重置
+                          </Button>
+                        )}
+                      </>
+                    )}
+                    {isOwnerLevel && (
+                      <Button
+                        size="sm"
+                        variant="danger-soft"
+                        isDisabled={busy}
+                        onPress={() => {
+                          setDissolveConfirmText("");
+                          setDissolveOpen(true);
+                        }}
+                      >
+                        <TrashIcon className="h-3.5 w-3.5" />
+                        <span>解散团队</span>
+                      </Button>
+                    )}
+                  </div>
                 </Card.Header>
 
                 <Card.Content className="flex flex-col gap-4">
@@ -405,16 +627,24 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
                     {members.map((m) => {
                       const isSelf = m.user_id === currentUserId;
                       const canEdit =
-                        isOwner ||
-                        (selectedTeam.role === "team-manager" &&
+                        isOwnerLevel ||
+                        (selectedTeam.myRole === "team-manager" &&
                           (m.role === "team-member" || m.role === "team-view-only"));
                       return (
                         <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                          <div className="flex items-center gap-2.5">
+                          <div className="flex flex-wrap items-center gap-2.5">
                             <Avatar size="sm" variant="soft" color={m.role === "team-owner" ? "accent" : "default"}>
-                              <Avatar.Fallback>{(m.username || "U").slice(0, 1).toUpperCase()}</Avatar.Fallback>
+                              <Avatar.Fallback>{(m.display_name || m.username || "U").slice(0, 1).toUpperCase()}</Avatar.Fallback>
                             </Avatar>
-                            <span className="font-medium text-foreground">{m.username || m.user_id.slice(0, 8)}</span>
+                            <div className="flex flex-col">
+                              <span className="font-medium text-foreground">
+                                {m.display_name || m.username || m.user_id.slice(0, 8)}
+                                {m.display_name && m.username && m.display_name !== m.username ? (
+                                  <span className="ml-1 font-normal text-muted">@{m.username}</span>
+                                ) : null}
+                              </span>
+                              {m.email && <span className="text-[11px] text-muted">{m.email}</span>}
+                            </div>
                             {isSelf && (
                               <Chip size="sm" variant="soft" color="accent">
                                 <Chip.Label>当前用户</Chip.Label>
@@ -425,7 +655,7 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
                             </Chip>
                           </div>
                           <div className="flex items-center gap-2">
-                            {canEdit && !isSelf && (
+                            {canEdit && (!isSelf || useAdminApi) && (
                               <Select
                                 aria-label={`修改 ${m.username} 角色`}
                                 variant="secondary"
@@ -463,50 +693,88 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
                         </div>
                       );
                     })}
+                    {members.length === 0 && (
+                      <EmptyState className="py-8 text-center text-xs text-muted">暂无成员记录</EmptyState>
+                    )}
                   </Surface>
                 </Card.Content>
               </Card>
 
               <Card>
-                <Card.Header>
-                  <Card.Title className="text-sm">团队网站</Card.Title>
+                <Card.Header className="flex flex-row items-center justify-between gap-2">
+                  <Card.Title className="text-sm">团队托管站点（{teamSites.length}）</Card.Title>
                 </Card.Header>
-                <Card.Content>
+                <Card.Content className="flex flex-col gap-3">
                   <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
-                    {websites.map((site) => {
-                      const bound = site.TeamID === selectedTeam.id;
-                      return (
-                        <div key={site.ID} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                          <div>
-                            <div className="font-medium text-foreground">{site.Name}</div>
-                            <div className="text-muted">{site.Domain}</div>
+                    {teamSites.map((site) => (
+                      <div key={site.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate font-medium text-foreground">{site.name}</span>
+                            {site.share_id && (
+                              <Chip size="sm" variant="soft" color="success">
+                                <Chip.Label>已分享</Chip.Label>
+                              </Chip>
+                            )}
                           </div>
-                          {bound ? (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              isDisabled={busy || selectedTeam.role === "team-view-only"}
-                              onPress={() => void handleAssignSite(site, null)}
-                            >
-                              取消团队共享
-                            </Button>
-                          ) : (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              isDisabled={busy || selectedTeam.role === "team-view-only"}
-                              onPress={() => void handleAssignSite(site, selectedTeam.id)}
-                            >
-                              移入本团队
+                          <div className="text-muted">
+                            {site.domain}
+                            {site.owner_username
+                              ? ` · 创建者：${site.owner_display_name || site.owner_username}`
+                              : ""}
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          {onOpenWebsite && (
+                            <Button size="sm" variant="secondary" onPress={() => onOpenWebsite(site.id)}>
+                              查看报表
                             </Button>
                           )}
                         </div>
-                      );
-                    })}
-                    {websites.length === 0 && (
-                      <EmptyState className="py-10 text-center text-xs text-muted">暂无可分配网站</EmptyState>
+                      </div>
+                    ))}
+                    {teamSites.length === 0 && (
+                      <EmptyState className="py-8 text-center text-xs text-muted">该团队暂未绑定任何托管站点</EmptyState>
                     )}
                   </Surface>
+
+                  {selectedTeam.isMember && myBindableWebsites.length > 0 && (
+                    <div className="flex flex-col gap-2">
+                      <div className="text-xs font-medium text-muted">将我的站点移入或移出本团队</div>
+                      <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
+                        {myBindableWebsites.map((site) => {
+                          const bound = site.TeamID === selectedTeam.id;
+                          return (
+                            <div key={site.ID} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
+                              <div>
+                                <div className="font-medium text-foreground">{site.Name}</div>
+                                <div className="text-muted">{site.Domain}</div>
+                              </div>
+                              {bound ? (
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  isDisabled={busy || selectedTeam.myRole === "team-view-only"}
+                                  onPress={() => void handleAssignSite(site, null)}
+                                >
+                                  取消团队共享
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="sm"
+                                  variant="primary"
+                                  isDisabled={busy || selectedTeam.myRole === "team-view-only"}
+                                  onPress={() => void handleAssignSite(site, selectedTeam.id)}
+                                >
+                                  移入本团队
+                                </Button>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </Surface>
+                    </div>
+                  )}
                 </Card.Content>
               </Card>
             </>
@@ -613,6 +881,54 @@ export function TeamWorkspace({ token, currentUserId, websites, onWebsitesChange
         onConfirm={confirmRotateCode}
         onClose={() => setRotateConfirmOpen(false)}
       />
+
+      <AlertDialog.Backdrop
+        isOpen={dissolveOpen}
+        onOpenChange={(open) => {
+          if (!open && !dissolveBusy) setDissolveOpen(false);
+        }}
+        isDismissable={!dissolveBusy}
+        isKeyboardDismissDisabled={dissolveBusy}
+      >
+        <AlertDialog.Container size="sm">
+          <AlertDialog.Dialog>
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="danger" />
+              <AlertDialog.Heading>确认解散团队</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body className="flex flex-col gap-3">
+              <p className="text-xs leading-relaxed text-muted">
+                即将永久解散团队 <strong className="text-foreground">{selectedTeam?.name}</strong> 并移除全部成员关系。
+                该团队下托管的 <strong className="text-foreground">{teamSites.length}</strong> 个站点会自动回退至各自创建者个人名下，历史统计数据不会被删除。请输入完整团队名称以确认操作。
+              </p>
+              <TextField
+                fullWidth
+                variant="secondary"
+                value={dissolveConfirmText}
+                onChange={setDissolveConfirmText}
+                isDisabled={dissolveBusy}
+              >
+                <Label>输入团队名称：{selectedTeam?.name}</Label>
+                <Input placeholder={selectedTeam?.name} />
+              </TextField>
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button size="sm" variant="tertiary" isDisabled={dissolveBusy} onPress={() => setDissolveOpen(false)}>
+                取消
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                isDisabled={dissolveBusy || !selectedTeam || dissolveConfirmText.trim() !== selectedTeam.name}
+                onPress={() => void handleConfirmDissolveTeam()}
+              >
+                {dissolveBusy && <Spinner size="sm" color="current" />}
+                <span>{dissolveBusy ? "解散中..." : "确认解散"}</span>
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
     </div>
   );
 }

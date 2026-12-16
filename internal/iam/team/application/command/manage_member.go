@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ type AddMemberInput struct {
 	TeamID   uuid.UUID
 	Username string
 	Role     string
+	AsAdmin  bool
 }
 
 type UpdateMemberRoleInput struct {
@@ -25,12 +27,14 @@ type UpdateMemberRoleInput struct {
 	TeamID       uuid.UUID
 	TargetUserID uuid.UUID
 	Role         string
+	AsAdmin      bool
 }
 
 type RemoveMemberInput struct {
 	ActorID      uuid.UUID
 	TeamID       uuid.UUID
 	TargetUserID uuid.UUID
+	AsAdmin      bool
 }
 
 // ManageMembers 集中承载团队成员邀请、角色变更与移出/退出的 RBAC 事务用例。
@@ -58,15 +62,21 @@ func (uc *ManageMembers) AddByUsername(ctx context.Context, input AddMemberInput
 	now := time.Now().UTC()
 	var out teamdomain.TeamMemberDetail
 	err = database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-		actor, err := uc.teams.FindMember(txCtx, input.TeamID, input.ActorID)
-		if err != nil {
-			if errors.Is(err, teamdomain.ErrMemberNotFound) {
+		if input.AsAdmin {
+			if _, err := uc.teams.FindTeamByID(txCtx, input.TeamID); err != nil {
+				return err
+			}
+		} else {
+			actor, err := uc.teams.FindMember(txCtx, input.TeamID, input.ActorID)
+			if err != nil {
+				if errors.Is(err, teamdomain.ErrMemberNotFound) {
+					return teamdomain.ErrTeamForbidden
+				}
+				return err
+			}
+			if !teamdomain.CanAssignRole(actor.Role, role) {
 				return teamdomain.ErrTeamForbidden
 			}
-			return err
-		}
-		if !teamdomain.CanAssignRole(actor.Role, role) {
-			return teamdomain.ErrTeamForbidden
 		}
 		targetUser, err := uc.users.FindByUsername(txCtx, username)
 		if err != nil {
@@ -86,17 +96,24 @@ func (uc *ManageMembers) AddByUsername(ctx context.Context, input AddMemberInput
 			return err
 		}
 		out = teamdomain.TeamMemberDetail{
-			ID:        member.ID,
-			TeamID:    member.TeamID,
-			UserID:    member.UserID,
-			Username:  targetUser.Username,
-			Role:      member.Role,
-			CreatedAt: member.CreatedAt,
+			ID:          member.ID,
+			TeamID:      member.TeamID,
+			UserID:      member.UserID,
+			Username:    targetUser.Username,
+			DisplayName: targetUser.DisplayName,
+			Role:        member.Role,
+			CreatedAt:   member.CreatedAt,
+		}
+		if input.AsAdmin {
+			out.Email = targetUser.Email
 		}
 		return nil
 	})
 	if err != nil {
 		return teamdomain.TeamMemberDetail{}, err
+	}
+	if input.AsAdmin {
+		slog.Info("admin added team member", "actor_id", input.ActorID, "team_id", input.TeamID, "target_user_id", out.UserID, "role", out.Role)
 	}
 	return out, nil
 }
@@ -109,21 +126,29 @@ func (uc *ManageMembers) UpdateRole(ctx context.Context, input UpdateMemberRoleI
 	}
 	var out teamdomain.TeamMemberDetail
 	err = database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-		actor, err := uc.teams.FindMember(txCtx, input.TeamID, input.ActorID)
-		if err != nil {
-			if errors.Is(err, teamdomain.ErrMemberNotFound) {
-				return teamdomain.ErrTeamForbidden
+		actorRole := teamdomain.RoleOwner
+		if input.AsAdmin {
+			if _, err := uc.teams.FindTeamByID(txCtx, input.TeamID); err != nil {
+				return err
 			}
-			return err
+		} else {
+			actor, err := uc.teams.FindMember(txCtx, input.TeamID, input.ActorID)
+			if err != nil {
+				if errors.Is(err, teamdomain.ErrMemberNotFound) {
+					return teamdomain.ErrTeamForbidden
+				}
+				return err
+			}
+			actorRole = actor.Role
 		}
-		if !teamdomain.CanAssignRole(actor.Role, newRole) {
+		if !teamdomain.CanAssignRole(actorRole, newRole) {
 			return teamdomain.ErrTeamForbidden
 		}
 		target, err := uc.teams.FindMember(txCtx, input.TeamID, input.TargetUserID)
 		if err != nil {
 			return err
 		}
-		if !teamdomain.CanModifyMember(actor.Role, target.Role) {
+		if !teamdomain.CanModifyMember(actorRole, target.Role) {
 			return teamdomain.ErrTeamForbidden
 		}
 		if target.Role == teamdomain.RoleOwner && newRole != teamdomain.RoleOwner {
@@ -143,37 +168,53 @@ func (uc *ManageMembers) UpdateRole(ctx context.Context, input UpdateMemberRoleI
 		if err != nil {
 			return err
 		}
+		u := usersMap[updated.UserID]
 		out = teamdomain.TeamMemberDetail{
-			ID:        updated.ID,
-			TeamID:    updated.TeamID,
-			UserID:    updated.UserID,
-			Username:  usersMap[updated.UserID].Username,
-			Role:      updated.Role,
-			CreatedAt: updated.CreatedAt,
+			ID:          updated.ID,
+			TeamID:      updated.TeamID,
+			UserID:      updated.UserID,
+			Username:    u.Username,
+			DisplayName: u.DisplayName,
+			Role:        updated.Role,
+			CreatedAt:   updated.CreatedAt,
+		}
+		if input.AsAdmin {
+			out.Email = u.Email
 		}
 		return nil
 	})
 	if err != nil {
 		return teamdomain.TeamMemberDetail{}, err
 	}
+	if input.AsAdmin {
+		slog.Info("admin updated team member role", "actor_id", input.ActorID, "team_id", input.TeamID, "target_user_id", input.TargetUserID, "role", newRole)
+	}
 	return out, nil
 }
 
-// Remove 允许成员主动退出或有权限的管理员移出成员，严守末位 team-owner 保护。
+// Remove 允许成员主动退出、有权限的管理员或平台管理员移出成员，严守末位 team-owner 保护。
 func (uc *ManageMembers) Remove(ctx context.Context, input RemoveMemberInput) error {
-	return database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-		actor, err := uc.teams.FindMember(txCtx, input.TeamID, input.ActorID)
-		if err != nil {
-			if errors.Is(err, teamdomain.ErrMemberNotFound) {
-				return teamdomain.ErrTeamForbidden
+	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+		actorRole := teamdomain.RoleOwner
+		if input.AsAdmin {
+			if _, err := uc.teams.FindTeamByID(txCtx, input.TeamID); err != nil {
+				return err
 			}
-			return err
+		} else {
+			actor, err := uc.teams.FindMember(txCtx, input.TeamID, input.ActorID)
+			if err != nil {
+				if errors.Is(err, teamdomain.ErrMemberNotFound) {
+					return teamdomain.ErrTeamForbidden
+				}
+				return err
+			}
+			actorRole = actor.Role
 		}
 		target, err := uc.teams.FindMember(txCtx, input.TeamID, input.TargetUserID)
 		if err != nil {
 			return err
 		}
-		if input.ActorID != input.TargetUserID && !teamdomain.CanModifyMember(actor.Role, target.Role) {
+		if input.ActorID != input.TargetUserID && !teamdomain.CanModifyMember(actorRole, target.Role) {
 			return teamdomain.ErrTeamForbidden
 		}
 		if target.Role == teamdomain.RoleOwner {
@@ -186,5 +227,11 @@ func (uc *ManageMembers) Remove(ctx context.Context, input RemoveMemberInput) er
 			}
 		}
 		return uc.teams.RemoveMember(txCtx, input.TeamID, input.TargetUserID)
-	})
+	}); err != nil {
+		return err
+	}
+	if input.AsAdmin {
+		slog.Info("admin removed team member", "actor_id", input.ActorID, "team_id", input.TeamID, "target_user_id", input.TargetUserID)
+	}
+	return nil
 }

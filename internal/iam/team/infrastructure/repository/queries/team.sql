@@ -74,3 +74,27 @@ WHERE team_id = $1 AND user_id = $2;
 SELECT COUNT(*)::bigint
 FROM iam_team_members
 WHERE team_id = $1 AND role = 'team-owner';
+
+-- name: ListAllTeams :many
+SELECT
+    id, name, access_code, created_at, updated_at
+FROM iam_teams
+ORDER BY created_at DESC
+LIMIT $1 OFFSET $2;
+
+-- name: CountAllTeams :one
+SELECT COUNT(*)::bigint
+FROM iam_teams;
+
+-- name: ListTeamsByIDs :many
+SELECT
+    id, name, access_code, created_at, updated_at
+FROM iam_teams
+WHERE id = ANY($1::uuid[]);
+
+-- name: ListMembersByTeamIDs :many
+SELECT
+    id, team_id, user_id, role, created_at
+FROM iam_team_members
+WHERE team_id = ANY($1::uuid[])
+ORDER BY created_at ASC;

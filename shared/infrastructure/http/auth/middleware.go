@@ -17,6 +17,8 @@ const (
 	sessionCookieName   = "umami_access"
 )
 
+type stdPrincipalKey struct{}
+
 // Principal 表示经实时会话归属或 API Key 核验通过的当前调用主体。
 type Principal struct {
 	ID        uuid.UUID
@@ -25,6 +27,31 @@ type Principal struct {
 	Role      string
 	AuthKind  string
 	Scopes    []string
+}
+
+// IsInteractiveAdmin 判定主体是否为交互式登录的平台管理员；API Key 不得越权进入管理面或跨租户巡检。
+func (p Principal) IsInteractiveAdmin() bool {
+	return p.Role == "admin" && p.AuthKind != "apikey"
+}
+
+// WithPrincipal 将已核验主体绑定至标准 context，供下游跨座只读巡检适配器识别平台管理员身份。
+func WithPrincipal(ctx context.Context, p Principal) context.Context {
+	return context.WithValue(ctx, stdPrincipalKey{}, p)
+}
+
+// PrincipalFromStdContext 从标准 context 提取已核验主体。
+func PrincipalFromStdContext(ctx context.Context) (Principal, bool) {
+	if ctx == nil {
+		return Principal{}, false
+	}
+	p, ok := ctx.Value(stdPrincipalKey{}).(Principal)
+	return p, ok && p.ID != uuid.Nil
+}
+
+// IsAdminInspect 判断当前请求上下文主体是否为正在巡检的交互式平台管理员，且主体 ID 与调用入参一致。
+func IsAdminInspect(ctx context.Context, principalID uuid.UUID) bool {
+	p, ok := PrincipalFromStdContext(ctx)
+	return ok && p.ID == principalID && p.IsInteractiveAdmin()
 }
 
 // HasScope 校验调用主体是否拥有目标作用域：交互式 JWT 会话默认放行，API Key 必须显式包含对应 scope。
@@ -65,6 +92,7 @@ func Middleware(verifier TokenVerifier) echo.MiddlewareFunc {
 				return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, err))
 			}
 			c.Set(principalContextKey, principal)
+			c.SetRequest(c.Request().WithContext(WithPrincipal(c.Request().Context(), principal)))
 			return next(c)
 		}
 	}

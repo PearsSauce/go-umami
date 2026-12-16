@@ -21,19 +21,27 @@ import {
   Surface,
   Table,
   TextField,
+  ToggleButton,
+  ToggleButtonGroup,
   Tooltip,
   toast,
 } from "@heroui/react";
 import { type FormEvent, useEffect, useId, useMemo, useState } from "react";
 
 import {
+  adminListUsers,
+  adminTransferWebsite,
+  adminUpdateWebsite,
   createWebsite,
   fetchActiveVisitors,
   fetchOverviewStats,
   fetchOverviewTimeSeries,
   fetchWebsiteLifetime,
+  listAdminTeams,
   type SystemRole,
+  type TeamAdminView,
   updateWebsite,
+  type UserProfile,
   type WebsiteItem,
 } from "../../../shared/apiClient";
 import {
@@ -47,7 +55,10 @@ import { CodeIcon, EditIcon, GlobeIcon, PlusIcon, SettingsIcon } from "../../../
 export interface WebsitesPageProps {
   token: string;
   userRole: SystemRole;
+  currentUserId?: string;
   websites: WebsiteItem[];
+  adminWebsites?: WebsiteItem[];
+  adminWebsitesTotal?: number;
   defaultTimezone?: string;
   siteUrl?: string;
   onRefresh: () => Promise<void>;
@@ -103,17 +114,58 @@ function SiteSparkline({ data, siteId }: { data: Record<string, string | number>
 export function WebsitesPage({
   token,
   userRole,
+  currentUserId = "",
   websites,
+  adminWebsites = [],
+  adminWebsitesTotal = 0,
   defaultTimezone = "Asia/Shanghai",
   siteUrl = "",
   onRefresh,
   onWebsiteUpdated,
   onOpenWebsite,
 }: WebsitesPageProps) {
+  const isAdmin = userRole === "admin";
+  // 方案 1A：管理员默认落在「全站托管」视角，可一键切回「我的网站」。
+  const [scope, setScope] = useState<"all" | "mine">(() => (isAdmin ? "all" : "mine"));
+  const [ownerFilter, setOwnerFilter] = useState<string>("all");
+  const [ownershipTypeFilter, setOwnershipTypeFilter] = useState<"all" | "personal" | "team">("all");
   const [query, setQuery] = useState("");
   const [createOpen, setCreateOpen] = useState(false);
   const [editingSite, setEditingSite] = useState<WebsiteItem | null>(null);
   const [codeModalSite, setCodeModalSite] = useState<WebsiteItem | null>(null);
+  const [transferSite, setTransferSite] = useState<WebsiteItem | null>(null);
+  const [transferUsers, setTransferUsers] = useState<UserProfile[]>([]);
+  const [transferTeams, setTransferTeams] = useState<TeamAdminView[]>([]);
+  const [transferUserId, setTransferUserId] = useState<string>("");
+  const [transferTeamId, setTransferTeamId] = useState<string>("__personal__");
+  const [transferLoading, setTransferLoading] = useState(false);
+  const [transferSaving, setTransferSaving] = useState(false);
+  const [transferError, setTransferError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isAdmin) {
+      setScope("mine");
+    }
+  }, [isAdmin]);
+
+  const myWebsiteIdSet = useMemo(() => new Set(websites.map((w) => w.ID)), [websites]);
+  const activeSites = useMemo(
+    () => (isAdmin && scope === "all" ? adminWebsites : websites),
+    [isAdmin, scope, adminWebsites, websites],
+  );
+
+  const ownerOptions = useMemo(() => {
+    if (!isAdmin || scope !== "all") return [];
+    const seen = new Map<string, string>();
+    for (const s of adminWebsites) {
+      if (!s.UserID) continue;
+      if (!seen.has(s.UserID)) {
+        const label = s.owner_display_name || s.owner_username || s.UserID.slice(0, 8);
+        seen.set(s.UserID, s.owner_email ? `${label} (${s.owner_email})` : label);
+      }
+    }
+    return [...seen.entries()].map(([id, label]) => ({ id, label }));
+  }, [isAdmin, scope, adminWebsites]);
 
   const [name, setName] = useState("");
   const [domain, setDomain] = useState("");
@@ -133,20 +185,32 @@ export function WebsitesPage({
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return websites;
-    return websites.filter(
-      (w) => w.Name.toLowerCase().includes(q) || w.Domain.toLowerCase().includes(q),
-    );
-  }, [websites, query]);
+    return activeSites.filter((w) => {
+      if (isAdmin && scope === "all") {
+        if (ownerFilter !== "all" && w.UserID !== ownerFilter) return false;
+        if (ownershipTypeFilter === "personal" && w.TeamID) return false;
+        if (ownershipTypeFilter === "team" && !w.TeamID) return false;
+      }
+      if (!q) return true;
+      return (
+        w.Name.toLowerCase().includes(q) ||
+        w.Domain.toLowerCase().includes(q) ||
+        (w.owner_username || "").toLowerCase().includes(q) ||
+        (w.owner_display_name || "").toLowerCase().includes(q) ||
+        (w.owner_email || "").toLowerCase().includes(q) ||
+        (w.team_name || "").toLowerCase().includes(q)
+      );
+    });
+  }, [activeSites, isAdmin, scope, ownerFilter, ownershipTypeFilter, query]);
 
   // 并发受控拉取各站点近 7 天访客/浏览量微统计、实时在线与迷你趋势，列表首屏立即渲染骨架占位。
   const siteSignature = useMemo(
-    () => websites.slice(0, 24).map((w) => `${w.ID}:${w.ReportTimezone || "UTC"}`).join("|"),
-    [websites],
+    () => activeSites.slice(0, 24).map((w) => `${w.ID}:${w.ReportTimezone || "UTC"}`).join("|"),
+    [activeSites],
   );
 
   useEffect(() => {
-    const targets = websites.slice(0, 24);
+    const targets = activeSites.slice(0, 24);
     if (targets.length === 0) {
       setMicroStats({});
       return;
@@ -208,14 +272,14 @@ export function WebsitesPage({
     return () => {
       cancelled = true;
     };
-  }, [token, siteSignature, websites]);
+  }, [token, siteSignature, activeSites]);
 
   const aggregateSummary = useMemo(() => {
     let totalVisitors = 0;
     let totalPageviews = 0;
     let totalActive = 0;
     let anyLoading = false;
-    for (const site of websites.slice(0, 24)) {
+    for (const site of activeSites.slice(0, 24)) {
       const st = microStats[site.ID];
       if (!st || st.loading) {
         anyLoading = true;
@@ -226,7 +290,50 @@ export function WebsitesPage({
       totalActive += st.active;
     }
     return { totalVisitors, totalPageviews, totalActive, anyLoading };
-  }, [websites, microStats]);
+  }, [activeSites, microStats]);
+
+  const openTransferModal = async (site: WebsiteItem) => {
+    setCreateOpen(false);
+    setEditingSite(null);
+    setTransferSite(site);
+    setTransferUserId(site.UserID || "");
+    setTransferTeamId(site.TeamID || "__personal__");
+    setTransferError(null);
+    setTransferLoading(true);
+    try {
+      const [uRes, tRes] = await Promise.all([adminListUsers(token, { limit: 200 }), listAdminTeams(token, 100, 0)]);
+      setTransferUsers(uRes.items.filter((u) => !u.disabled));
+      setTransferTeams(tRes.items);
+    } catch (err) {
+      setTransferError(err instanceof Error ? err.message : "加载用户与团队列表失败");
+    } finally {
+      setTransferLoading(false);
+    }
+  };
+
+  const handleConfirmTransfer = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!transferSite || !transferUserId) {
+      setTransferError("请选择目标归属用户");
+      return;
+    }
+    setTransferSaving(true);
+    setTransferError(null);
+    try {
+      const updated = await adminTransferWebsite(token, transferSite.ID, {
+        user_id: transferUserId,
+        team_id: transferTeamId === "__personal__" ? null : transferTeamId,
+      });
+      onWebsiteUpdated(updated);
+      await onRefresh();
+      toast.success(`已将网站「${updated.Name}」过户至 ${updated.owner_display_name || updated.owner_username || "目标用户"}`);
+      setTransferSite(null);
+    } catch (err) {
+      setTransferError(err instanceof Error ? err.message : "过户站点失败");
+    } finally {
+      setTransferSaving(false);
+    }
+  };
 
   const openCreateModal = () => {
     setEditingSite(null);
@@ -264,11 +371,18 @@ export function WebsitesPage({
     setError(null);
     try {
       if (editingSite) {
-        const updated = await updateWebsite(token, editingSite.ID, {
-          name: name.trim(),
-          domain: cleanDomain,
-          report_timezone: timezone,
-        });
+        const useAdminApi = isAdmin && !myWebsiteIdSet.has(editingSite.ID);
+        const updated = useAdminApi
+          ? await adminUpdateWebsite(token, editingSite.ID, {
+              name: name.trim(),
+              domain: cleanDomain,
+              report_timezone: timezone,
+            })
+          : await updateWebsite(token, editingSite.ID, {
+              name: name.trim(),
+              domain: cleanDomain,
+              report_timezone: timezone,
+            });
         onWebsiteUpdated(updated);
         toast.success(`已更新网站「${updated.Name}」`);
       } else {
@@ -298,25 +412,52 @@ export function WebsitesPage({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0">
           <h1 className="text-2xl font-semibold tracking-tight text-foreground">网站</h1>
-          <p className="mt-0.5 text-xs text-muted">集中查看各站点近 7 天访问热度、实时在线人数与快速配置入口</p>
+          <p className="mt-0.5 text-xs text-muted">
+            {isAdmin && scope === "all"
+              ? "全站托管站点总览，支持按归属筛选、只读巡检报表与平台过户治理"
+              : "集中查看各站点近 7 天访问热度、实时在线人数与快速配置入口"}
+          </p>
         </div>
-        <div className="flex flex-wrap items-center gap-3">
-          <SearchField
-            aria-label="搜索网站"
-            value={query}
-            onChange={setQuery}
-            variant="secondary"
-            className="w-60"
-          >
-            <SearchField.Group>
-              <SearchField.SearchIcon />
-              <SearchField.Input placeholder="搜索网站或域名..." />
-              <SearchField.ClearButton />
-            </SearchField.Group>
-          </SearchField>
+        <div className="flex shrink-0 flex-wrap items-center gap-2.5">
+          {isAdmin && (
+            <ToggleButtonGroup
+              size="sm"
+              selectionMode="single"
+              disallowEmptySelection
+              aria-label="站点视角切换"
+              selectedKeys={new Set([scope])}
+              onSelectionChange={(keys) => {
+                const next = [...keys][0];
+                if (next === "all" || next === "mine") {
+                  setScope(next);
+                  setOwnerFilter("all");
+                  setOwnershipTypeFilter("all");
+                }
+              }}
+            >
+              <ToggleButton id="all">全站托管（{adminWebsitesTotal || adminWebsites.length}）</ToggleButton>
+              <ToggleButton id="mine">我的网站（{websites.length}）</ToggleButton>
+            </ToggleButtonGroup>
+          )}
+
+          {!(isAdmin && scope === "all") && (
+            <SearchField
+              aria-label="搜索网站"
+              value={query}
+              onChange={setQuery}
+              variant="secondary"
+              className="w-52"
+            >
+              <SearchField.Group>
+                <SearchField.SearchIcon />
+                <SearchField.Input placeholder="搜索网站或域名..." />
+                <SearchField.ClearButton />
+              </SearchField.Group>
+            </SearchField>
+          )}
 
           {canWrite && (
             <Button variant="primary" size="sm" onPress={openCreateModal} className="h-9 px-4">
@@ -327,15 +468,85 @@ export function WebsitesPage({
         </div>
       </div>
 
-      {websites.length > 0 && (
-        <KPIGroup aria-label="工作区站点汇总指标">
+      {isAdmin && scope === "all" && (
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <SearchField
+              aria-label="搜索网站"
+              value={query}
+              onChange={setQuery}
+              variant="secondary"
+              className="w-56"
+            >
+              <SearchField.Group>
+                <SearchField.SearchIcon />
+                <SearchField.Input placeholder="搜索站点、域名或归属人..." />
+                <SearchField.ClearButton />
+              </SearchField.Group>
+            </SearchField>
+
+            {ownerOptions.length > 0 && (
+              <Select
+                aria-label="按归属用户筛选"
+                variant="secondary"
+                value={ownerFilter}
+                onChange={(k) => k != null && setOwnerFilter(String(k))}
+                className="w-48"
+              >
+                <Select.Trigger className="h-9 text-xs">
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    <ListBox.Item id="all" textValue="全部归属用户">
+                      全部归属用户
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    {ownerOptions.map((o) => (
+                      <ListBox.Item key={o.id} id={o.id} textValue={o.label}>
+                        {o.label}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+            )}
+
+            <ToggleButtonGroup
+              size="sm"
+              selectionMode="single"
+              disallowEmptySelection
+              aria-label="按归属类型筛选"
+              selectedKeys={new Set([ownershipTypeFilter])}
+              onSelectionChange={(keys) => {
+                const next = [...keys][0];
+                if (next === "all" || next === "personal" || next === "team") {
+                  setOwnershipTypeFilter(next);
+                }
+              }}
+            >
+              <ToggleButton id="all">全部类型</ToggleButton>
+              <ToggleButton id="personal">个人</ToggleButton>
+              <ToggleButton id="team">团队</ToggleButton>
+            </ToggleButtonGroup>
+          </div>
+          <span className="text-xs text-muted tabular-nums">
+            当前显示 {filtered.length} / {activeSites.length} 个托管站点
+          </span>
+        </div>
+      )}
+
+      {activeSites.length > 0 && (
+        <KPIGroup aria-label={isAdmin && scope === "all" ? "全站托管站点汇总指标" : "工作区站点汇总指标"}>
           <KPI>
             <KPI.Header>
-              <KPI.Title>站点总数</KPI.Title>
+              <KPI.Title>{isAdmin && scope === "all" ? "全站托管总数" : "站点总数"}</KPI.Title>
             </KPI.Header>
             <KPI.Content>
-              <KPI.Value value={websites.length} className="tabular-nums">
-                {() => formatExactNumber(websites.length)}
+              <KPI.Value value={activeSites.length} className="tabular-nums">
+                {() => formatExactNumber(isAdmin && scope === "all" ? adminWebsitesTotal || activeSites.length : activeSites.length)}
               </KPI.Value>
             </KPI.Content>
           </KPI>
@@ -412,16 +623,16 @@ export function WebsitesPage({
                 <GlobeIcon className="h-5 w-5" />
               </Surface>
               <div className="text-sm font-semibold text-foreground">
-                {websites.length === 0 ? "还没有配置任何网站" : "未找到匹配的网站"}
+                {activeSites.length === 0 ? "还没有配置任何网站" : "未找到匹配的网站"}
               </div>
               <p className="max-w-sm text-xs text-muted">
-                {websites.length === 0
+                {activeSites.length === 0
                   ? canWrite
                     ? "添加一个网站并嵌入一行轻量级跟踪脚本，即可开始实时统计访问量与访客。"
                     : "当前账号暂无可见网站，请等待管理员或团队将站点授权给您。"
-                  : "尝试修改搜索关键词，或清空搜索查看全部网站。"}
+                  : "尝试修改搜索关键词或筛选条件，查看全部网站。"}
               </p>
-              {websites.length === 0 && canWrite && (
+              {activeSites.length === 0 && canWrite && (
                 <Button variant="primary" size="sm" onPress={openCreateModal} className="mt-1">
                   添加第一个网站
                 </Button>
@@ -551,17 +762,32 @@ export function WebsitesPage({
                         )}
                       </Table.Cell>
                       <Table.Cell className="px-2.5">
-                        <div className="flex flex-col gap-0.5">
-                          <Chip color={site.TeamID ? "accent" : "default"} variant="soft" size="sm" className="w-fit">
-                            <Chip.Label>{site.TeamID ? "团队" : "个人"}</Chip.Label>
-                          </Chip>
-                          <span
-                            className="max-w-[96px] truncate text-[11px] text-muted"
-                            title={site.ReportTimezone || "UTC"}
-                          >
-                            {site.ReportTimezone || "UTC"}
-                          </span>
-                        </div>
+                        {(() => {
+                          const ownerName = site.owner_display_name || site.owner_username || "";
+                          const isOtherOwner = Boolean(currentUserId && site.UserID && site.UserID !== currentUserId);
+                          const subText = site.TeamID
+                            ? site.team_name || site.ReportTimezone || "UTC"
+                            : isAdmin && scope === "all" && ownerName
+                              ? ownerName
+                              : isOtherOwner && ownerName
+                                ? ownerName
+                                : site.ReportTimezone || "UTC";
+                          const tooltipText = [
+                            site.TeamID ? `团队：${site.team_name || "未命名团队"}` : "个人站点",
+                            ownerName ? `归属人：${ownerName}${site.owner_email ? ` (${site.owner_email})` : ""}` : "",
+                            `时区：${site.ReportTimezone || "UTC"}`,
+                          ]
+                            .filter(Boolean)
+                            .join(" · ");
+                          return (
+                            <div className="flex flex-col gap-0.5" title={tooltipText}>
+                              <Chip color={site.TeamID ? "accent" : "default"} variant="soft" size="sm" className="w-fit">
+                                <Chip.Label>{site.TeamID ? "团队" : "个人"}</Chip.Label>
+                              </Chip>
+                              <span className="max-w-[96px] truncate text-[11px] text-muted">{subText}</span>
+                            </div>
+                          );
+                        })()}
                       </Table.Cell>
                       <Table.Cell className="pl-2.5 pr-4">
                         <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
@@ -681,16 +907,155 @@ export function WebsitesPage({
                   </Alert>
                 )}
               </Modal.Body>
-              <Modal.Footer>
-                <Button type="button" size="sm" variant="secondary" onPress={() => setCreateOpen(false)}>
-                  取消
-                </Button>
-                <Button type="submit" size="sm" variant="primary" isDisabled={saving}>
-                  {saving && <Spinner size="sm" color="current" />}
-                  <span>{saving ? "保存中..." : "保存"}</span>
-                </Button>
+              <Modal.Footer className="flex items-center justify-between gap-2">
+                <div>
+                  {isAdmin && editingSite && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      isDisabled={saving}
+                      onPress={() => void openTransferModal(editingSite)}
+                    >
+                      过户归属...
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button type="button" size="sm" variant="secondary" onPress={() => setCreateOpen(false)}>
+                    取消
+                  </Button>
+                  <Button type="submit" size="sm" variant="primary" isDisabled={saving}>
+                    {saving && <Spinner size="sm" color="current" />}
+                    <span>{saving ? "保存中..." : "保存"}</span>
+                  </Button>
+                </div>
               </Modal.Footer>
             </Form>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
+
+      {/* 管理员站点过户弹窗 */}
+      <Modal.Backdrop
+        isOpen={Boolean(transferSite)}
+        onOpenChange={(open) => {
+          if (!open && !transferSaving) setTransferSite(null);
+        }}
+      >
+        <Modal.Container size="md">
+          <Modal.Dialog>
+            <Modal.CloseTrigger />
+            {transferSite && (
+              <>
+                <Modal.Header>
+                  <Modal.Heading>站点过户 · {transferSite.Name}</Modal.Heading>
+                  <p className="mt-1 text-xs text-muted">
+                    将站点归属人或所属团队变更至目标账号；Website ID、公开分享链接与历史统计数据将原样保留，操作会记录审计日志。
+                  </p>
+                </Modal.Header>
+                <Form onSubmit={(e) => void handleConfirmTransfer(e)}>
+                  <Modal.Body className="flex flex-col gap-4">
+                    <Surface variant="secondary" className="rounded-xl px-3.5 py-2.5 text-xs text-muted">
+                      当前归属：
+                      <strong className="text-foreground">
+                        {transferSite.owner_display_name || transferSite.owner_username || transferSite.UserID}
+                      </strong>
+                      {transferSite.owner_email ? ` (${transferSite.owner_email})` : ""}
+                      {transferSite.team_name ? ` · 团队「${transferSite.team_name}」` : " · 个人空间"}
+                    </Surface>
+
+                    {transferLoading ? (
+                      <div className="flex items-center gap-2 py-4 text-xs text-muted">
+                        <Spinner size="sm" />
+                        <span>正在加载平台用户与团队清单...</span>
+                      </div>
+                    ) : (
+                      <>
+                        <Select
+                          fullWidth
+                          variant="secondary"
+                          value={transferUserId}
+                          onChange={(k) => k != null && setTransferUserId(String(k))}
+                          isDisabled={transferSaving}
+                        >
+                          <Label>目标归属用户</Label>
+                          <Select.Trigger>
+                            <Select.Value />
+                            <Select.Indicator />
+                          </Select.Trigger>
+                          <Select.Popover>
+                            <ListBox>
+                              {transferUsers.map((u) => {
+                                const label = `${u.display_name || u.username} (${u.email || u.username})`;
+                                return (
+                                  <ListBox.Item key={u.id} id={u.id} textValue={label}>
+                                    {label}
+                                    <ListBox.ItemIndicator />
+                                  </ListBox.Item>
+                                );
+                              })}
+                            </ListBox>
+                          </Select.Popover>
+                        </Select>
+
+                        <Select
+                          fullWidth
+                          variant="secondary"
+                          value={transferTeamId}
+                          onChange={(k) => k != null && setTransferTeamId(String(k))}
+                          isDisabled={transferSaving}
+                        >
+                          <Label>目标所属团队</Label>
+                          <Select.Trigger>
+                            <Select.Value />
+                            <Select.Indicator />
+                          </Select.Trigger>
+                          <Select.Popover>
+                            <ListBox>
+                              <ListBox.Item id="__personal__" textValue="个人空间（不归属团队）">
+                                个人空间（不归属团队）
+                                <ListBox.ItemIndicator />
+                              </ListBox.Item>
+                              {transferTeams.map((t) => (
+                                <ListBox.Item key={t.id} id={t.id} textValue={t.name}>
+                                  {t.name}
+                                  <ListBox.ItemIndicator />
+                                </ListBox.Item>
+                              ))}
+                            </ListBox>
+                          </Select.Popover>
+                        </Select>
+                      </>
+                    )}
+
+                    {transferError && (
+                      <Alert status="danger">
+                        <Alert.Indicator />
+                        <Alert.Content>
+                          <Alert.Description>{transferError}</Alert.Description>
+                        </Alert.Content>
+                      </Alert>
+                    )}
+                  </Modal.Body>
+                  <Modal.Footer>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      isDisabled={transferSaving}
+                      onPress={() => setTransferSite(null)}
+                    >
+                      取消
+                    </Button>
+                    <Button type="submit" size="sm" variant="primary" isDisabled={transferLoading || transferSaving || !transferUserId}>
+                      {transferSaving && <Spinner size="sm" color="current" />}
+                      <span>{transferSaving ? "过户中..." : "确认过户"}</span>
+                    </Button>
+                  </Modal.Footer>
+                </Form>
+              </>
+            )}
           </Modal.Dialog>
         </Modal.Container>
       </Modal.Backdrop>

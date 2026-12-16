@@ -98,6 +98,10 @@ export interface WebsiteItem {
   ShareID: string;
   ReportTimezone: string;
   ResetAt?: string | null;
+  owner_username?: string;
+  owner_display_name?: string;
+  owner_email?: string;
+  team_name?: string;
 }
 
 export type TeamRole = "team-owner" | "team-manager" | "team-member" | "team-view-only";
@@ -110,12 +114,39 @@ export interface TeamMembershipView {
   created_at: string;
 }
 
+export interface TeamAdminView {
+  id: string;
+  name: string;
+  access_code: string;
+  owner_user_id?: string;
+  owner_username?: string;
+  owner_display_name?: string;
+  member_count: number;
+  website_count: number;
+  my_role?: TeamRole;
+  is_member: boolean;
+  created_at: string;
+}
+
 export interface TeamMemberDetail {
   id: string;
   team_id: string;
   user_id: string;
   username: string;
+  display_name?: string;
+  email?: string;
   role: TeamRole;
+  created_at: string;
+}
+
+export interface TeamWebsiteItem {
+  id: string;
+  name: string;
+  domain: string;
+  user_id: string;
+  owner_username?: string;
+  owner_display_name?: string;
+  share_id?: string;
   created_at: string;
 }
 
@@ -1013,6 +1044,79 @@ export function assignWebsiteTeam(token: string, websiteId: string, teamId: stri
   );
 }
 
+export function listAdminWebsites(
+  token: string,
+  limit = 200,
+  offset = 0,
+): Promise<{ items: WebsiteItem[]; total: number }> {
+  const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return requestJson<{ items: WebsiteItem[]; total: number }>(`/v1/workspace/website/admin?${qs}`, {}, token);
+}
+
+export function adminUpdateWebsite(
+  token: string,
+  websiteId: string,
+  payload: { name?: string; domain?: string; report_timezone?: string },
+): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(
+    `/v1/workspace/website/admin/${websiteId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function adminTransferWebsite(
+  token: string,
+  websiteId: string,
+  payload: { user_id: string; team_id: string | null },
+): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(
+    `/v1/workspace/website/admin/${websiteId}/transfer`,
+    {
+      method: "PATCH",
+      headers: { "X-Umami-Confirm": "workspace.website.write" },
+      body: JSON.stringify(payload),
+    },
+    token,
+  );
+}
+
+export function adminUpdateWebsiteShare(token: string, websiteId: string, enabled: boolean): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(
+    `/v1/workspace/website/admin/${websiteId}/share`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ enabled }),
+    },
+    token,
+  );
+}
+
+export function adminResetWebsiteData(token: string, websiteId: string): Promise<WebsiteItem> {
+  return requestJson<WebsiteItem>(
+    `/v1/workspace/website/admin/${websiteId}/reset`,
+    {
+      method: "POST",
+      headers: { "X-Umami-Confirm": "workspace.website.write" },
+    },
+    token,
+  );
+}
+
+export function adminDeleteWebsite(token: string, websiteId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(
+    `/v1/workspace/website/admin/${websiteId}`,
+    {
+      method: "DELETE",
+      headers: { "X-Umami-Confirm": "workspace.website.write" },
+    },
+    token,
+  );
+}
+
 export function listMyTeams(token: string): Promise<{ items: TeamMembershipView[] }> {
   return requestJson<{ items: TeamMembershipView[] }>("/v1/iam/team/me", {}, token);
 }
@@ -1023,6 +1127,17 @@ export function createTeam(token: string, name: string): Promise<TeamMembershipV
     {
       method: "POST",
       body: JSON.stringify({ name }),
+    },
+    token,
+  );
+}
+
+export function deleteMyTeam(token: string, teamId: string): Promise<{ ok: boolean; detached_websites: number }> {
+  return requestJson<{ ok: boolean; detached_websites: number }>(
+    `/v1/iam/team/me/${teamId}`,
+    {
+      method: "DELETE",
+      headers: { "X-Umami-Confirm": "me.iam.team.write" },
     },
     token,
   );
@@ -1041,6 +1156,10 @@ export function joinTeamByCode(token: string, accessCode: string): Promise<TeamM
 
 export function listTeamMembers(token: string, teamId: string): Promise<{ items: TeamMemberDetail[] }> {
   return requestJson<{ items: TeamMemberDetail[] }>(`/v1/iam/team/me/${teamId}/members`, {}, token);
+}
+
+export function listTeamWebsites(token: string, teamId: string): Promise<{ items: TeamWebsiteItem[] }> {
+  return requestJson<{ items: TeamWebsiteItem[] }>(`/v1/iam/team/me/${teamId}/websites`, {}, token);
 }
 
 export function addTeamMember(
@@ -1081,6 +1200,74 @@ export function removeTeamMember(token: string, teamId: string, userId: string):
 
 export function rotateTeamAccessCode(token: string, teamId: string): Promise<TeamMembershipView> {
   return requestJson<TeamMembershipView>(`/v1/iam/team/me/${teamId}/access-code`, { method: "POST" }, token);
+}
+
+export function listAdminTeams(
+  token: string,
+  limit = 100,
+  offset = 0,
+): Promise<{ items: TeamAdminView[]; total: number }> {
+  const qs = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return requestJson<{ items: TeamAdminView[]; total: number }>(`/v1/iam/team/admin?${qs}`, {}, token);
+}
+
+export function adminListTeamMembers(token: string, teamId: string): Promise<{ items: TeamMemberDetail[] }> {
+  return requestJson<{ items: TeamMemberDetail[] }>(`/v1/iam/team/admin/${teamId}/members`, {}, token);
+}
+
+export function adminListTeamWebsites(token: string, teamId: string): Promise<{ items: TeamWebsiteItem[] }> {
+  return requestJson<{ items: TeamWebsiteItem[] }>(`/v1/iam/team/admin/${teamId}/websites`, {}, token);
+}
+
+export function adminAddTeamMember(
+  token: string,
+  teamId: string,
+  username: string,
+  role: TeamRole,
+): Promise<TeamMemberDetail> {
+  return requestJson<TeamMemberDetail>(
+    `/v1/iam/team/admin/${teamId}/members`,
+    {
+      method: "POST",
+      body: JSON.stringify({ username, role }),
+    },
+    token,
+  );
+}
+
+export function adminUpdateTeamMemberRole(
+  token: string,
+  teamId: string,
+  userId: string,
+  role: TeamRole,
+): Promise<TeamMemberDetail> {
+  return requestJson<TeamMemberDetail>(
+    `/v1/iam/team/admin/${teamId}/members/${userId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    },
+    token,
+  );
+}
+
+export function adminRemoveTeamMember(token: string, teamId: string, userId: string): Promise<{ ok: boolean }> {
+  return requestJson<{ ok: boolean }>(`/v1/iam/team/admin/${teamId}/members/${userId}`, { method: "DELETE" }, token);
+}
+
+export function adminRotateTeamAccessCode(token: string, teamId: string): Promise<TeamMembershipView> {
+  return requestJson<TeamMembershipView>(`/v1/iam/team/admin/${teamId}/access-code`, { method: "POST" }, token);
+}
+
+export function adminDeleteTeam(token: string, teamId: string): Promise<{ ok: boolean; detached_websites: number }> {
+  return requestJson<{ ok: boolean; detached_websites: number }>(
+    `/v1/iam/team/admin/${teamId}`,
+    {
+      method: "DELETE",
+      headers: { "X-Umami-Confirm": "iam.team.write" },
+    },
+    token,
+  );
 }
 
 export function runFunnelReport(

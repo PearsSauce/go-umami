@@ -21,12 +21,21 @@ import {
 import { type FormEvent, useEffect, useMemo, useState } from "react";
 
 import {
+  adminDeleteWebsite,
+  adminListUsers,
+  adminResetWebsiteData,
+  adminTransferWebsite,
+  adminUpdateWebsite,
+  adminUpdateWebsiteShare,
   deleteWebsite,
+  listAdminTeams,
   resetWebsiteData,
   sendLiveBeaconEvent,
   type SystemRole,
+  type TeamAdminView,
   updateWebsite,
   updateWebsiteShare,
+  type UserProfile,
   type WebsiteItem,
 } from "../../../shared/apiClient";
 import { copyToClipboard } from "../../../shared/clipboard";
@@ -39,7 +48,9 @@ export interface WebsiteSettingsPageProps {
   userRole: SystemRole;
   website: WebsiteItem;
   siteUrl?: string;
+  isAdminManaged?: boolean;
   onWebsiteUpdated: (updated: WebsiteItem) => void;
+  onWebsitesChanged?: () => Promise<void>;
   onWebsiteDeleted: (websiteId: string) => void;
 }
 
@@ -48,7 +59,9 @@ export function WebsiteSettingsPage({
   userRole,
   website,
   siteUrl = "",
+  isAdminManaged = false,
   onWebsiteUpdated,
+  onWebsitesChanged,
   onWebsiteDeleted,
 }: WebsiteSettingsPageProps) {
   const [name, setName] = useState(website.Name);
@@ -67,16 +80,44 @@ export function WebsiteSettingsPage({
   const [resetBusy, setResetBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const [adminUsers, setAdminUsers] = useState<UserProfile[]>([]);
+  const [adminTeams, setAdminTeams] = useState<TeamAdminView[]>([]);
+  const [targetUserId, setTargetUserId] = useState<string>(website.UserID || "");
+  const [targetTeamId, setTargetTeamId] = useState<string>(website.TeamID || "__personal__");
+  const [transferOpen, setTransferOpen] = useState(false);
+  const [transferBusy, setTransferBusy] = useState(false);
+
+  const isAdmin = userRole === "admin";
   const canWrite = userRole !== "view-only";
 
   useEffect(() => {
     setName(website.Name);
     setDomain(website.Domain);
     setReportTimezone(website.ReportTimezone || "UTC");
+    setTargetUserId(website.UserID || "");
+    setTargetTeamId(website.TeamID || "__personal__");
     setDeleteConfirmText("");
     setResetConfirmText("");
     setError(null);
-  }, [website.ID, website.Name, website.Domain, website.ReportTimezone]);
+  }, [website.ID, website.Name, website.Domain, website.ReportTimezone, website.UserID, website.TeamID]);
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const [uRes, tRes] = await Promise.all([adminListUsers(token, { limit: 200 }), listAdminTeams(token, 100, 0)]);
+        if (cancelled) return;
+        setAdminUsers(uRes.items.filter((u) => !u.disabled));
+        setAdminTeams(tRes.items);
+      } catch {
+        // 忽略目录加载瞬时错误。
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isAdmin, token]);
 
   const timezoneChoices = useMemo(() => {
     const current = website.ReportTimezone || "UTC";
@@ -114,11 +155,14 @@ export function WebsiteSettingsPage({
     setSavingInfo(true);
     setError(null);
     try {
-      const updated = await updateWebsite(token, website.ID, {
+      const payload = {
         name: name.trim(),
         domain: normalizedDomain,
         report_timezone: reportTimezone,
-      });
+      };
+      const updated = isAdminManaged
+        ? await adminUpdateWebsite(token, website.ID, payload)
+        : await updateWebsite(token, website.ID, payload);
       onWebsiteUpdated(updated);
       toast.success("网站基本信息已保存");
     } catch (err) {
@@ -133,13 +177,37 @@ export function WebsiteSettingsPage({
     setShareBusy(true);
     setError(null);
     try {
-      const updated = await updateWebsiteShare(token, website.ID, nextEnabled);
+      const updated = isAdminManaged
+        ? await adminUpdateWebsiteShare(token, website.ID, nextEnabled)
+        : await updateWebsiteShare(token, website.ID, nextEnabled);
       onWebsiteUpdated(updated);
       toast.success(updated.ShareID ? "已开启公开分享链接" : "已关闭公开分享链接");
     } catch (err) {
       setError(err instanceof Error ? err.message : "更新公开分享设置失败");
     } finally {
       setShareBusy(false);
+    }
+  };
+
+  const handleConfirmTransfer = async () => {
+    if (!isAdmin || !targetUserId) return;
+    setTransferBusy(true);
+    setError(null);
+    try {
+      const updated = await adminTransferWebsite(token, website.ID, {
+        user_id: targetUserId,
+        team_id: targetTeamId === "__personal__" ? null : targetTeamId,
+      });
+      onWebsiteUpdated(updated);
+      if (onWebsitesChanged) {
+        await onWebsitesChanged();
+      }
+      setTransferOpen(false);
+      toast.success(`已将网站「${updated.Name}」过户至 ${updated.owner_display_name || updated.owner_username || "目标用户"}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "过户站点失败");
+    } finally {
+      setTransferBusy(false);
     }
   };
 
@@ -163,7 +231,11 @@ export function WebsiteSettingsPage({
     setDeleteBusy(true);
     setError(null);
     try {
-      await deleteWebsite(token, website.ID);
+      if (isAdminManaged) {
+        await adminDeleteWebsite(token, website.ID);
+      } else {
+        await deleteWebsite(token, website.ID);
+      }
       setDeleteOpen(false);
       toast.success(`已删除网站「${website.Name}」`);
       onWebsiteDeleted(website.ID);
@@ -179,7 +251,9 @@ export function WebsiteSettingsPage({
     setResetBusy(true);
     setError(null);
     try {
-      const updated = await resetWebsiteData(token, website.ID);
+      const updated = isAdminManaged
+        ? await adminResetWebsiteData(token, website.ID)
+        : await resetWebsiteData(token, website.ID);
       setResetOpen(false);
       setResetConfirmText("");
       onWebsiteUpdated(updated);
@@ -386,6 +460,110 @@ export function WebsiteSettingsPage({
         </Card.Content>
       </Card>
 
+      {isAdmin && (
+        <Card>
+          <Card.Header>
+            <div className="flex flex-wrap items-center gap-2">
+              <Card.Title className="text-base">归属与过户</Card.Title>
+              <Chip size="sm" variant="soft" color="accent">
+                <Chip.Label>管理员治理</Chip.Label>
+              </Chip>
+            </div>
+            <Card.Description>
+              将站点过户给平台内其他活跃用户，或直接调整所属协作团队；Website ID、分享链接与历史统计完整保留
+            </Card.Description>
+          </Card.Header>
+          <Card.Content className="flex flex-col gap-4">
+            <Surface variant="secondary" className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl px-4 py-2.5 text-xs text-muted">
+              <span>
+                当前归属用户：
+                <strong className="text-foreground">
+                  {website.owner_display_name || website.owner_username || website.UserID || "—"}
+                </strong>
+                {website.owner_email ? ` (${website.owner_email})` : ""}
+              </span>
+              <span>
+                当前所属团队：
+                <strong className="text-foreground">{website.team_name || "个人空间"}</strong>
+              </span>
+            </Surface>
+
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <Select
+                fullWidth
+                variant="secondary"
+                value={targetUserId}
+                onChange={(k) => k != null && setTargetUserId(String(k))}
+                isDisabled={transferBusy || adminUsers.length === 0}
+              >
+                <Label>目标归属用户</Label>
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    {adminUsers.map((u) => {
+                      const label = `${u.display_name || u.username} (${u.email || u.username})`;
+                      return (
+                        <ListBox.Item key={u.id} id={u.id} textValue={label}>
+                          {label}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      );
+                    })}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+
+              <Select
+                fullWidth
+                variant="secondary"
+                value={targetTeamId}
+                onChange={(k) => k != null && setTargetTeamId(String(k))}
+                isDisabled={transferBusy}
+              >
+                <Label>目标所属团队</Label>
+                <Select.Trigger>
+                  <Select.Value />
+                  <Select.Indicator />
+                </Select.Trigger>
+                <Select.Popover>
+                  <ListBox>
+                    <ListBox.Item id="__personal__" textValue="个人空间（不归属团队）">
+                      个人空间（不归属团队）
+                      <ListBox.ItemIndicator />
+                    </ListBox.Item>
+                    {adminTeams.map((t) => (
+                      <ListBox.Item key={t.id} id={t.id} textValue={t.name}>
+                        {t.name}
+                        <ListBox.ItemIndicator />
+                      </ListBox.Item>
+                    ))}
+                  </ListBox>
+                </Select.Popover>
+              </Select>
+            </div>
+
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="primary"
+                isDisabled={
+                  transferBusy ||
+                  !targetUserId ||
+                  (targetUserId === (website.UserID || "") &&
+                    (targetTeamId === "__personal__" ? !website.TeamID : targetTeamId === website.TeamID))
+                }
+                onPress={() => setTransferOpen(true)}
+              >
+                确认过户
+              </Button>
+            </div>
+          </Card.Content>
+        </Card>
+      )}
+
       {canWrite && (
         <Card className="border border-danger/25">
           <Card.Header>
@@ -452,6 +630,50 @@ export function WebsiteSettingsPage({
           </Card.Content>
         </Card>
       )}
+
+      <AlertDialog.Backdrop
+        isOpen={transferOpen}
+        onOpenChange={(open) => {
+          if (!open && !transferBusy) setTransferOpen(false);
+        }}
+        isDismissable={!transferBusy}
+        isKeyboardDismissDisabled={transferBusy}
+      >
+        <AlertDialog.Container size="sm">
+          <AlertDialog.Dialog>
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="warning" />
+              <AlertDialog.Heading>确认执行站点过户</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body>
+              <p className="text-xs leading-relaxed text-muted">
+                即将把网站 <strong className="text-foreground">{website.Name}</strong>（{website.Domain}）过户至{" "}
+                <strong className="text-foreground">
+                  {adminUsers.find((u) => u.id === targetUserId)?.display_name ||
+                    adminUsers.find((u) => u.id === targetUserId)?.username ||
+                    targetUserId}
+                </strong>
+                ，所属团队设为{" "}
+                <strong className="text-foreground">
+                  {targetTeamId === "__personal__"
+                    ? "个人空间"
+                    : adminTeams.find((t) => t.id === targetTeamId)?.name || targetTeamId}
+                </strong>
+                。原归属人将立即失去非团队访问权限，操作会记录服务端审计日志。
+              </p>
+            </AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button size="sm" variant="tertiary" isDisabled={transferBusy} onPress={() => setTransferOpen(false)}>
+                取消
+              </Button>
+              <Button size="sm" variant="primary" isDisabled={transferBusy} onPress={() => void handleConfirmTransfer()}>
+                {transferBusy && <Spinner size="sm" color="current" />}
+                <span>{transferBusy ? "过户中..." : "确认过户"}</span>
+              </Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </AlertDialog.Backdrop>
 
       <AlertDialog.Backdrop
         isOpen={resetOpen}
