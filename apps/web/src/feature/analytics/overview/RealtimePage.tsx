@@ -28,6 +28,7 @@ import {
   type OverviewFilterParams,
   type WebsiteItem,
 } from "../../../shared/apiClient";
+import { formatRegionDisplayName, formatRegionShortName } from "../../../shared/chinaRegions";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import { formatExactNumber, formatRelativeTime } from "../../../shared/dateRange";
 import { CloseIcon, RefreshIcon } from "../../../shared/icons";
@@ -110,7 +111,7 @@ function formatEventLocation(ev: EventDetailItem): string {
   const countryCode = ev.country?.trim().toUpperCase() ?? "";
   const countryGeo = countryCode ? lookupCountryByAlpha2(countryCode) : null;
   const countryName = countryGeo?.name ?? countryCode;
-  const region = ev.region?.trim() ?? "";
+  const region = formatRegionShortName(ev.region ?? "", countryCode);
   const city = ev.city?.trim() ?? "";
 
   if (countryCode === "CN") {
@@ -246,7 +247,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
       });
     }
     if (geoFilters.region) {
-      entries.push({ key: "region", label: "省 / 州", value: geoFilters.region });
+      entries.push({ key: "region", label: "省 / 州", value: formatRegionDisplayName(geoFilters.region) });
     }
     if (geoFilters.city) {
       entries.push({ key: "city", label: "城市", value: geoFilters.city });

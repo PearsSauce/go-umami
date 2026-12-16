@@ -20,6 +20,12 @@ import worldAtlas from "world-atlas/countries-50m.json";
 
 import type { MetricItem } from "./apiClient";
 import {
+  formatRegionDisplayName,
+  formatRegionShortName,
+  lookupChinaProvinceName,
+  normalizeChinaProvinceName,
+} from "./chinaRegions";
+import {
   type CountryGeoEntry,
   type LngLatBoundsTuple,
   lookupCountryByAlpha2,
@@ -160,15 +166,6 @@ function readInitialMapMode(storageKey: string, fallback: GeoMapMode): GeoMapMod
   } catch {
     return fallback;
   }
-}
-
-// 统一归一化中国省/直辖市/自治区/特别行政区名称，兼容带或不带行政后缀的归属地字段。
-function normalizeProvinceName(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .replace(/(壮族自治区|回族自治区|维吾尔自治区|特别行政区|自治区|省|市)$/u, "")
-    .replace(/\s+/g, " ");
 }
 
 // 切分跨 ±180° 国际日期变更线的多边形环（如俄罗斯楚科奇半岛与斐济），
@@ -1116,7 +1113,10 @@ export function VisitorGeoMap({
     const hitCountry = activeCity
       ? cityItems.find((c) => c.value === activeCity && c.country)?.country
       : regionItems.find((r) => r.value === activeRegion && r.country)?.country;
-    if (hitCountry && CHINA_ISO_SET.has(hitCountry.trim().toUpperCase())) {
+    const isChinaHit =
+      (hitCountry && CHINA_ISO_SET.has(hitCountry.trim().toUpperCase())) ||
+      Boolean(activeRegion && lookupChinaProvinceName(activeRegion));
+    if (isChinaHit) {
       handleChangeMapMode("china-2d");
     }
   }, [activeRegion, activeCity, regionItems, cityItems, handleChangeMapMode]);
@@ -1182,19 +1182,38 @@ export function VisitorGeoMap({
       };
     }
 
-    const normRegionMap = new Map<string, { visitors: number; rawValue: string }>();
+    const normRegionMap = new Map<string, { visitors: number; rawValue: string; bestVisitors: number }>();
     for (const item of regionItems) {
       const val = item.value?.trim();
       if (!val || val === "(direct)" || item.visitors <= 0) continue;
       const c = (item.country ?? "").trim().toUpperCase();
       if (c && !CHINA_ISO_SET.has(c)) continue;
-      const key = normalizeProvinceName(val);
+      const key = normalizeChinaProvinceName(val, c);
       if (!key) continue;
       const prev = normRegionMap.get(key);
-      normRegionMap.set(key, {
-        visitors: (prev?.visitors ?? 0) + item.visitors,
-        rawValue: prev ? prev.rawValue : val,
-      });
+      if (!prev) {
+        normRegionMap.set(key, { visitors: item.visitors, rawValue: val, bestVisitors: item.visitors });
+      } else {
+        normRegionMap.set(key, {
+          visitors: prev.visitors + item.visitors,
+          rawValue: item.visitors > prev.bestVisitors ? val : prev.rawValue,
+          bestVisitors: Math.max(prev.bestVisitors, item.visitors),
+        });
+      }
+    }
+
+    // 港澳台在原版 Umami 或部分归属地库中可能仅带国家/地区码（HK/TW/MO）而无细分 region，取两者较大值确保热力准确。
+    const sarCountryMap: Record<string, string> = { HK: "香港", MO: "澳门", TW: "台湾" };
+    for (const item of items) {
+      const code = (item.value ?? "").trim().toUpperCase();
+      const shortName = sarCountryMap[code];
+      if (!shortName || item.visitors <= 0) continue;
+      const prev = normRegionMap.get(shortName);
+      if (!prev) {
+        normRegionMap.set(shortName, { visitors: item.visitors, rawValue: shortName, bestVisitors: item.visitors });
+      } else if (item.visitors > prev.visitors) {
+        normRegionMap.set(shortName, { ...prev, visitors: item.visitors });
+      }
     }
 
     const citiesByProvince = new Map<string, { city: string; visitors: number }[]>();
@@ -1204,20 +1223,20 @@ export function VisitorGeoMap({
       if (!cityName || cityName === "(direct)" || !regionName || item.visitors <= 0) continue;
       const c = (item.country ?? "").trim().toUpperCase();
       if (c && !CHINA_ISO_SET.has(c)) continue;
-      const key = normalizeProvinceName(regionName);
+      const key = normalizeChinaProvinceName(regionName, c);
       if (!key) continue;
       const list = citiesByProvince.get(key) ?? [];
       list.push({ city: cityName, visitors: item.visitors });
       citiesByProvince.set(key, list);
     }
 
-    const activeRegionNorm = activeRegion ? normalizeProvinceName(activeRegion) : "";
+    const activeRegionNorm = activeRegion ? normalizeChinaProvinceName(activeRegion) : "";
     let maxProvV = 0;
     let hitCount = 0;
 
     const prelim = chinaBundle.regions.features.map((f) => {
       const p = f.properties;
-      const candidates = [p.name, p.shortName, p.nameEn].map((c) => normalizeProvinceName(c)).filter(Boolean);
+      const candidates = [p.name, p.shortName, p.nameEn].map((c) => normalizeChinaProvinceName(c)).filter(Boolean);
       let visitors = 0;
       let rawRegionKey = "";
       let topCitiesLabel = "";
@@ -1261,7 +1280,7 @@ export function VisitorGeoMap({
     };
 
     return { enrichedChinaRegions: fc, activeProvinceCount: hitCount };
-  }, [chinaBundle, regionItems, cityItems, activeRegion, totalVisitors]);
+  }, [chinaBundle, items, regionItems, cityItems, activeRegion, totalVisitors]);
 
   // 2D 中国省名标注：按缩放层级做空间避让，防止京津与港澳重影。
   const visibleProvinceLabels = useMemo(() => {
@@ -1529,7 +1548,14 @@ export function VisitorGeoMap({
                   </div>
                   {(hoveredArc.arc.originRegion || hoveredArc.arc.originCountry) && (
                     <div className="text-[11px] text-muted">
-                      {[hoveredArc.arc.originRegion, hoveredArc.arc.originCountry].filter(Boolean).join(" · ")}
+                      {[
+                        hoveredArc.arc.originRegion
+                          ? formatRegionShortName(hoveredArc.arc.originRegion, hoveredArc.arc.originCountry)
+                          : "",
+                        hoveredArc.arc.originCountry,
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")}
                     </div>
                   )}
                   <div className="flex items-center justify-between gap-3 pt-0.5 tabular-nums text-foreground">
@@ -1751,7 +1777,7 @@ export function VisitorGeoMap({
           {chinaLoading && <Spinner size="sm" color="accent" aria-label="加载中国省级地图" />}
           {activeRegion && (
             <Chip size="sm" variant="soft" color="warning">
-              <Chip.Label>已筛选：{activeRegion}</Chip.Label>
+              <Chip.Label>已筛选：{formatRegionDisplayName(activeRegion)}</Chip.Label>
             </Chip>
           )}
         </>

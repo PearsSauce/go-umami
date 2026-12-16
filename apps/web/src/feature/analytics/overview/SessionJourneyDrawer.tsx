@@ -4,6 +4,7 @@ import { Alert, Button, Chip, Drawer, EmptyState, Skeleton, Surface } from "@her
 import { useEffect, useMemo, useState } from "react";
 
 import { type EventDetailItem, fetchOverviewEvents } from "../../../shared/apiClient";
+import { formatRegionShortName } from "../../../shared/chinaRegions";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import { formatDateTime, formatDurationSeconds, formatExactNumber } from "../../../shared/dateRange";
 
@@ -24,7 +25,7 @@ export function formatGeoLocation(country?: string, region?: string, city?: stri
   const code = country?.trim().toUpperCase() ?? "";
   const geo = code ? lookupCountryByAlpha2(code) : null;
   const countryName = geo?.name ?? code;
-  const reg = region?.trim() ?? "";
+  const reg = formatRegionShortName(region ?? "", code);
   const ct = city?.trim() ?? "";
   if (code === "CN") {
     if (reg && ct && reg !== ct) return `中国 · ${reg} · ${ct}`;

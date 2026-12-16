@@ -37,6 +37,7 @@ import {
   type TimeSeriesPoint,
   type WebsiteItem,
 } from "../../../shared/apiClient";
+import { formatRegionDisplayName, formatRegionShortName } from "../../../shared/chinaRegions";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import { downloadCsv } from "../../../shared/csvExport";
 import {
@@ -221,7 +222,9 @@ function MetricBreakdownCard({
               : "(未知)"
             : countryGeo
               ? `${countryGeo.name} (${countryGeo.code})`
-              : rawVal;
+              : activeTab === "region"
+                ? formatRegionDisplayName(rawVal, item.country)
+                : rawVal;
           const barPct = Math.max(3, Math.round((item.visitors / maxVal) * 100));
           const pctLabel = formatPercent((item.visitors / denom) * 100);
           const isFiltered = activeFilterValue !== undefined && activeFilterValue === rawVal;
@@ -229,7 +232,9 @@ function MetricBreakdownCard({
 
           const geoContext =
             !isFallbackDirect && activeTab === "city"
-              ? [item.region, item.country].filter(Boolean).join(" · ")
+              ? [item.region ? formatRegionShortName(item.region, item.country) : "", item.country]
+                  .filter(Boolean)
+                  .join(" · ")
               : !isFallbackDirect && activeTab === "region"
                 ? (item.country ?? "")
                 : "";
@@ -705,7 +710,11 @@ export function WebsiteOverviewPage({
             <TagGroup.List>
               {activeFilterEntries.map(([k, val]) => {
                 const countryGeo = k === "country" ? lookupCountryByAlpha2(val) : null;
-                const displayVal = countryGeo ? `${countryGeo.name} (${countryGeo.code})` : val;
+                const displayVal = countryGeo
+                  ? `${countryGeo.name} (${countryGeo.code})`
+                  : k === "region"
+                    ? formatRegionDisplayName(val)
+                    : val;
                 return (
                   <Tag key={k} id={k} textValue={`${FILTER_LABELS[k]}: ${displayVal}`}>
                     {FILTER_LABELS[k]}: {displayVal}

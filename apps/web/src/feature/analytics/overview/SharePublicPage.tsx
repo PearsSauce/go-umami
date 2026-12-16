@@ -23,6 +23,7 @@ import {
   type PublicSiteSettings,
   type SharedOverviewResponse,
 } from "../../../shared/apiClient";
+import { formatRegionDisplayName, formatRegionShortName } from "../../../shared/chinaRegions";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import {
   buildDateWindow,
@@ -67,8 +68,12 @@ function formatGeoRowLabel(tab: ShareGeoTab, item: MetricItem): string {
     const geo = lookupCountryByAlpha2(item.value);
     return geo ? `${geo.name} (${geo.code})` : item.value;
   }
+  if (tab === "region") {
+    return formatRegionDisplayName(item.value, item.country);
+  }
   if (tab === "city" && item.region && item.region !== item.value) {
-    return `${item.value} · ${item.region}`;
+    const regionLabel = formatRegionShortName(item.region, item.country);
+    return regionLabel && regionLabel !== item.value ? `${item.value} · ${regionLabel}` : item.value;
   }
   return item.value;
 }
@@ -174,7 +179,7 @@ export function SharePublicPage({
       });
     }
     if (geoFilters.region) {
-      entries.push({ key: "region", label: "省 / 州", value: geoFilters.region });
+      entries.push({ key: "region", label: "省 / 州", value: formatRegionDisplayName(geoFilters.region) });
     }
     if (geoFilters.city) {
       entries.push({ key: "city", label: "城市", value: geoFilters.city });

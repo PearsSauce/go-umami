@@ -19,6 +19,7 @@ import {
   type MetricItem,
   type OverviewFilterParams,
 } from "../../../shared/apiClient";
+import { formatRegionDisplayName, formatRegionShortName } from "../../../shared/chinaRegions";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import { downloadCsv } from "../../../shared/csvExport";
 import { formatExactNumber, formatPercent, formatShortNumber } from "../../../shared/dateRange";
@@ -63,13 +64,15 @@ function formatDimensionValue(dimension: string, item: MetricItem): { primary: s
   if (dimension === "city") {
     return {
       primary: raw,
-      context: [item.region, item.country].filter(Boolean).join(" · "),
+      context: [item.region ? formatRegionShortName(item.region, item.country) : "", item.country]
+        .filter(Boolean)
+        .join(" · "),
       clickable: true,
     };
   }
   if (dimension === "region") {
     return {
-      primary: raw,
+      primary: formatRegionDisplayName(raw, item.country),
       context: item.country ?? "",
       clickable: true,
     };
