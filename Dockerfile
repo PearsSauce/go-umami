@@ -7,9 +7,11 @@ ARG GO_IMAGE=golang:1.27-bookworm
 ARG GOPROXY=https://proxy.golang.org,direct
 
 # ---------- Stage 1: Go 单二进制与迁移 CLI 编译 ----------
-FROM ${GO_IMAGE} AS backend-builder
+FROM --platform=$BUILDPLATFORM ${GO_IMAGE} AS backend-builder
 WORKDIR /src
 
+ARG TARGETOS=linux
+ARG TARGETARCH
 ARG GOPROXY
 ENV GOPROXY=${GOPROXY}
 
@@ -25,8 +27,8 @@ COPY shared ./shared
 RUN test -f internal/platform/webembed/assets/dist/index.html \
  && test -f internal/platform/webembed/assets/scripts/script.js
 
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/umami-server ./cmd/server \
- && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/umami-migrate ./cmd/migrate-umami
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/umami-server ./cmd/server \
+ && CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/umami-migrate ./cmd/migrate-umami
 
 # ---------- Stage 2: 最小生产运行镜像（零 Bun / 零 Node） ----------
 FROM debian:bookworm-slim AS runtime

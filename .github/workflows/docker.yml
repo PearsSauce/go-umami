@@ -1,0 +1,119 @@
+name: Build and Publish go-umami Docker Image
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+    paths-ignore:
+      - "apps/web/**"
+      - "packages/tracker/**"
+      - "README.md"
+      - "README.zh-CN.md"
+      - "LICENSE"
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - "apps/web/**"
+      - "packages/tracker/**"
+      - "README.md"
+      - "README.zh-CN.md"
+      - "LICENSE"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: go-umami
+
+jobs:
+  check-backend:
+    name: SQL and Backend Checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Verify prebuilt web assets
+        run: |
+          test -f internal/platform/webembed/assets/dist/index.html
+          test -f internal/platform/webembed/assets/scripts/script.js
+
+      - name: Scan SQL for forbidden SELECT *
+        run: |
+          if grep -rnE 'SELECT[[:space:]]+\*' internal/ shared/ --include='*.go' --include='*.sql' | grep -v '_test\.go'; then
+            echo "SQL_SCAN_FAIL: detected forbidden SELECT * query"
+            exit 1
+          fi
+
+      - name: Run Go vet, static checkers and unit tests
+        run: |
+          go vet ./...
+          go run ./cmd/ddlcheck
+          go run ./cmd/routecheck
+          go run ./cmd/proccheck
+          go run ./cmd/txcheck
+          go test ./shared/... ./internal/... ./cmd/...
+
+  build-and-push:
+    name: Build and Push Docker Image (go-umami)
+    needs: check-backend
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=,format=short
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
