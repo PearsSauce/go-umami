@@ -9,8 +9,11 @@ on:
     paths-ignore:
       - "apps/web/**"
       - "packages/tracker/**"
-      - "README.md"
-      - "README.zh-CN.md"
+      - "deploy/**"
+      - ".env*.example"
+      - "docker-compose.yml"
+      - ".cnb.yml"
+      - "README*.md"
       - "LICENSE"
   pull_request:
     branches:
@@ -18,8 +21,11 @@ on:
     paths-ignore:
       - "apps/web/**"
       - "packages/tracker/**"
-      - "README.md"
-      - "README.zh-CN.md"
+      - "deploy/**"
+      - ".env*.example"
+      - "docker-compose.yml"
+      - ".cnb.yml"
+      - "README*.md"
       - "LICENSE"
   workflow_dispatch:
 
