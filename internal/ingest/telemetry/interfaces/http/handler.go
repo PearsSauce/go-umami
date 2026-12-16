@@ -12,6 +12,7 @@ import (
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	teleworker "umami-go/internal/ingest/telemetry/interfaces/worker"
 	"umami-go/shared/common/apperr"
+	"umami-go/shared/common/clientinfo"
 	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/http/response"
 )
@@ -21,6 +22,7 @@ type Handler struct {
 	sites   teledomain.WebsiteLookup
 	limiter teledomain.ErrorRateLimiter
 	spool   *teleworker.Spool
+	salt    string
 }
 
 func NewHandler(
@@ -33,6 +35,12 @@ func NewHandler(
 		limiter: limiter,
 		spool:   spool,
 	}
+}
+
+// WithSalt 绑定与事件采集一致的月度会话派生盐值，使匿名浏览器报错可归并到同一 affected_sessions。
+func (h *Handler) WithSalt(salt string) *Handler {
+	h.salt = strings.TrimSpace(salt)
+	return h
 }
 
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
@@ -89,9 +97,31 @@ func (h *Handler) ReportError(c *echo.Context) error {
 		return response.FailErr(c, apperr.New(apperr.CodeNotFound, teledomain.ErrUnknownWebsite))
 	}
 
+	ua := strings.TrimSpace(c.Request().UserAgent())
+	clientIP := strings.TrimSpace(c.RealIP())
+
 	sessID, err := uuid.Parse(strings.TrimSpace(req.SessionID))
 	if err != nil {
-		sessID = idgen.MustNewV7()
+		if clientIP != "" || ua != "" {
+			sessID = clientinfo.DeriveSessionID(siteID, clientIP, ua, clientinfo.MonthSaltPeriod(now), h.salt)
+		} else {
+			sessID = idgen.MustNewV7()
+		}
+	}
+	browser := strings.TrimSpace(req.Browser)
+	osName := strings.TrimSpace(req.OS)
+	device := strings.TrimSpace(req.Device)
+	if ua != "" && (browser == "" || osName == "" || device == "") {
+		uaBrowser, uaOS, uaDevice := clientinfo.ParseUserAgent(ua)
+		if browser == "" {
+			browser = uaBrowser
+		}
+		if osName == "" {
+			osName = uaOS
+		}
+		if device == "" {
+			device = uaDevice
+		}
 	}
 	var occurredAt time.Time
 	if req.OccurredAt > 0 {
@@ -107,9 +137,9 @@ func (h *Handler) ReportError(c *echo.Context) error {
 		Stack:       req.Stack,
 		Release:     req.Release,
 		Environment: req.Environment,
-		Browser:     req.Browser,
-		OS:          req.OS,
-		Device:      req.Device,
+		Browser:     browser,
+		OS:          osName,
+		Device:      device,
 		Metadata:    req.Metadata,
 		OccurredAt:  occurredAt,
 	}, now)

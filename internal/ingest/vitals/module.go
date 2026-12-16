@@ -11,6 +11,7 @@ import (
 	vitalsrepo "umami-go/internal/ingest/vitals/infrastructure/repository"
 	vitalshttp "umami-go/internal/ingest/vitals/interfaces/http"
 	vitalsworker "umami-go/internal/ingest/vitals/interfaces/worker"
+	"umami-go/shared/infrastructure/config"
 )
 
 // Module 是 ingest.vitals 座唯一允许出现 fx. 的出口（规范 §2.3）。
@@ -23,7 +24,9 @@ var Module = fx.Module("ingest.vitals",
 		func(flush *vitalscmd.FlushVitals) *vitalsworker.Spool {
 			return vitalsworker.NewSpool(flush, 400*time.Millisecond)
 		},
-		vitalshttp.NewHandler,
+		func(sites vitalsdomain.WebsiteLookup, spool *vitalsworker.Spool, env config.EnvConfig) *vitalshttp.Handler {
+			return vitalshttp.NewHandler(sites, spool).WithSalt(env.IngestSalt)
+		},
 	),
 	fx.Invoke((*vitalshttp.Handler).RegisterRoutes),
 	fx.Invoke(func(lc fx.Lifecycle, spool *vitalsworker.Spool) {

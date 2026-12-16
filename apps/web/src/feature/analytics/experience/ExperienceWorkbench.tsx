@@ -12,6 +12,7 @@ import {
   Checkbox,
   Chip,
   EmptyState,
+  Modal,
   SearchField,
   Spinner,
   Surface,
@@ -19,9 +20,10 @@ import {
   Tabs,
   ToggleButton,
   ToggleButtonGroup,
+  Tooltip,
   toast,
 } from "@heroui/react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   type ErrorEventItem,
@@ -40,11 +42,14 @@ import {
   formatPercent,
   formatVitalValue,
 } from "../../../shared/dateRange";
+import { CodeIcon, RefreshIcon } from "../../../shared/icons";
 
 export interface ExperienceWorkbenchProps {
   token: string;
   websiteId: string;
   websiteName: string;
+  demoMode?: boolean;
+  siteUrl?: string;
 }
 
 function ratingChipColor(rating: "good" | "needs-improvement" | "poor"): "success" | "warning" | "danger" {
@@ -77,13 +82,35 @@ function issueStatusLabel(status: "open" | "resolved" | "ignored"): string {
   return "已忽略";
 }
 
-export function ExperienceWorkbench({ token, websiteId, websiteName }: ExperienceWorkbenchProps) {
+export function ExperienceWorkbench({
+  token,
+  websiteId,
+  websiteName,
+  demoMode = false,
+  siteUrl = "",
+}: ExperienceWorkbenchProps) {
   const [activeTab, setActiveTab] = useState<"errors" | "vitals">("errors");
+  const [guideOpen, setGuideOpen] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [isDesktop, setIsDesktop] = useState<boolean>(() =>
     typeof window !== "undefined" ? window.matchMedia("(min-width: 1024px)").matches : true,
   );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  const scriptBase = useMemo(() => {
+    const origin = typeof window !== "undefined" ? window.location.origin : "";
+    return (siteUrl || origin).replace(/\/+$/, "");
+  }, [siteUrl]);
+
+  const trackingSnippet = useMemo(
+    () =>
+      `<script defer src="${scriptBase}/script.js" data-website-id="${websiteId}" data-release="web@1.0.0"></script>`,
+    [scriptBase, websiteId],
+  );
+
+  const manualErrorSnippet = `// 捕获业务异常后主动上报（script.js 已默认自动监听 window.error 与 unhandledrejection）
+window.umami?.captureError(err, { module: "checkout" });`;
 
   const [issueFilter, setIssueFilter] = useState<"all" | "open" | "resolved" | "ignored">("all");
   const [issues, setIssues] = useState<ErrorIssueItem[]>([]);
@@ -186,8 +213,25 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
     }
   }, [activeTab, loadVitals]);
 
+  const handleRefresh = useCallback(async () => {
+    setRefreshing(true);
+    setError(null);
+    try {
+      if (activeTab === "errors") {
+        await loadErrors();
+        if (selectedIssueId) {
+          await loadIssueEvents(selectedIssueId);
+        }
+      } else {
+        await loadVitals();
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }, [activeTab, loadErrors, loadIssueEvents, loadVitals, selectedIssueId]);
+
   const handleSeedErrors = async () => {
-    if (!websiteId) return;
+    if (!demoMode || !websiteId) return;
     setBusy(true);
     setError(null);
     try {
@@ -281,7 +325,7 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
   };
 
   const handleSeedVitals = async () => {
-    if (!websiteId) return;
+    if (!demoMode || !websiteId) return;
     setBusy(true);
     setError(null);
     try {
@@ -337,10 +381,29 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
             )}
             <Card.Title className="text-sm">错误聚合</Card.Title>
           </div>
-          <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedErrors()}>
-            {busy && <Spinner size="sm" color="current" />}
-            <span>载入样本</span>
-          </Button>
+          <div className="flex items-center gap-1.5">
+            {demoMode && (
+              <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedErrors()}>
+                {busy && <Spinner size="sm" color="current" />}
+                <span>载入样本</span>
+              </Button>
+            )}
+            <Tooltip delay={0}>
+              <Button
+                isIconOnly
+                size="sm"
+                variant="secondary"
+                isDisabled={refreshing}
+                aria-label="刷新错误列表"
+                onPress={() => void handleRefresh()}
+              >
+                <RefreshIcon className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+              </Button>
+              <Tooltip.Content>
+                <p>刷新错误列表</p>
+              </Tooltip.Content>
+            </Tooltip>
+          </div>
         </div>
         <ToggleButtonGroup
           fullWidth
@@ -401,7 +464,14 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
           );
         })}
         {issues.length === 0 && (
-          <EmptyState className="py-12 text-center text-xs text-muted">暂无错误记录</EmptyState>
+          <EmptyState className="flex flex-col items-center gap-2 px-4 py-12 text-center text-xs text-muted">
+            <span className="font-medium text-foreground">暂无前端错误记录</span>
+            <span>站点引入 script.js 后会自动捕获未处理异常与 Promise 拒绝，并按堆栈指纹聚合。</span>
+            <Button size="sm" variant="secondary" className="mt-1" onPress={() => setGuideOpen(true)}>
+              <CodeIcon className="h-3.5 w-3.5" />
+              <span>查看接入代码</span>
+            </Button>
+          </EmptyState>
         )}
       </Card.Content>
     </Card>
@@ -545,9 +615,23 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
 
   return (
     <div className="flex flex-col gap-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-foreground">体验分析</h1>
-        <p className="mt-0.5 text-xs text-muted">{websiteName} · 前端错误监控与 Core Web Vitals 性能指标</p>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-foreground">体验分析</h1>
+          <p className="mt-0.5 text-xs text-muted">
+            {websiteName} · 经 script.js 真实采集前端异常堆栈与 Core Web Vitals 性能分位
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button size="sm" variant="secondary" onPress={() => setGuideOpen(true)}>
+            <CodeIcon className="h-3.5 w-3.5" />
+            <span>接入说明</span>
+          </Button>
+          <Button size="sm" variant="secondary" isDisabled={refreshing} onPress={() => void handleRefresh()}>
+            <RefreshIcon className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`} />
+            <span>刷新</span>
+          </Button>
+        </div>
       </div>
 
       {error && (
@@ -616,10 +700,14 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
                   <SearchField.ClearButton />
                 </SearchField.Group>
               </SearchField>
-              <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedVitals()}>
-                {busy && <Spinner size="sm" color="current" />}
-                <span>载入样本</span>
-              </Button>
+              <div className="flex items-center gap-2">
+                {demoMode && (
+                  <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => void handleSeedVitals()}>
+                    {busy && <Spinner size="sm" color="current" />}
+                    <span>载入样本</span>
+                  </Button>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -684,8 +772,15 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
               {(vitalsReport?.metrics.length ?? 0) === 0 && (
                 <Card className="col-span-full">
                   <Card.Content>
-                    <EmptyState className="py-12 text-center text-xs text-muted">
-                      暂无 Core Web Vitals 性能指标样本
+                    <EmptyState className="flex flex-col items-center gap-2 py-12 text-center text-xs text-muted">
+                      <span className="font-medium text-foreground">暂无 Core Web Vitals 性能样本</span>
+                      <span>
+                        站点嵌入 script.js 后，访客浏览并切出或关闭页面时会自动上报真实 LCP、INP、CLS、FCP 与 TTFB。
+                      </span>
+                      <Button size="sm" variant="secondary" className="mt-1" onPress={() => setGuideOpen(true)}>
+                        <CodeIcon className="h-3.5 w-3.5" />
+                        <span>查看接入代码</span>
+                      </Button>
                     </EmptyState>
                   </Card.Content>
                 </Card>
@@ -773,6 +868,58 @@ export function ExperienceWorkbench({ token, websiteId, websiteName }: Experienc
           </Button>
         </ActionBar.Suffix>
       </ActionBar>
+
+      <Modal.Backdrop isOpen={guideOpen} onOpenChange={setGuideOpen}>
+        <Modal.Container size="lg">
+          <Modal.Dialog>
+            <Modal.CloseTrigger />
+            <Modal.Header>
+              <Modal.Heading>体验分析真实采集接入说明</Modal.Heading>
+              <p className="mt-1 text-xs text-muted">
+                同一份轻量脚本 <code className="font-mono">script.js</code> 默认启用页面访问、前端错误监控与 Core Web
+                Vitals 采集，已接入站点无需额外安装 SDK。
+              </p>
+            </Modal.Header>
+            <Modal.Body className="flex flex-col gap-4">
+              <CodeBlock className="my-0">
+                <CodeBlock.Header>
+                  <span className="text-xs font-medium text-muted">嵌入 &lt;head&gt;（自动采集错误与性能）</span>
+                  <CodeBlock.CopyButton code={trackingSnippet} aria-label="复制体验分析采集脚本" />
+                </CodeBlock.Header>
+                <CodeBlock.Code code={trackingSnippet} language="html" />
+              </CodeBlock>
+              <CodeBlock className="my-0">
+                <CodeBlock.Header>
+                  <span className="text-xs font-medium text-muted">可选：手动上报业务捕获异常</span>
+                  <CodeBlock.CopyButton code={manualErrorSnippet} aria-label="复制手动错误上报代码" />
+                </CodeBlock.Header>
+                <CodeBlock.Code code={manualErrorSnippet} language="javascript" />
+              </CodeBlock>
+              <Surface variant="secondary" className="rounded-xl px-4 py-3 text-xs text-muted">
+                <p className="font-medium text-foreground">可选脚本属性</p>
+                <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                  <li>
+                    <code className="font-mono text-foreground">data-release</code>：关联发布版本号（如{" "}
+                    <code className="font-mono">web@1.0.0</code>），用于错误回归追踪。
+                  </li>
+                  <li>
+                    <code className="font-mono text-foreground">data-track-errors="false"</code>：按需关闭自动前端异常上报。
+                  </li>
+                  <li>
+                    <code className="font-mono text-foreground">data-track-vitals="false"</code>：按需关闭 Core Web Vitals
+                    性能上报。
+                  </li>
+                </ul>
+              </Surface>
+            </Modal.Body>
+            <Modal.Footer>
+              <Button size="sm" variant="primary" onPress={() => setGuideOpen(false)}>
+                完成
+              </Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </Modal.Backdrop>
     </div>
   );
 }

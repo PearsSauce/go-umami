@@ -1,1 +1,0 @@
-import{r as e}from"./useFormValidation-CEOqO9JV.js";import{sa as t}from"./index-EBrPrd3J.js";var n=t(),r=({...t})=>(0,n.jsx)(e,{...t});r.displayName=`HeroUI.Form`;var i=Object.assign(r,{Root:r});export{i as t};

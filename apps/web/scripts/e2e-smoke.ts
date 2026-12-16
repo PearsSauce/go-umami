@@ -431,21 +431,53 @@ async function main() {
     }
     assertStep("事件页 JSONB 属性聚合（Event Data）与可选 /api/websites 兼容只读层验证");
 
-    // 用例 7：体验分析仅保留错误监控与性能指标两项 Tab，并验证未加载 Tab 计数隐藏与切换。
+    // 用例 7：体验分析验证真实 /api/error 与 /api/vitals 上报入库（含服务端 UA 解析）及两项 Tab 渲染。
+    await client.eval(`(async () => {
+      await fetch("/api/error", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          website: ${JSON.stringify(demoSiteId)},
+          url: "/e2e-probe",
+          name: "TypeError",
+          message: "E2E real error probe",
+          stack: "TypeError: E2E real error probe\\n    at probe (https://demo.umami.local/app-1234abcd.js:12:3)",
+          release: "web@e2e",
+        }),
+      });
+      await fetch("/api/vitals", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          website: ${JSON.stringify(demoSiteId)},
+          url: "/e2e-probe",
+          navigation_type: "navigate",
+          metrics: [
+            { metric: "LCP", value: 1420 },
+            { metric: "CLS", value: 0.02 },
+            { metric: "TTFB", value: 180 },
+          ],
+        }),
+      });
+    })()`);
+    // 等待泳道 Spool 批量落库（400ms 刷新周期）。
+    await new Promise((r) => setTimeout(r, 900));
+
     await navigateTo(`/websites/${demoSiteId}/experience`);
-    await waitFor("体验分析错误监控与性能指标 Tab 渲染完成", () =>
+    await waitFor("体验分析错误监控与性能指标 Tab 渲染完成并展示真实上报错误", () =>
       client!.eval<boolean>(`(() => {
         const tabs = Array.from(document.querySelectorAll("[role='tab']")).map((t) => (t.textContent || "").trim());
         const noReplayOrHeatmap = !tabs.some((t) => t.includes("录屏") || t.includes("热图"));
         const hasErrorAndVitals = tabs.some((t) => t.startsWith("错误监控")) && tabs.some((t) => t === "性能指标");
-        return Boolean(noReplayOrHeatmap && hasErrorAndVitals);
+        const hasRealError = document.body.innerText.includes("E2E real error probe") && document.body.innerText.includes("接入说明");
+        return Boolean(noReplayOrHeatmap && hasErrorAndVitals && hasRealError);
       })()`),
     );
     await client.eval(`Array.from(document.querySelectorAll("[role='tab']")).find((t) => (t.textContent || "").trim().startsWith("性能指标"))?.click()`);
-    await waitFor("性能指标视图加载完成", () =>
-      client!.eval<boolean>(`document.body.innerText.includes("载入样本") && (document.body.innerText.includes("Core Web Vitals") || document.body.innerText.includes("达标率"))`),
+    await waitFor("性能指标视图加载真实 Core Web Vitals 分位数据", () =>
+      client!.eval<boolean>(`document.body.innerText.includes("达标率") && document.body.innerText.includes("/e2e-probe")`),
     );
-    assertStep("体验分析错误监控与性能指标视图验证（已全量移除录屏与热图）");
+    assertStep("体验分析错误监控与性能指标真实采集、服务端 UA 补全与视图渲染验证");
 
     // 用例 8：站点设置编辑表单、重置数据强确认弹窗与删除网站强确认弹窗验证。
     await navigateTo(`/websites/${demoSiteId}/settings`);

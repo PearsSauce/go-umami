@@ -314,17 +314,22 @@ export function WebsiteSettingsPage({
         <Card.Header>
           <Card.Title className="text-base">跟踪代码</Card.Title>
           <Card.Description>
-            将以下脚本嵌入网站 <code className="font-mono">&lt;head&gt;</code> 标签内即可自动采集浏览量、访客与自定义事件
+            将以下脚本嵌入网站 <code className="font-mono">&lt;head&gt;</code> 标签内即可自动采集浏览量、访客、自定义事件、前端错误与 Core Web Vitals 性能指标
           </Card.Description>
         </Card.Header>
         <Card.Content className="flex flex-col gap-4">
           <CodeBlock className="my-0">
             <CodeBlock.Header>
-              <span className="text-xs font-medium text-muted">基础统计脚本（轻量级 · HTML）</span>
+              <span className="text-xs font-medium text-muted">全量轻量统计脚本（HTML · 含错误监控与 Web Vitals）</span>
               <CodeBlock.CopyButton code={baseScript} aria-label="复制基础统计脚本" />
             </CodeBlock.Header>
             <CodeBlock.Code code={baseScript} language="html" />
           </CodeBlock>
+          <p className="text-[11px] text-muted">
+            可选属性：<code className="font-mono">data-release</code>（版本号）、
+            <code className="font-mono">data-track-errors="false"</code>（关闭错误捕获）、
+            <code className="font-mono">data-track-vitals="false"</code>（关闭性能采集）。
+          </p>
 
           <Separator />
 

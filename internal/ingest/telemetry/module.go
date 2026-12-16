@@ -13,6 +13,7 @@ import (
 	telehttp "umami-go/internal/ingest/telemetry/interfaces/http"
 	teleworker "umami-go/internal/ingest/telemetry/interfaces/worker"
 	"umami-go/shared/infrastructure/cache"
+	"umami-go/shared/infrastructure/config"
 )
 
 // Module 是 ingest.telemetry 座唯一允许出现 fx. 的出口（规范 §2.3）。
@@ -28,7 +29,9 @@ var Module = fx.Module("ingest.telemetry",
 		func(flush *telecmd.FlushTelemetry) *teleworker.Spool {
 			return teleworker.NewSpool(flush, 400*time.Millisecond)
 		},
-		telehttp.NewHandler,
+		func(sites teledomain.WebsiteLookup, limiter teledomain.ErrorRateLimiter, spool *teleworker.Spool, env config.EnvConfig) *telehttp.Handler {
+			return telehttp.NewHandler(sites, limiter, spool).WithSalt(env.IngestSalt)
+		},
 	),
 	fx.Invoke((*telehttp.Handler).RegisterRoutes),
 	fx.Invoke(func(lc fx.Lifecycle, spool *teleworker.Spool) {

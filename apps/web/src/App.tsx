@@ -595,7 +595,15 @@ export function App() {
           case "segments":
             return <SegmentAnnotationManager token={session.token} websiteId={site.ID} websiteName={site.Name} />;
           case "experience":
-            return <ExperienceWorkbench token={session.token} websiteId={site.ID} websiteName={site.Name} />;
+            return (
+              <ExperienceWorkbench
+                token={session.token}
+                websiteId={site.ID}
+                websiteName={site.Name}
+                demoMode={siteSettings.demo_mode}
+                siteUrl={siteSettings.site_url}
+              />
+            );
           case "settings":
             return (
               <WebsiteSettingsPage

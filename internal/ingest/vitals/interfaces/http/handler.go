@@ -12,6 +12,7 @@ import (
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	vitalsworker "umami-go/internal/ingest/vitals/interfaces/worker"
 	"umami-go/shared/common/apperr"
+	"umami-go/shared/common/clientinfo"
 	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/http/response"
 )
@@ -20,10 +21,17 @@ import (
 type Handler struct {
 	sites vitalsdomain.WebsiteLookup
 	spool *vitalsworker.Spool
+	salt  string
 }
 
 func NewHandler(sites vitalsdomain.WebsiteLookup, spool *vitalsworker.Spool) *Handler {
 	return &Handler{sites: sites, spool: spool}
+}
+
+// WithSalt 绑定与事件采集一致的月度会话派生盐值，使匿名浏览器性能样本与会话口径一致。
+func (h *Handler) WithSalt(salt string) *Handler {
+	h.salt = strings.TrimSpace(salt)
+	return h
 }
 
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
@@ -80,11 +88,22 @@ func (h *Handler) ReportVitals(c *echo.Context) error {
 		return response.FailErr(c, apperr.New(apperr.CodeNotFound, vitalsdomain.ErrUnknownWebsite))
 	}
 
+	now := time.Now().UTC()
+	ua := strings.TrimSpace(c.Request().UserAgent())
+	clientIP := strings.TrimSpace(c.RealIP())
+
 	sessID, err := uuid.Parse(strings.TrimSpace(req.SessionID))
 	if err != nil {
-		sessID = idgen.MustNewV7()
+		if clientIP != "" || ua != "" {
+			sessID = clientinfo.DeriveSessionID(siteID, clientIP, ua, clientinfo.MonthSaltPeriod(now), h.salt)
+		} else {
+			sessID = idgen.MustNewV7()
+		}
 	}
-	now := time.Now().UTC()
+	var uaBrowser, uaDevice string
+	if ua != "" {
+		uaBrowser, _, uaDevice = clientinfo.ParseUserAgent(ua)
+	}
 
 	items := req.Metrics
 	if len(items) == 0 && strings.TrimSpace(req.Metric) != "" {
@@ -112,9 +131,19 @@ func (h *Handler) ReportVitals(c *echo.Context) error {
 		if strings.TrimSpace(device) == "" {
 			device = req.Device
 		}
+		if strings.TrimSpace(device) == "" {
+			device = uaDevice
+		}
 		browser := it.Browser
 		if strings.TrimSpace(browser) == "" {
 			browser = req.Browser
+		}
+		if strings.TrimSpace(browser) == "" {
+			browser = uaBrowser
+		}
+		navType := it.NavigationType
+		if strings.TrimSpace(navType) == "" {
+			navType = req.NavigationType
 		}
 		var ts time.Time
 		if it.Timestamp > 0 {
@@ -126,7 +155,7 @@ func (h *Handler) ReportVitals(c *echo.Context) error {
 			URLPath:        urlPath,
 			MetricName:     it.Metric,
 			MetricValue:    it.Value,
-			NavigationType: it.NavigationType,
+			NavigationType: navType,
 			Device:         device,
 			Browser:        browser,
 			CreatedAt:      ts,

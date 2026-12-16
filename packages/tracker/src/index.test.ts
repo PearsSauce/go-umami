@@ -5,8 +5,13 @@ const bundleCode = readFileSync(new URL("../dist/script.js", import.meta.url), "
 
 interface RecordedRequest {
   url: string;
-  body: { type: string; payload: Record<string, unknown> };
+  body: Record<string, unknown>;
   headers: Record<string, string>;
+}
+
+interface MockObserverRecord {
+  type: string;
+  emit: (entries: Array<Record<string, unknown>>) => void;
 }
 
 interface MockEnvOptions {
@@ -18,6 +23,8 @@ interface MockEnvOptions {
   localStorageDisabled?: string | null;
   beforeSend?: (type: string, payload: Record<string, unknown>) => unknown;
   responseCacheToken?: string;
+  navigationEntry?: Record<string, unknown>;
+  enablePerformanceObserver?: boolean;
 }
 
 function runTracker(opts: MockEnvOptions = {}) {
@@ -72,18 +79,39 @@ function runTracker(opts: MockEnvOptions = {}) {
     title: "Pricing Page",
     referrer: opts.referrer ?? "https://google.com/",
     readyState: "complete",
+    visibilityState: "visible",
     addEventListener: (name: string, fn: (ev: unknown) => void) => {
       docListeners[name] = docListeners[name] ?? [];
       docListeners[name].push(fn);
     },
   };
 
+  const observers: MockObserverRecord[] = [];
   const windowObj: Record<string, unknown> = {
     addEventListener: (name: string, fn: (ev: unknown) => void) => {
       winListeners[name] = winListeners[name] ?? [];
       winListeners[name].push(fn);
     },
   };
+  if (opts.navigationEntry) {
+    windowObj.performance = {
+      getEntriesByType: (t: string) => (t === "navigation" ? [opts.navigationEntry] : []),
+    };
+  }
+  if (opts.enablePerformanceObserver) {
+    windowObj.PerformanceObserver = class {
+      private cb: (list: { getEntries: () => Array<Record<string, unknown>> }) => void;
+      constructor(cb: (list: { getEntries: () => Array<Record<string, unknown>> }) => void) {
+        this.cb = cb;
+      }
+      observe(cfg: { type: string }) {
+        observers.push({
+          type: cfg.type,
+          emit: (entries) => this.cb({ getEntries: () => entries }),
+        });
+      }
+    };
+  }
   if (opts.beforeSend && attrs["data-before-send"]) {
     windowObj[attrs["data-before-send"]] = opts.beforeSend;
   }
@@ -103,7 +131,7 @@ function runTracker(opts: MockEnvOptions = {}) {
   const fetchMock = async (url: string, init: { body: string; headers: Record<string, string> }) => {
     requests.push({
       url,
-      body: JSON.parse(init.body) as { type: string; payload: Record<string, unknown> },
+      body: JSON.parse(init.body) as Record<string, unknown>,
       headers: init.headers,
     });
     return {
@@ -148,10 +176,14 @@ function runTracker(opts: MockEnvOptions = {}) {
           idOrData?: string | Record<string, unknown>,
           data?: Record<string, unknown>,
         ) => Promise<void> | void;
+        captureError: (err: unknown, meta?: Record<string, unknown>) => void;
       };
     },
+    documentObj,
     historyObj,
     docListeners,
+    winListeners,
+    observers,
     localStorageObj,
   };
 }
@@ -275,7 +307,111 @@ describe("tracker script.js official Umami parity", () => {
     env.windowObj.umami?.identify({ plan: "team" });
     expect(env.requests).toHaveLength(3);
     expect(env.requests[2].body.type).toBe("identify");
-    expect(env.requests[2].body.payload.id).toBe("usr_42");
-    expect(env.requests[2].body.payload.data).toEqual({ plan: "team" });
+    expect((env.requests[2].body.payload as Record<string, unknown>).id).toBe("usr_42");
+    expect((env.requests[2].body.payload as Record<string, unknown>).data).toEqual({ plan: "team" });
+  });
+
+  test("captures window errors, unhandled rejections, and manual captureError with dedupe & opt-out", () => {
+    const env = runTracker({
+      attrs: {
+        "data-auto-track": "false",
+        "data-release": "web@3.6.0",
+        "data-environment": "production",
+        "data-exclude-search": "true",
+        "data-exclude-hash": "true",
+      },
+    });
+
+    const err = new TypeError("Cannot read properties of undefined");
+    for (const fn of env.winListeners.error ?? []) {
+      fn({ error: err, filename: "https://app.example.com/assets/main.js", lineno: 10, colno: 5 });
+      // 重复相同错误被去重抑制。
+      fn({ error: err, filename: "https://app.example.com/assets/main.js", lineno: 10, colno: 5 });
+      // 跨域不透明 Script error. 被忽略。
+      fn({ message: "Script error.", filename: "", lineno: 0, colno: 0 });
+      // 来自脚本自身 URL 的异常被忽略防自环。
+      fn({ message: "self loop", filename: "https://analytics.example.com/script.js", lineno: 1, colno: 1 });
+    }
+    for (const fn of env.winListeners.unhandledrejection ?? []) {
+      fn({ reason: "promise-timeout" });
+    }
+    env.windowObj.umami?.captureError(new RangeError("bad currency"), { step: "checkout" });
+
+    expect(env.requests).toHaveLength(3);
+    expect(env.requests[0].url).toBe("https://analytics.example.com/api/error");
+    expect(env.requests[0].body.name).toBe("TypeError");
+    expect(env.requests[0].body.url).toBe("/pricing");
+    expect(env.requests[0].body.release).toBe("web@3.6.0");
+    expect(env.requests[0].body.environment).toBe("production");
+
+    expect(env.requests[1].body.name).toBe("UnhandledRejection");
+    expect(env.requests[1].body.message).toBe("promise-timeout");
+
+    expect(env.requests[2].body.name).toBe("RangeError");
+    expect(env.requests[2].body.metadata).toEqual({ step: "checkout" });
+
+    // 关闭自动错误捕获后不注册 window error/unhandledrejection 监听。
+    const disabled = runTracker({ attrs: { "data-auto-track": "false", "data-track-errors": "false" } });
+    expect(disabled.winListeners.error ?? []).toHaveLength(0);
+    expect(disabled.winListeners.unhandledrejection ?? []).toHaveLength(0);
+  });
+
+  test("collects Core Web Vitals (TTFB/FCP/LCP/CLS/INP) and flushes once on hidden/pagehide", () => {
+    const env = runTracker({
+      attrs: {
+        "data-auto-track": "false",
+        "data-exclude-search": "true",
+        "data-exclude-hash": "true",
+      },
+      navigationEntry: { type: "navigate", responseStart: 320.4, activationStart: 10 },
+      enablePerformanceObserver: true,
+    });
+
+    const emitByType = (type: string, entries: Array<Record<string, unknown>>) => {
+      for (const ob of env.observers.filter((o) => o.type === type)) {
+        ob.emit(entries);
+      }
+    };
+
+    emitByType("paint", [{ name: "first-contentful-paint", startTime: 940.6 }]);
+    emitByType("largest-contentful-paint", [{ startTime: 1620.2 }, { startTime: 1980.7 }]);
+    emitByType("layout-shift", [
+      { startTime: 500, value: 0.03, hadRecentInput: false },
+      { startTime: 900, value: 0.05, hadRecentInput: false },
+      { startTime: 1100, value: 0.4, hadRecentInput: true },
+    ]);
+    emitByType("event", [
+      { interactionId: 1, duration: 120 },
+      { interactionId: 2, duration: 185.6 },
+      { interactionId: 0, duration: 999 },
+    ]);
+
+    // 即使 SPA 发生跳转，首屏 CWV 仍锁定初始路径 /pricing。
+    env.historyObj.pushState({}, "", "/other");
+
+    env.documentObj.visibilityState = "hidden";
+    for (const fn of env.docListeners.visibilitychange ?? []) fn({});
+    // 再次触发 pagehide 不会重复发送。
+    for (const fn of env.winListeners.pagehide ?? []) fn({});
+
+    expect(env.requests).toHaveLength(1);
+    expect(env.requests[0].url).toBe("https://analytics.example.com/api/vitals");
+    expect(env.requests[0].body.url).toBe("/pricing");
+    expect(env.requests[0].body.navigation_type).toBe("navigate");
+    const metrics = env.requests[0].body.metrics as Array<{ metric: string; value: number }>;
+    const map = Object.fromEntries(metrics.map((m) => [m.metric, m.value]));
+    expect(map).toEqual({
+      TTFB: 310,
+      FCP: 941,
+      LCP: 1981,
+      CLS: 0.08,
+      INP: 186,
+    });
+
+    const disabled = runTracker({
+      attrs: { "data-auto-track": "false", "data-track-vitals": "false" },
+      enablePerformanceObserver: true,
+    });
+    expect(disabled.observers).toHaveLength(0);
   });
 });
