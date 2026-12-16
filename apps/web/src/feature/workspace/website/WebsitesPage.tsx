@@ -70,15 +70,15 @@ function SiteSparkline({ data, siteId }: { data: Record<string, string | number>
   const gradId = `spark-${uid}-${siteId.slice(0, 6)}`;
   const hasTraffic = data.some((pt) => Number(pt.visitors ?? 0) > 0);
   if (data.length === 0 || !hasTraffic) {
-    return <span className="text-[11px] text-muted">近 7 天无趋势</span>;
+    return <span className="whitespace-nowrap text-[11px] text-muted">暂无趋势</span>;
   }
   return (
-    <div className="w-[116px]">
+    <div className="w-[84px]">
       <AreaChart
         aria-label="近 7 天访客趋势迷你图"
         data={data}
-        width={116}
-        height={34}
+        width={84}
+        height={32}
         margin={{ top: 4, right: 2, bottom: 2, left: 2 }}
       >
         <defs>
@@ -434,38 +434,38 @@ export function WebsitesPage({
           <Table.ScrollContainer>
             <Table.Content aria-label="网站列表">
               <Table.Header>
-                <Table.Column isRowHeader className="whitespace-nowrap">名称与域名</Table.Column>
-                <Table.Column className="whitespace-nowrap">在线</Table.Column>
-                <Table.Column className="whitespace-nowrap">近 7 天访客 / 浏览量</Table.Column>
-                <Table.Column className="whitespace-nowrap">开站累计访客 / 浏览量</Table.Column>
-                <Table.Column className="whitespace-nowrap">7 日趋势</Table.Column>
-                <Table.Column className="whitespace-nowrap">归属</Table.Column>
-                <Table.Column className="whitespace-nowrap text-right">操作</Table.Column>
+                <Table.Column isRowHeader className="whitespace-nowrap pl-4 pr-2.5">名称与域名</Table.Column>
+                <Table.Column className="whitespace-nowrap px-2.5">在线</Table.Column>
+                <Table.Column className="whitespace-nowrap px-2.5">近 7 天</Table.Column>
+                <Table.Column className="whitespace-nowrap px-2.5">开站累计</Table.Column>
+                <Table.Column className="whitespace-nowrap px-2.5">7 日趋势</Table.Column>
+                <Table.Column className="whitespace-nowrap px-2.5">归属</Table.Column>
+                <Table.Column className="whitespace-nowrap pl-2.5 pr-4 text-right">操作</Table.Column>
               </Table.Header>
               <Table.Body>
                 {filtered.map((site) => {
                   const st = microStats[site.ID];
                   return (
                     <Table.Row key={site.ID} id={site.ID}>
-                      <Table.Cell>
-                        <div className="flex items-center gap-3">
+                      <Table.Cell className="pl-4 pr-2.5">
+                        <div className="flex items-center gap-2.5">
                           <Surface
                             variant="secondary"
-                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-muted"
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-muted"
                           >
                             <GlobeIcon className="h-4 w-4" />
                           </Surface>
-                          <div className="flex min-w-0 flex-col">
-                            <div className="flex items-center gap-1.5">
+                          <div className="flex min-w-0 max-w-[172px] flex-col xl:max-w-[230px]">
+                            <div className="flex min-w-0 items-center gap-1.5">
                               <Button
                                 variant="ghost"
                                 onPress={() => onOpenWebsite(site.ID, "overview")}
-                                className="h-auto min-w-0 px-0 py-0 text-left text-sm font-medium text-foreground"
+                                className="h-auto min-w-0 max-w-full justify-start px-0 py-0 text-left text-sm font-medium text-foreground"
                               >
-                                {site.Name}
+                                <span className="truncate" title={site.Name}>{site.Name}</span>
                               </Button>
                               {site.ShareID && (
-                                <Chip size="sm" variant="soft" color="success">
+                                <Chip size="sm" variant="soft" color="success" className="shrink-0">
                                   <Chip.Label>已分享</Chip.Label>
                                 </Chip>
                               )}
@@ -474,15 +474,15 @@ export function WebsitesPage({
                               href={`https://${site.Domain}`}
                               target="_blank"
                               rel="noreferrer"
-                              className="text-xs text-muted hover:text-foreground"
+                              className="inline-flex max-w-full items-center gap-0.5 text-xs text-muted hover:text-foreground"
                             >
-                              {site.Domain}
-                              <Link.Icon />
+                              <span className="truncate" title={site.Domain}>{site.Domain}</span>
+                              <Link.Icon className="shrink-0" />
                             </Link>
                           </div>
                         </div>
                       </Table.Cell>
-                      <Table.Cell>
+                      <Table.Cell className="px-2.5">
                         {!st || st.loading ? (
                           <Skeleton className="h-5 w-14 rounded-full" />
                         ) : (
@@ -503,14 +503,14 @@ export function WebsitesPage({
                           </Chip>
                         )}
                       </Table.Cell>
-                      <Table.Cell>
+                      <Table.Cell className="px-2.5">
                         {!st || st.loading ? (
                           <div className="flex flex-col gap-1.5">
-                            <Skeleton className="h-4 w-24 rounded" />
-                            <Skeleton className="h-3 w-16 rounded" />
+                            <Skeleton className="h-4 w-20 rounded" />
+                            <Skeleton className="h-3 w-14 rounded" />
                           </div>
                         ) : (
-                          <div className="flex flex-col tabular-nums">
+                          <div className="flex flex-col whitespace-nowrap tabular-nums">
                             <span className="text-xs font-semibold text-foreground" title={formatExactNumber(st.visitors)}>
                               {formatShortNumber(st.visitors)} 访客
                             </span>
@@ -520,14 +520,14 @@ export function WebsitesPage({
                           </div>
                         )}
                       </Table.Cell>
-                      <Table.Cell>
+                      <Table.Cell className="px-2.5">
                         {!st || st.loading ? (
                           <div className="flex flex-col gap-1.5">
-                            <Skeleton className="h-4 w-24 rounded" />
-                            <Skeleton className="h-3 w-16 rounded" />
+                            <Skeleton className="h-4 w-20 rounded" />
+                            <Skeleton className="h-3 w-14 rounded" />
                           </div>
                         ) : (
-                          <div className="flex flex-col tabular-nums">
+                          <div className="flex flex-col whitespace-nowrap tabular-nums">
                             <span
                               className="text-xs font-semibold text-foreground"
                               title={formatExactNumber(st.lifetimeVisitors)}
@@ -543,27 +543,42 @@ export function WebsitesPage({
                           </div>
                         )}
                       </Table.Cell>
-                      <Table.Cell>
+                      <Table.Cell className="px-2.5">
                         {!st || st.loading ? (
-                          <Skeleton className="h-8 w-28 rounded-lg" />
+                          <Skeleton className="h-8 w-[84px] rounded-lg" />
                         ) : (
                           <SiteSparkline data={st.series} siteId={site.ID} />
                         )}
                       </Table.Cell>
-                      <Table.Cell>
+                      <Table.Cell className="px-2.5">
                         <div className="flex flex-col gap-0.5">
                           <Chip color={site.TeamID ? "accent" : "default"} variant="soft" size="sm" className="w-fit">
                             <Chip.Label>{site.TeamID ? "团队" : "个人"}</Chip.Label>
                           </Chip>
-                          <span className="text-[11px] text-muted">{site.ReportTimezone || "UTC"}</span>
+                          <span
+                            className="max-w-[96px] truncate text-[11px] text-muted"
+                            title={site.ReportTimezone || "UTC"}
+                          >
+                            {site.ReportTimezone || "UTC"}
+                          </span>
                         </div>
                       </Table.Cell>
-                      <Table.Cell>
-                        <div className="flex items-center justify-end gap-1.5">
-                          <Button size="sm" variant="secondary" onPress={() => setCodeModalSite(site)}>
-                            <CodeIcon className="h-3.5 w-3.5" />
-                            <span>代码</span>
-                          </Button>
+                      <Table.Cell className="pl-2.5 pr-4">
+                        <div className="flex items-center justify-end gap-1.5 whitespace-nowrap">
+                          <Tooltip delay={0}>
+                            <Button
+                              isIconOnly
+                              size="sm"
+                              variant="secondary"
+                              onPress={() => setCodeModalSite(site)}
+                              aria-label={`${site.Name} 跟踪代码`}
+                            >
+                              <CodeIcon className="h-3.5 w-3.5" />
+                            </Button>
+                            <Tooltip.Content>
+                              <p>跟踪代码</p>
+                            </Tooltip.Content>
+                          </Tooltip>
                           {canWrite && (
                             <Tooltip delay={0}>
                               <Button
@@ -594,7 +609,7 @@ export function WebsitesPage({
                               <p>网站设置</p>
                             </Tooltip.Content>
                           </Tooltip>
-                          <Button size="sm" variant="primary" onPress={() => onOpenWebsite(site.ID, "overview")}>
+                          <Button size="sm" variant="primary" className="shrink-0" onPress={() => onOpenWebsite(site.ID, "overview")}>
                             查看
                           </Button>
                         </div>

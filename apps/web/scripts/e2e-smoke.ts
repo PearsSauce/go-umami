@@ -254,24 +254,39 @@ async function main() {
       ),
     );
 
-    const websitesLayout = await client.eval<{ chipHeight: number; headerSingleLine: boolean; maxW: string; tier: string }>(`(() => {
+    const websitesLayout = await client.eval<{
+      chipHeight: number;
+      headerSingleLine: boolean;
+      maxW: string;
+      tier: string;
+      tableOverflowPx: number;
+    }>(`(() => {
       const chip = Array.from(document.querySelectorAll("span")).find((el) => /\\d+\\s*在线/.test(el.textContent || ""));
-      const th = Array.from(document.querySelectorAll("[role='columnheader']")).find((el) => (el.textContent || "").includes("近 7 天访客"));
+      const th = Array.from(document.querySelectorAll("[role='columnheader']")).find((el) => (el.textContent || "").includes("近 7 天"));
       const shell = document.querySelector("[data-layout-tier]");
+      const table = document.querySelector("table");
+      const scroller = table ? table.parentElement : null;
       return {
         chipHeight: chip ? chip.getBoundingClientRect().height : 0,
         headerSingleLine: th ? th.getBoundingClientRect().height < 42 : true,
         maxW: shell ? getComputedStyle(shell).maxWidth : "",
         tier: shell?.getAttribute("data-layout-tier") || "",
+        tableOverflowPx: scroller ? scroller.scrollWidth - scroller.clientWidth : 0,
       };
     })()`);
     if (websitesLayout.chipHeight > 28) {
       throw new Error(`网站列表“在线”标签折行异常：height=${websitesLayout.chipHeight}px`);
     }
+    if (!websitesLayout.headerSingleLine) {
+      throw new Error(`网站列表表头折行异常`);
+    }
+    if (websitesLayout.tableOverflowPx > 0) {
+      throw new Error(`网站列表表格在桌面宽度发生横向溢出：overflow=${websitesLayout.tableOverflowPx}px`);
+    }
     if (websitesLayout.tier !== "standard" || websitesLayout.maxW !== "1280px") {
       throw new Error(`网站列表应使用 standard/1280px 布局档，实际为 ${websitesLayout.tier}/${websitesLayout.maxW}`);
     }
-    assertStep("登录控制台并验证网站列表聚合 KPI、微统计与单行标签排版");
+    assertStep("登录控制台并验证网站列表聚合 KPI、微统计、零横向溢出与单行标签排版");
 
     // 用例 3：验证默认自动主题（电脑图标），展开三态菜单切换深色主题并断言 color-scheme: dark 生效。
     const initialThemeMode = await client.eval<string>(
