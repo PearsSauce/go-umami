@@ -18,6 +18,7 @@ import {
   Spinner,
   Surface,
   Tabs,
+  TextArea,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -573,7 +574,7 @@ export function BoardBuilder({
             <Chip size="sm" variant="soft" color={(active?.visitors ?? 0) > 0 ? "success" : "default"}>
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  (active?.visitors ?? 0) > 0 ? "bg-emerald-500" : "bg-default-400"
+                  (active?.visitors ?? 0) > 0 ? "bg-success" : "bg-muted/60"
                 }`}
               />
               <Chip.Label>近 {active?.window_minutes ?? 30} 分钟在线</Chip.Label>
@@ -1053,7 +1054,7 @@ export function BoardBuilder({
 
                 <TextField fullWidth variant="secondary" value={newBoardDesc} onChange={setNewBoardDesc}>
                   <Label>说明（可选）</Label>
-                  <Input placeholder="简要说明看板用途" />
+                  <TextArea rows={2} placeholder="简要说明看板用途" />
                 </TextField>
               </Modal.Body>
               <Modal.Footer>
@@ -1086,7 +1087,7 @@ export function BoardBuilder({
 
                 <TextField fullWidth variant="secondary" value={newBoardDesc} onChange={setNewBoardDesc}>
                   <Label>说明（可选）</Label>
-                  <Input placeholder="简要说明看板用途" />
+                  <TextArea rows={2} placeholder="简要说明看板用途" />
                 </TextField>
               </Modal.Body>
               <Modal.Footer>

@@ -1,6 +1,6 @@
 import { CodeBlock } from "@heroui-pro/react/code-block";
 import { Timeline } from "@heroui-pro/react/timeline";
-import { Alert, Button, Chip, Drawer, EmptyState, Skeleton, Surface } from "@heroui/react";
+import { Alert, Button, Chip, Drawer, EmptyState, ScrollShadow, Skeleton, Surface } from "@heroui/react";
 import { useEffect, useMemo, useState } from "react";
 
 import { type EventDetailItem, fetchOverviewEvents } from "../../../shared/apiClient";
@@ -124,7 +124,8 @@ export function SessionJourneyDrawer({
             <p className="mt-1 text-xs text-muted">按时间顺序完整还原本次访问的页面浏览、自定义事件与属性载荷</p>
           </Drawer.Header>
 
-          <Drawer.Body className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto py-4">
+          <Drawer.Body className="flex min-h-0 flex-1 flex-col p-0">
+            <ScrollShadow className="flex flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
             {error && (
               <Alert status="danger">
                 <Alert.Indicator />
@@ -250,6 +251,7 @@ export function SessionJourneyDrawer({
                 </Surface>
               </>
             )}
+            </ScrollShadow>
           </Drawer.Body>
 
           <Drawer.Footer className="border-t border-border/70 pt-3">

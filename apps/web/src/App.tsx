@@ -1,4 +1,4 @@
-import { Card, EmptyState, Toast, toast } from "@heroui/react";
+import { Alert, Card, Chip, EmptyState, Toast, toast } from "@heroui/react";
 import { lazy, type ReactNode, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -597,22 +597,24 @@ export function App() {
         const isForeignSite = session.role === "admin" && !myWebsiteIdSet.has(site.ID);
         const ownerDisplay = site.owner_display_name || site.owner_username || site.UserID?.slice(0, 8) || "未知用户";
         const inspectBanner = isForeignSite ? (
-          <div
-            role="status"
-            className="mb-5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-accent/25 bg-accent-soft/60 px-4 py-2.5 text-xs text-foreground"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-md bg-accent/15 px-2 py-0.5 font-semibold text-accent">管理员巡检视图</span>
-              <span>
-                归属用户：<strong>{ownerDisplay}</strong>
-                {site.owner_email ? <span className="text-muted"> ({site.owner_email})</span> : null}
-                {site.team_name ? <span className="text-muted"> · 所属团队「{site.team_name}」</span> : null}
-              </span>
-            </div>
-            <span className="text-[11px] text-muted">
-              分析报表与辅助配置为只读巡检，站点设置与过户经管理面执行并记录审计
-            </span>
-          </div>
+          <Alert status="accent" className="mb-5">
+            <Alert.Indicator />
+            <Alert.Content className="flex w-full flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <Chip size="sm" variant="soft" color="accent">
+                  <Chip.Label>管理员巡检视图</Chip.Label>
+                </Chip>
+                <span className="text-foreground">
+                  归属用户：<strong>{ownerDisplay}</strong>
+                  {site.owner_email ? <span className="text-muted"> ({site.owner_email})</span> : null}
+                  {site.team_name ? <span className="text-muted"> · 所属团队「{site.team_name}」</span> : null}
+                </span>
+              </div>
+              <Alert.Description className="text-[11px] text-muted">
+                分析报表与辅助配置为只读巡检，站点设置与过户经管理面执行并记录审计
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
         ) : null;
 
         const tab = route.websiteTab ?? "overview";

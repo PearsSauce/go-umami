@@ -13,6 +13,7 @@ import {
   Chip,
   EmptyState,
   Modal,
+  ScrollShadow,
   SearchField,
   Spinner,
   Surface,
@@ -423,7 +424,8 @@ window.umami?.captureError(err, { module: "checkout" });`;
           ))}
         </ToggleButtonGroup>
       </Card.Header>
-      <Card.Content className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5">
+      <Card.Content className="flex min-h-0 flex-1 flex-col p-0">
+        <ScrollShadow className="flex flex-1 flex-col gap-1 overflow-y-auto p-2.5">
         {issues.map((issue) => {
           const active = issue.id === selectedIssueId;
           const isChecked = checkedIssueIds.has(issue.id);
@@ -473,6 +475,7 @@ window.umami?.captureError(err, { module: "checkout" });`;
             </Button>
           </EmptyState>
         )}
+        </ScrollShadow>
       </Card.Content>
     </Card>
   );
@@ -520,7 +523,8 @@ window.umami?.captureError(err, { module: "checkout" });`;
             </div>
           </Card.Header>
 
-          <Card.Content className="flex flex-1 flex-col gap-4 overflow-y-auto">
+          <Card.Content className="flex min-h-0 flex-1 flex-col p-0">
+            <ScrollShadow className="flex flex-1 flex-col gap-4 overflow-y-auto p-4">
             <KPIGroup aria-label="错误影响指标">
               <KPI>
                 <KPI.Header>
@@ -601,6 +605,7 @@ window.umami?.captureError(err, { module: "checkout" });`;
                 )}
               </Surface>
             </div>
+            </ScrollShadow>
           </Card.Content>
         </>
       ) : (

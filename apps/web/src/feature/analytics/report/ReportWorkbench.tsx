@@ -13,6 +13,7 @@ import {
   ProgressBar,
   Select,
   Spinner,
+  Surface,
   Table,
   Tabs,
   TextField,
@@ -775,7 +776,7 @@ export function ReportWorkbench({
                         <span className="text-foreground">步骤访客数</span>
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <span className="h-0.5 w-3 rounded-full bg-emerald-500" />
+                        <span className="h-0.5 w-3 rounded-full bg-success" />
                         <span className="text-foreground">累计转化率 (%)</span>
                       </span>
                     </div>
@@ -843,7 +844,7 @@ export function ReportWorkbench({
                           </div>
                           <div className="flex items-center gap-3 text-xs tabular-nums">
                             <span className="font-semibold text-foreground">{formatExactNumber(s.visitors)} 访客</span>
-                            <span className="text-emerald-600 dark:text-emerald-400">
+                            <span className="text-success">
                               总转化 {formatPercent(s.overall_conversion_rate, 1)}
                             </span>
                             {s.step > 1 && <span className="text-muted">流失 {formatExactNumber(s.dropoff)}</span>}
@@ -936,7 +937,7 @@ export function ReportWorkbench({
                         </span>
                         {hasLatestCohortCurve && (
                           <span className="inline-flex items-center gap-1.5">
-                            <span className="h-0.5 w-3 rounded-full bg-emerald-500" />
+                            <span className="h-0.5 w-3 rounded-full bg-success" />
                             <span className="text-foreground">最新队列留存率</span>
                           </span>
                         )}
@@ -1252,7 +1253,7 @@ export function ReportWorkbench({
               </Card.Header>
               <Card.Content className="flex flex-col gap-3">
                 {goalSpecs.map((g, idx) => (
-                  <div key={idx} className="flex flex-col gap-2 rounded-xl border border-separator/50 p-3">
+                  <Surface key={idx} variant="secondary" className="flex flex-col gap-2 rounded-xl p-3">
                     <div className="flex items-center gap-2">
                       <TextField
                         aria-label={`目标 ${idx + 1} 名称`}
@@ -1321,7 +1322,7 @@ export function ReportWorkbench({
                         <Input placeholder={g.type === "event" ? "事件名，如 signup" : "页面路径，如 /pricing"} className="font-mono text-xs" />
                       </TextField>
                     </div>
-                  </div>
+                  </Surface>
                 ))}
 
                 <div className="flex items-center justify-between pt-1">
@@ -1366,7 +1367,7 @@ export function ReportWorkbench({
                           <span className="text-foreground">达成访客数</span>
                         </span>
                         <span className="inline-flex items-center gap-1.5">
-                          <span className="h-0.5 w-3 rounded-full bg-emerald-500" />
+                          <span className="h-0.5 w-3 rounded-full bg-success" />
                           <span className="text-foreground">全站转化率 (%)</span>
                         </span>
                       </div>
@@ -1431,7 +1432,7 @@ export function ReportWorkbench({
                                 {formatExactNumber(g.visitors)} 访客
                               </span>
                               <span className="text-muted">{formatExactNumber(g.completions)} 次达成</span>
-                              <span className="font-medium text-emerald-600 dark:text-emerald-400">
+                              <span className="font-medium text-success">
                                 {formatPercent(g.conversion_rate, 1)}
                               </span>
                             </div>

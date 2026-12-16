@@ -322,7 +322,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
       <KPIGroup aria-label="实时访问核心指标">
         <KPI>
           <KPI.Header>
-            <span className="h-2 w-2 rounded-full bg-emerald-500" />
+            <span className="h-2 w-2 rounded-full bg-success" />
             <KPI.Title>当前在线访客（近 {active?.window_minutes ?? 30} 分钟）</KPI.Title>
           </KPI.Header>
           <KPI.Content>
@@ -367,7 +367,7 @@ export function RealtimePage({ token, website }: RealtimePageProps) {
               <span className="text-foreground">页面浏览</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-amber-500" />
+              <span className="h-2.5 w-2.5 rounded-sm bg-warning" />
               <span className="text-foreground">自定义事件</span>
             </span>
           </div>

@@ -564,7 +564,7 @@ export function WebsitesPage({
                     <span className="inline-flex items-center gap-2">
                       <span
                         className={`h-2 w-2 shrink-0 rounded-full ${
-                          aggregateSummary.totalActive > 0 ? "bg-emerald-500" : "bg-default-400"
+                          aggregateSummary.totalActive > 0 ? "bg-success" : "bg-muted/60"
                         }`}
                       />
                       <span>{formatExactNumber(aggregateSummary.totalActive)}</span>
@@ -705,7 +705,7 @@ export function WebsitesPage({
                           >
                             <span
                               className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                                st.active > 0 ? "bg-emerald-500" : "bg-default-400"
+                                st.active > 0 ? "bg-success" : "bg-muted/60"
                               }`}
                             />
                             <Chip.Label className="whitespace-nowrap tabular-nums">

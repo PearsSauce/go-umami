@@ -5,6 +5,7 @@ import {
   Drawer,
   EmptyState,
   ProgressBar,
+  ScrollShadow,
   SearchField,
   Skeleton,
   Surface,
@@ -272,7 +273,7 @@ export function MetricsDetailDrawer({
                   <span className="text-right">浏览量</span>
                   <span className="text-right">占比</span>
                 </div>
-                <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+                <ScrollShadow ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
                   <div style={{ height: `${rowVirtualizer.getTotalSize()}px`, position: "relative", width: "100%" }}>
                     {rowVirtualizer.getVirtualItems().map((vRow) => {
                       const item = filteredAndSorted[vRow.index];
@@ -333,7 +334,7 @@ export function MetricsDetailDrawer({
                       );
                     })}
                   </div>
-                </div>
+                </ScrollShadow>
               </Surface>
             )}
           </Drawer.Body>

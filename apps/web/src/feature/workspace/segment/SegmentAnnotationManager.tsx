@@ -2,8 +2,11 @@ import { Timeline } from "@heroui-pro/react/timeline";
 import {
   Alert,
   Button,
+  Calendar,
   Card,
   Chip,
+  DateField,
+  DatePicker,
   EmptyState,
   Input,
   ListBox,
@@ -15,7 +18,8 @@ import {
   ToggleButtonGroup,
   toast,
 } from "@heroui/react";
-import { useCallback, useEffect, useState } from "react";
+import { type CalendarDate, parseDate } from "@internationalized/date";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
 import {
   type AnnotationItem,
@@ -39,6 +43,15 @@ const FILTER_COLUMNS = [
   { id: "city", label: "城市" },
   { id: "event_name", label: "自定义事件" },
 ] as const;
+
+const safeParseAnnotationDate = (ymd: string): CalendarDate | null => {
+  if (!ymd) return null;
+  try {
+    return parseDate(ymd);
+  } catch {
+    return null;
+  }
+};
 
 export interface SegmentAnnotationManagerProps {
   token: string;
@@ -166,6 +179,8 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
       setBusy(false);
     }
   };
+
+  const parsedEventDate = useMemo(() => safeParseAnnotationDate(eventDate), [eventDate]);
 
   return (
     <div className="flex flex-col gap-6">
@@ -311,16 +326,42 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
           <Card.Content className="flex flex-col gap-4">
             <Surface variant="secondary" className="flex flex-col gap-3 rounded-xl p-3.5">
               <div className="flex flex-wrap gap-2">
-                <TextField
+                <DatePicker
                   aria-label="标注日期"
-                  type="date"
-                  variant="primary"
-                  value={eventDate}
-                  onChange={setEventDate}
-                  className="w-40"
+                  value={parsedEventDate}
+                  onChange={(val) => {
+                    if (val) setEventDate(val.toString());
+                  }}
+                  className="w-44"
                 >
-                  <Input className="font-mono text-xs" />
-                </TextField>
+                  <DateField.Group variant="primary" fullWidth>
+                    <DateField.Input className="font-mono text-xs">
+                      {(segment) => <DateField.Segment segment={segment} />}
+                    </DateField.Input>
+                    <DateField.Suffix>
+                      <DatePicker.Trigger>
+                        <DatePicker.TriggerIndicator />
+                      </DatePicker.Trigger>
+                    </DateField.Suffix>
+                  </DateField.Group>
+                  <DatePicker.Popover>
+                    <Calendar aria-label="选择标注日期">
+                      <Calendar.Header>
+                        <Calendar.NavButton slot="previous" />
+                        <Calendar.Heading />
+                        <Calendar.NavButton slot="next" />
+                      </Calendar.Header>
+                      <Calendar.Grid>
+                        <Calendar.GridHeader>
+                          {(day) => <Calendar.HeaderCell>{day}</Calendar.HeaderCell>}
+                        </Calendar.GridHeader>
+                        <Calendar.GridBody>
+                          {(date) => <Calendar.Cell date={date} />}
+                        </Calendar.GridBody>
+                      </Calendar.Grid>
+                    </Calendar>
+                  </DatePicker.Popover>
+                </DatePicker>
                 <TextField
                   aria-label="标注标题"
                   variant="primary"

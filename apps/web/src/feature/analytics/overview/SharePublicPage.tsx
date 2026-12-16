@@ -262,34 +262,48 @@ export function SharePublicPage({
                   <div className="flex flex-wrap items-center gap-2.5">
                     <h1 className="text-xl font-semibold tracking-tight text-foreground">{data.website.name}</h1>
                     <Chip size="sm" variant="soft" color="success">
-                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                      <span className="h-1.5 w-1.5 rounded-full bg-success" />
                       <Chip.Label className="tabular-nums">{formatExactNumber(data.active_visitors)} 人在线</Chip.Label>
                     </Chip>
                     {data.lifetime && (data.lifetime.pageviews > 0 || data.lifetime.visitors > 0) && (
-                      <button
-                        type="button"
-                        onClick={() => setDatePreset("all_time")}
-                        title={`开站至今总浏览量 ${formatExactNumber(data.lifetime.pageviews)} · 精确总访客 ${formatExactNumber(data.lifetime.visitors)}${data.lifetime.first_day ? `（自 ${data.lifetime.first_day} 起）` : ""}`}
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-default-100 px-2.5 py-0.5 text-[11px] font-medium text-muted tabular-nums transition-colors hover:bg-default-200 hover:text-foreground dark:bg-default-100/70"
-                      >
-                        <span>开站累计</span>
-                        <span className="font-semibold text-foreground">{formatShortNumber(data.lifetime.pageviews)} PV</span>
-                        <span>·</span>
-                        <span className="font-semibold text-foreground">{formatShortNumber(data.lifetime.visitors)} UV</span>
-                      </button>
+                      <Tooltip delay={0}>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onPress={() => setDatePreset("all_time")}
+                          className="h-6 min-w-0 gap-1.5 rounded-full px-2.5 text-[11px] font-medium text-muted tabular-nums"
+                        >
+                          <span>开站累计</span>
+                          <span className="font-semibold text-foreground">{formatShortNumber(data.lifetime.pageviews)} PV</span>
+                          <span>·</span>
+                          <span className="font-semibold text-foreground">{formatShortNumber(data.lifetime.visitors)} UV</span>
+                        </Button>
+                        <Tooltip.Content>
+                          <p>
+                            开站至今总浏览量 {formatExactNumber(data.lifetime.pageviews)} · 精确总访客{" "}
+                            {formatExactNumber(data.lifetime.visitors)}
+                            {data.lifetime.first_day ? `（自 ${data.lifetime.first_day} 起）` : ""}
+                          </p>
+                        </Tooltip.Content>
+                      </Tooltip>
                     )}
                   </div>
-                  <div className="mt-0.5 flex flex-wrap items-center gap-2.5 text-xs text-muted">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted">
                     <span>{data.website.domain}</span>
-                    <button
-                      type="button"
-                      onClick={() => void handleCopyTotalsEndpoint()}
-                      title={`复制公开总 PV/UV JSON 接口：${publicTotalsEndpoint}`}
-                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted transition-colors hover:text-accent"
-                    >
-                      <CopyIcon className="h-3 w-3" />
-                      <span>复制总计 JSON 接口</span>
-                    </button>
+                    <Tooltip delay={0}>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onPress={() => void handleCopyTotalsEndpoint()}
+                        className="h-6 min-w-0 gap-1 px-1.5 text-[11px] text-muted"
+                      >
+                        <CopyIcon className="h-3 w-3" />
+                        <span>复制总计 JSON 接口</span>
+                      </Button>
+                      <Tooltip.Content>
+                        <p>复制公开总 PV/UV JSON 接口：{publicTotalsEndpoint}</p>
+                      </Tooltip.Content>
+                    </Tooltip>
                   </div>
                 </div>
               </div>
@@ -452,10 +466,7 @@ export function SharePublicPage({
                   <KPI.Title>当前在线</KPI.Title>
                 </KPI.Header>
                 <KPI.Content>
-                  <KPI.Value
-                    value={data.active_visitors}
-                    className="text-emerald-600 tabular-nums dark:text-emerald-400"
-                  >
+                  <KPI.Value value={data.active_visitors} className="text-success tabular-nums">
                     {() => formatExactNumber(data.active_visitors)}
                   </KPI.Value>
                 </KPI.Content>

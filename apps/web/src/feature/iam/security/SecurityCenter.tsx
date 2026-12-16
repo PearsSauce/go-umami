@@ -4,8 +4,10 @@ import {
   Card,
   Chip,
   Input,
+  InputOTP,
   Label,
   ListBox,
+  REGEXP_ONLY_DIGITS,
   Select,
   Spinner,
   Surface,
@@ -197,20 +199,34 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
                     {enrollment.secret}
                   </Surface>
                 </div>
-                <div className="flex flex-wrap items-end gap-2">
-                  <TextField
-                    aria-label="6 位动态验证码"
-                    variant="primary"
-                    value={enableCode}
-                    onChange={setEnableCode}
-                    className="w-44"
-                  >
-                    <Input placeholder="输入 6 位动态码" className="font-mono text-xs" />
-                  </TextField>
-                  <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleEnable()}>
-                    {busy && <Spinner size="sm" color="current" />}
-                    <span>验证并启用</span>
-                  </Button>
+                <div className="flex flex-col gap-2">
+                  <span className="text-muted">输入验证器生成的 6 位动态码</span>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <InputOTP
+                      aria-label="6 位动态验证码"
+                      maxLength={6}
+                      pattern={REGEXP_ONLY_DIGITS}
+                      variant="primary"
+                      value={enableCode}
+                      onChange={setEnableCode}
+                    >
+                      <InputOTP.Group>
+                        <InputOTP.Slot index={0} />
+                        <InputOTP.Slot index={1} />
+                        <InputOTP.Slot index={2} />
+                      </InputOTP.Group>
+                      <InputOTP.Separator />
+                      <InputOTP.Group>
+                        <InputOTP.Slot index={3} />
+                        <InputOTP.Slot index={4} />
+                        <InputOTP.Slot index={5} />
+                      </InputOTP.Group>
+                    </InputOTP>
+                    <Button size="sm" variant="primary" isDisabled={busy} onPress={() => void handleEnable()}>
+                      {busy && <Spinner size="sm" color="current" />}
+                      <span>验证并启用</span>
+                    </Button>
+                  </div>
                 </div>
               </Surface>
             )}
@@ -280,7 +296,12 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
                 fullWidth
                 variant="secondary"
                 value={stepMethod}
-                onChange={(k) => k != null && setStepMethod(String(k) as "totp" | "recovery_code")}
+                onChange={(k) => {
+                  if (k != null) {
+                    setStepMethod(String(k) as "totp" | "recovery_code");
+                    setStepCode("");
+                  }
+                }}
               >
                 <Label>验证方式</Label>
                 <Select.Trigger>
@@ -302,13 +323,34 @@ export function SecurityCenter({ token, username, onStepUpIssued }: SecurityCent
               </Select>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              <TextField aria-label="验证码" variant="secondary" value={stepCode} onChange={setStepCode} className="w-48">
-                <Input
-                  placeholder={stepMethod === "totp" ? "输入 6 位数字" : "输入 XXXX-XXXX"}
-                  className="font-mono text-xs"
-                />
-              </TextField>
+            <div className="flex flex-wrap items-center gap-3">
+              {stepMethod === "totp" ? (
+                <InputOTP
+                  aria-label="6 位动态验证码"
+                  maxLength={6}
+                  pattern={REGEXP_ONLY_DIGITS}
+                  variant="secondary"
+                  isDisabled={busy || !status?.enabled}
+                  value={stepCode}
+                  onChange={setStepCode}
+                >
+                  <InputOTP.Group>
+                    <InputOTP.Slot index={0} />
+                    <InputOTP.Slot index={1} />
+                    <InputOTP.Slot index={2} />
+                  </InputOTP.Group>
+                  <InputOTP.Separator />
+                  <InputOTP.Group>
+                    <InputOTP.Slot index={3} />
+                    <InputOTP.Slot index={4} />
+                    <InputOTP.Slot index={5} />
+                  </InputOTP.Group>
+                </InputOTP>
+              ) : (
+                <TextField aria-label="一次性恢复码" variant="secondary" value={stepCode} onChange={setStepCode} className="w-48">
+                  <Input placeholder="输入 XXXX-XXXX" className="font-mono text-xs" />
+                </TextField>
+              )}
               <Button
                 size="sm"
                 variant="primary"

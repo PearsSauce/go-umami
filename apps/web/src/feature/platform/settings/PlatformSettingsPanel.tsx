@@ -1,3 +1,5 @@
+import { KPI } from "@heroui-pro/react/kpi";
+import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
   Alert,
   Button,
@@ -8,10 +10,12 @@ import {
   Input,
   Label,
   ListBox,
+  NumberField,
   Select,
   Spinner,
   Surface,
   Switch,
+  TextArea,
   TextField,
   toast,
 } from "@heroui/react";
@@ -301,7 +305,7 @@ export function PlatformSettingsPanel({
             onChange={(v) => setSettings({ ...settings, login_notice: v })}
           >
             <Label>登录页公告提示（可选）</Label>
-            <Input placeholder="例如：请优先使用青桔通行证登录（留空不展示）" />
+            <TextArea rows={2} placeholder="例如：请优先使用青桔通行证登录（留空不展示）" />
           </TextField>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
@@ -430,51 +434,77 @@ export function PlatformSettingsPanel({
           </Alert>
 
           <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-            <TextField
+            <NumberField
               fullWidth
               variant="secondary"
-              type="number"
-              value={String(settings.default_data_retention_days)}
-              onChange={(v) => setSettings({ ...settings, default_data_retention_days: Number(v) || 0 })}
-            >
-              <Label>明细数据保留天数（7–3650）</Label>
-              <Input className="font-mono" />
-              <Description>原始事件、会话明细、错误与性能样本；维度加速表自动收敛至近 90 天</Description>
-            </TextField>
-
-            <TextField
-              fullWidth
-              variant="secondary"
-              type="number"
-              value={String(settings.hourly_summary_retention_days ?? 730)}
+              minValue={7}
+              maxValue={3650}
+              step={1}
+              formatOptions={{ useGrouping: false }}
+              value={settings.default_data_retention_days}
               onChange={(v) =>
                 setSettings({
                   ...settings,
-                  hourly_summary_retention_days: v.trim() === "" ? 0 : Math.max(0, Number(v) || 0),
+                  default_data_retention_days: Number.isNaN(v) ? 7 : Math.max(7, Math.min(3650, Math.round(v))),
+                })
+              }
+            >
+              <Label>明细数据保留天数（7–3650）</Label>
+              <NumberField.Group>
+                <NumberField.DecrementButton />
+                <NumberField.Input className="font-mono" />
+                <NumberField.IncrementButton />
+              </NumberField.Group>
+              <Description>原始事件、会话明细、错误与性能样本；维度加速表自动收敛至近 90 天</Description>
+            </NumberField>
+
+            <NumberField
+              fullWidth
+              variant="secondary"
+              minValue={0}
+              maxValue={3650}
+              step={1}
+              formatOptions={{ useGrouping: false }}
+              value={settings.hourly_summary_retention_days ?? 730}
+              onChange={(v) =>
+                setSettings({
+                  ...settings,
+                  hourly_summary_retention_days: Number.isNaN(v) ? 0 : Math.max(0, Math.min(3650, Math.round(v))),
                 })
               }
             >
               <Label>跨时区小时汇总天数（0=永久）</Label>
-              <Input className="font-mono" />
+              <NumberField.Group>
+                <NumberField.DecrementButton />
+                <NumberField.Input className="font-mono" />
+                <NumberField.IncrementButton />
+              </NumberField.Group>
               <Description>支撑非站点主时区精确按日拼接，推荐 730 天（每百万事件约 7 MB）</Description>
-            </TextField>
+            </NumberField>
 
-            <TextField
+            <NumberField
               fullWidth
               variant="secondary"
-              type="number"
-              value={String(settings.summary_data_retention_days ?? 0)}
+              minValue={0}
+              maxValue={3650}
+              step={1}
+              formatOptions={{ useGrouping: false }}
+              value={settings.summary_data_retention_days ?? 0}
               onChange={(v) =>
                 setSettings({
                   ...settings,
-                  summary_data_retention_days: v.trim() === "" ? 0 : Math.max(0, Number(v) || 0),
+                  summary_data_retention_days: Number.isNaN(v) ? 0 : Math.max(0, Math.min(3650, Math.round(v))),
                 })
               }
             >
               <Label>按日总体 PUV 保留天数（0=永久）</Label>
-              <Input className="font-mono" />
+              <NumberField.Group>
+                <NumberField.DecrementButton />
+                <NumberField.Input className="font-mono" />
+                <NumberField.IncrementButton />
+              </NumberField.Group>
               <Description>默认 0 永久保留历史按日趋势；设天数时到期前自动折叠进永久总计基线</Description>
-            </TextField>
+            </NumberField>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -524,32 +554,58 @@ export function PlatformSettingsPanel({
                   )}
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
-                <div className="rounded-lg bg-surface px-3 py-2">
-                  <div className="text-[11px] text-muted">待清原始事件</div>
-                  <div className="mt-0.5 font-semibold text-foreground tabular-nums">
-                    {formatExactNumber(retentionPreview.events_to_delete)}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-surface px-3 py-2">
-                  <div className="text-[11px] text-muted">待清 90 天热维度</div>
-                  <div className="mt-0.5 font-semibold text-foreground tabular-nums">
-                    {formatExactNumber(retentionPreview.dim_rows_to_delete)}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-surface px-3 py-2">
-                  <div className="text-[11px] text-muted">待清访次与月盐映射</div>
-                  <div className="mt-0.5 font-semibold text-foreground tabular-nums">
-                    {formatExactNumber(retentionPreview.visit_rows_to_delete + retentionPreview.session_seq_to_delete)}
-                  </div>
-                </div>
-                <div className="rounded-lg bg-surface px-3 py-2">
-                  <div className="text-[11px] text-muted">待折叠至永久基线日行</div>
-                  <div className="mt-0.5 font-semibold text-foreground tabular-nums">
-                    {formatExactNumber(retentionPreview.daily_rows_to_fold)}
-                  </div>
-                </div>
-              </div>
+              <KPIGroup aria-label="清理影响预估统计">
+                <KPI>
+                  <KPI.Header>
+                    <KPI.Title>待清原始事件</KPI.Title>
+                  </KPI.Header>
+                  <KPI.Content>
+                    <KPI.Value value={retentionPreview.events_to_delete} className="tabular-nums">
+                      {() => formatExactNumber(retentionPreview.events_to_delete)}
+                    </KPI.Value>
+                  </KPI.Content>
+                </KPI>
+                <KPIGroup.Separator />
+                <KPI>
+                  <KPI.Header>
+                    <KPI.Title>待清 90 天热维度</KPI.Title>
+                  </KPI.Header>
+                  <KPI.Content>
+                    <KPI.Value value={retentionPreview.dim_rows_to_delete} className="tabular-nums">
+                      {() => formatExactNumber(retentionPreview.dim_rows_to_delete)}
+                    </KPI.Value>
+                  </KPI.Content>
+                </KPI>
+                <KPIGroup.Separator />
+                <KPI>
+                  <KPI.Header>
+                    <KPI.Title>待清访次与月盐映射</KPI.Title>
+                  </KPI.Header>
+                  <KPI.Content>
+                    <KPI.Value
+                      value={retentionPreview.visit_rows_to_delete + retentionPreview.session_seq_to_delete}
+                      className="tabular-nums"
+                    >
+                      {() =>
+                        formatExactNumber(
+                          retentionPreview.visit_rows_to_delete + retentionPreview.session_seq_to_delete,
+                        )
+                      }
+                    </KPI.Value>
+                  </KPI.Content>
+                </KPI>
+                <KPIGroup.Separator />
+                <KPI>
+                  <KPI.Header>
+                    <KPI.Title>待折叠至永久基线日行</KPI.Title>
+                  </KPI.Header>
+                  <KPI.Content>
+                    <KPI.Value value={retentionPreview.daily_rows_to_fold} className="tabular-nums">
+                      {() => formatExactNumber(retentionPreview.daily_rows_to_fold)}
+                    </KPI.Value>
+                  </KPI.Content>
+                </KPI>
+              </KPIGroup>
             </Surface>
           )}
 
@@ -604,16 +660,28 @@ export function PlatformSettingsPanel({
               </Select.Popover>
             </Select>
 
-            <TextField
+            <NumberField
               fullWidth
               variant="secondary"
-              type="number"
-              value={String(settings.max_events_per_minute_per_site)}
-              onChange={(v) => setSettings({ ...settings, max_events_per_minute_per_site: Number(v) || 0 })}
+              minValue={10}
+              maxValue={1000000}
+              step={100}
+              formatOptions={{ useGrouping: false }}
+              value={settings.max_events_per_minute_per_site}
+              onChange={(v) =>
+                setSettings({
+                  ...settings,
+                  max_events_per_minute_per_site: Number.isNaN(v) ? 10 : Math.max(10, Math.round(v)),
+                })
+              }
             >
               <Label>单站每分钟采集上限</Label>
-              <Input className="font-mono" />
-            </TextField>
+              <NumberField.Group>
+                <NumberField.DecrementButton />
+                <NumberField.Input className="font-mono" />
+                <NumberField.IncrementButton />
+              </NumberField.Group>
+            </NumberField>
           </div>
 
           <TextField fullWidth variant="secondary" value={domainsText} onChange={setDomainsText}>

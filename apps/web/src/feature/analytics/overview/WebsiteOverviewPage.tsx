@@ -585,21 +585,30 @@ export function WebsiteOverviewPage({
             <div className="flex flex-wrap items-center gap-2.5">
               <h1 className="text-xl font-semibold tracking-tight text-foreground">{website.Name}</h1>
               <Chip size="sm" variant="soft" color="success">
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                <span className="h-1.5 w-1.5 rounded-full bg-success" />
                 <Chip.Label className="tabular-nums">{formatExactNumber(active?.visitors ?? 0)} 人在线</Chip.Label>
               </Chip>
               {lifetime && (lifetime.pageviews > 0 || lifetime.visitors > 0) && (
-                <button
-                  type="button"
-                  onClick={() => onDatePresetChange("all_time")}
-                  title={`开站至今总浏览量 ${formatExactNumber(lifetime.pageviews)} · 精确总访客 ${formatExactNumber(lifetime.visitors)}${lifetime.first_day ? `（自 ${lifetime.first_day} 起）` : ""}`}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-default-100 px-2.5 py-0.5 text-[11px] font-medium text-muted tabular-nums transition-colors hover:bg-default-200 hover:text-foreground dark:bg-default-100/70"
-                >
-                  <span>开站累计</span>
-                  <span className="font-semibold text-foreground">{formatShortNumber(lifetime.pageviews)} PV</span>
-                  <span>·</span>
-                  <span className="font-semibold text-foreground">{formatShortNumber(lifetime.visitors)} UV</span>
-                </button>
+                <Tooltip delay={0}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onPress={() => onDatePresetChange("all_time")}
+                    className="h-6 min-w-0 gap-1.5 rounded-full px-2.5 text-[11px] font-medium text-muted tabular-nums"
+                  >
+                    <span>开站累计</span>
+                    <span className="font-semibold text-foreground">{formatShortNumber(lifetime.pageviews)} PV</span>
+                    <span>·</span>
+                    <span className="font-semibold text-foreground">{formatShortNumber(lifetime.visitors)} UV</span>
+                  </Button>
+                  <Tooltip.Content>
+                    <p>
+                      开站至今总浏览量 {formatExactNumber(lifetime.pageviews)} · 精确总访客{" "}
+                      {formatExactNumber(lifetime.visitors)}
+                      {lifetime.first_day ? `（自 ${lifetime.first_day} 起）` : ""}
+                    </p>
+                  </Tooltip.Content>
+                </Tooltip>
               )}
             </div>
             <div className="mt-0.5 flex items-center gap-3 text-xs text-muted">
