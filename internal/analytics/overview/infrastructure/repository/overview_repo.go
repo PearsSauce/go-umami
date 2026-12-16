@@ -776,6 +776,23 @@ func (r *OverviewRepo) QueryMetrics(
 			ORDER BY visitors DESC, pageviews DESC, dim_val ASC
 			LIMIT $%d
 		`, whereExtra, limitArgIdx)
+	case "event_name":
+		// 自定义事件仅存在于 event_type = 2 且 event_name 非空行；过滤页面浏览空值避免回显 (direct)，并以事件触发次数作为计数列。
+		sqlStr = fmt.Sprintf(`
+			SELECT
+				event_name AS dim_val,
+				COUNT(*)::bigint AS pageviews,
+				COALESCE(COUNT(DISTINCT session_seq), 0)::bigint AS visitors
+			FROM ingest_website_events
+			WHERE website_id = $1
+			  AND created_at >= $2
+			  AND created_at < $3
+			  AND event_type = 2
+			  AND NULLIF(event_name, '') IS NOT NULL%s
+			GROUP BY 1
+			ORDER BY visitors DESC, pageviews DESC, dim_val ASC
+			LIMIT $%d
+		`, whereExtra, limitArgIdx)
 	default:
 		sqlStr = fmt.Sprintf(`
 			SELECT

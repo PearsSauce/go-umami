@@ -910,6 +910,9 @@ func (s *OperationsService) GetDimensionBreakdown(ctx context.Context, p auth.Pr
 	if err != nil {
 		return DimensionBreakdownOutput{}, err
 	}
+	if dim == "event_name" {
+		rows = filterNamedEventRows(rows)
+	}
 
 	var totalPV int64
 	if ov, ovErr := s.reader.GetOverview(ctx, mcpdomain.OverviewQueryParams{
@@ -921,7 +924,11 @@ func (s *OperationsService) GetDimensionBreakdown(ctx context.Context, p auth.Pr
 		AllTime:        win.AllTime,
 		Filters:        filters,
 	}); ovErr == nil {
-		totalPV = ov.Stats.Pageviews
+		if dim == "event_name" {
+			totalPV = ov.Stats.Events
+		} else {
+			totalPV = ov.Stats.Pageviews
+		}
 	}
 
 	wantCompare := win.HasPrevious
@@ -939,6 +946,9 @@ func (s *OperationsService) GetDimensionBreakdown(ctx context.Context, p auth.Pr
 			Filters:     filters,
 			Limit:       200,
 		}); pErr == nil {
+			if dim == "event_name" {
+				prevRows = filterNamedEventRows(prevRows)
+			}
 			prevMap = make(map[string]mcpdomain.MetricRow, len(prevRows))
 			for _, pr := range prevRows {
 				prevMap[pr.Value] = pr
@@ -1294,6 +1304,7 @@ func (s *OperationsService) GetEventData(ctx context.Context, p auth.Principal, 
 		Filters:     filters,
 		Limit:       20,
 	})
+	topEvents = filterNamedEventRows(topEvents)
 
 	props := make([]EventPropertyOutput, 0, len(snap.Properties))
 	for _, prop := range snap.Properties {
@@ -1327,11 +1338,38 @@ func (s *OperationsService) GetEventData(ctx context.Context, p auth.Principal, 
 	}, nil
 }
 
+// filterNamedEventRows 剔除无事件名页面浏览产生的空值与 (direct) 占位项，确保事件维度与 get_event_data 仅展示具名自定义事件。
+func filterNamedEventRows(rows []mcpdomain.MetricRow) []mcpdomain.MetricRow {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]mcpdomain.MetricRow, 0, len(rows))
+	for _, r := range rows {
+		val := strings.TrimSpace(r.Value)
+		if val == "" || val == "(direct)" {
+			continue
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// normalizeConversionMatchType 将 MCP 客户端常见的 url/url_path 别名归一化为报表引擎规范的 path 类型。
+func normalizeConversionMatchType(raw string) string {
+	t := strings.ToLower(strings.TrimSpace(raw))
+	switch t {
+	case "url", "url_path":
+		return "path"
+	default:
+		return t
+	}
+}
+
 // ---------- 9. analyze_conversion ----------
 
 type ConversionStepInput struct {
 	Name  string `json:"name,omitempty" jsonschema:"Optional goal display label (used in goals mode)"`
-	Type  string `json:"type" jsonschema:"Match type: url or event"`
+	Type  string `json:"type" jsonschema:"Match type: path (alias: url) or event"`
 	Value string `json:"value" jsonschema:"Exact URL path (e.g. /signup) or custom event name"`
 }
 
@@ -1346,7 +1384,7 @@ type AnalyzeConversionInput struct {
 	WindowMinutes int                   `json:"window_minutes,omitempty" jsonschema:"Conversion window in minutes for funnel mode (default 60)"`
 	Model         string                `json:"model,omitempty" jsonschema:"Attribution model: first_touch (default) or last_touch"`
 	Channel       string                `json:"channel,omitempty" jsonschema:"Attribution channel: referrer_domain (default) or utm_source"`
-	GoalType      string                `json:"goal_type,omitempty" jsonschema:"Attribution goal type: url or event"`
+	GoalType      string                `json:"goal_type,omitempty" jsonschema:"Attribution goal type: path (alias: url) or event"`
 	GoalValue     string                `json:"goal_value,omitempty" jsonschema:"Attribution goal target URL path or event name"`
 	LookbackDays  int                   `json:"lookback_days,omitempty" jsonschema:"Attribution lookback days 1..90 (default 30)"`
 	MaxDays       int                   `json:"max_days,omitempty" jsonschema:"Retention horizon in days 1..30 (default 14)"`
@@ -1395,7 +1433,7 @@ func (s *OperationsService) AnalyzeConversion(ctx context.Context, p auth.Princi
 	for _, st := range in.Steps {
 		steps = append(steps, mcpdomain.ConversionStep{
 			Name:  strings.TrimSpace(st.Name),
-			Type:  strings.ToLower(strings.TrimSpace(st.Type)),
+			Type:  normalizeConversionMatchType(st.Type),
 			Value: strings.TrimSpace(st.Value),
 		})
 	}
@@ -1411,7 +1449,7 @@ func (s *OperationsService) AnalyzeConversion(ctx context.Context, p auth.Princi
 		WindowMinutes:  in.WindowMinutes,
 		Model:          strings.ToLower(strings.TrimSpace(in.Model)),
 		Channel:        strings.ToLower(strings.TrimSpace(in.Channel)),
-		GoalType:       strings.ToLower(strings.TrimSpace(in.GoalType)),
+		GoalType:       normalizeConversionMatchType(in.GoalType),
 		GoalValue:      strings.TrimSpace(in.GoalValue),
 		LookbackDays:   in.LookbackDays,
 		MaxDays:        clampInt(in.MaxDays, 14, 1, 30),

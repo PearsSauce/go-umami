@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -90,6 +91,14 @@ func (s *stubAnalyticsReader) GetVitals(_ context.Context, _, _ uuid.UUID, _ str
 }
 
 func (s *stubAnalyticsReader) RunConversion(_ context.Context, params mcpdomain.ConversionQueryParams) (mcpdomain.ConversionResult, error) {
+	for _, st := range params.Steps {
+		if st.Type != "path" && st.Type != "event" {
+			return mcpdomain.ConversionResult{}, fmt.Errorf("%w: unsupported step type %q", mcpdomain.ErrInvalidArgument, st.Type)
+		}
+	}
+	if params.Mode == "attribution" && params.GoalType != "path" && params.GoalType != "event" {
+		return mcpdomain.ConversionResult{}, fmt.Errorf("%w: unsupported goal_type %q", mcpdomain.ErrInvalidArgument, params.GoalType)
+	}
 	return mcpdomain.ConversionResult{Mode: params.Mode, Payload: s.convPayload}, nil
 }
 
@@ -172,7 +181,11 @@ func setupMCPTestServer(t *testing.T, enabled bool, rateLimit int) (*echo.Echo, 
 			"country":         {{Value: "CN", Pageviews: 900, Visitors: 300}},
 			"region":          {{Value: "CN-GD", Pageviews: 300, Visitors: 120, Country: "CN"}},
 			"device":          {{Value: "desktop", Pageviews: 800, Visitors: 260}},
-			"event_name":      {{Value: "signup", Pageviews: 80, Visitors: 60}},
+			"event_name": {
+				{Value: "(direct)", Pageviews: 999, Visitors: 400},
+				{Value: "", Pageviews: 10, Visitors: 5},
+				{Value: "signup", Pageviews: 80, Visitors: 60},
+			},
 		},
 		active: 14,
 		lifetime: mcpdomain.LifetimeSnapshot{
@@ -455,6 +468,72 @@ func TestMCPAuthAndProtocolLifecycle(t *testing.T) {
 	})
 	if anaCmp.Code != http.StatusOK || strings.Contains(anaCmp.Body.String(), `"isError":true`) {
 		t.Fatalf("analytics:read compare_websites_summary failed: %d %s", anaCmp.Code, anaCmp.Body.String())
+	}
+
+	// 13. get_event_data 与 event_name 维度过滤空事件名 / (direct) 占位，仅保留具名自定义事件
+	evRec := doMCPRequest(e, http.MethodPost, "umk_ro_analytics", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      603,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "get_event_data", "arguments": map[string]any{"website_id": siteID.String(), "range": "7d"}},
+	})
+	if evRec.Code != http.StatusOK || strings.Contains(evRec.Body.String(), `"isError":true`) || !strings.Contains(evRec.Body.String(), "signup") {
+		t.Fatalf("get_event_data failed: %d %s", evRec.Code, evRec.Body.String())
+	}
+	if strings.Contains(evRec.Body.String(), "(direct)") {
+		t.Fatalf("get_event_data should filter out (direct) pageview placeholder: %s", evRec.Body.String())
+	}
+	dimEvRec := doMCPRequest(e, http.MethodPost, "umk_ro_analytics", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      604,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      "get_dimension_breakdown",
+			"arguments": map[string]any{"website_id": siteID.String(), "dimension": "event_name", "range": "7d"},
+		},
+	})
+	if dimEvRec.Code != http.StatusOK || strings.Contains(dimEvRec.Body.String(), `"isError":true`) || strings.Contains(dimEvRec.Body.String(), "(direct)") {
+		t.Fatalf("event_name breakdown should filter out (direct): %d %s", dimEvRec.Code, dimEvRec.Body.String())
+	}
+
+	// 14. analyze_conversion 兼容 url/url_path 别名并自动归一化为底层报表引擎要求的 path
+	convGoals := doMCPRequest(e, http.MethodPost, "umk_ro_analytics", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      605,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "analyze_conversion",
+			"arguments": map[string]any{
+				"website_id": siteID.String(),
+				"mode":       "goals",
+				"range":      "7d",
+				"steps": []map[string]any{
+					{"name": "Docs", "type": "url", "value": "/docs"},
+					{"name": "Pricing", "type": "url_path", "value": "/pricing"},
+				},
+			},
+		},
+	})
+	if convGoals.Code != http.StatusOK || strings.Contains(convGoals.Body.String(), `"isError":true`) {
+		t.Fatalf("analyze_conversion goals url alias failed: %d %s", convGoals.Code, convGoals.Body.String())
+	}
+	convAttr := doMCPRequest(e, http.MethodPost, "umk_ro_analytics", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      606,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name": "analyze_conversion",
+			"arguments": map[string]any{
+				"website_id": siteID.String(),
+				"mode":       "attribution",
+				"range":      "7d",
+				"goal_type":  "url",
+				"goal_value": "/pricing",
+			},
+		},
+	})
+	if convAttr.Code != http.StatusOK || strings.Contains(convAttr.Body.String(), `"isError":true`) {
+		t.Fatalf("analyze_conversion attribution url alias failed: %d %s", convAttr.Code, convAttr.Body.String())
 	}
 }
 
