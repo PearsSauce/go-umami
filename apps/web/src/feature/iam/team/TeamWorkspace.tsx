@@ -14,6 +14,7 @@ import {
   Select,
   Spinner,
   Surface,
+  Table,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -623,80 +624,102 @@ export function TeamWorkspace({
                     </Surface>
                   )}
 
-                  <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
-                    {members.map((m) => {
-                      const isSelf = m.user_id === currentUserId;
-                      const canEdit =
-                        isOwnerLevel ||
-                        (selectedTeam.myRole === "team-manager" &&
-                          (m.role === "team-member" || m.role === "team-view-only"));
-                      return (
-                        <div key={m.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                          <div className="flex flex-wrap items-center gap-2.5">
-                            <Avatar size="sm" variant="soft" color={m.role === "team-owner" ? "accent" : "default"}>
-                              <Avatar.Fallback>{(m.display_name || m.username || "U").slice(0, 1).toUpperCase()}</Avatar.Fallback>
-                            </Avatar>
-                            <div className="flex flex-col">
-                              <span className="font-medium text-foreground">
-                                {m.display_name || m.username || m.user_id.slice(0, 8)}
-                                {m.display_name && m.username && m.display_name !== m.username ? (
-                                  <span className="ml-1 font-normal text-muted">@{m.username}</span>
-                                ) : null}
-                              </span>
-                              {m.email && <span className="text-[11px] text-muted">{m.email}</span>}
-                            </div>
-                            {isSelf && (
-                              <Chip size="sm" variant="soft" color="accent">
-                                <Chip.Label>当前用户</Chip.Label>
-                              </Chip>
-                            )}
-                            <Chip color={roleChipColor(m.role)} variant="soft" size="sm">
-                              <Chip.Label>{ROLE_LABELS[m.role]}</Chip.Label>
-                            </Chip>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {canEdit && (!isSelf || useAdminApi) && (
-                              <Select
-                                aria-label={`修改 ${m.username} 角色`}
-                                variant="secondary"
-                                value={m.role}
-                                onChange={(k) => k != null && void handleRoleChange(m, String(k) as TeamRole)}
-                                className="w-28"
-                              >
-                                <Select.Trigger>
-                                  <Select.Value />
-                                  <Select.Indicator />
-                                </Select.Trigger>
-                                <Select.Popover>
-                                  <ListBox>
-                                    {assignableRoles.map((r) => (
-                                      <ListBox.Item key={r.id} id={r.id} textValue={r.label}>
-                                        {r.label}
-                                        <ListBox.ItemIndicator />
-                                      </ListBox.Item>
-                                    ))}
-                                  </ListBox>
-                                </Select.Popover>
-                              </Select>
-                            )}
-                            {(canEdit || isSelf) && (
-                              <Button
-                                size="sm"
-                                variant="danger-soft"
-                                isDisabled={busy}
-                                onPress={() => setPendingRemoveMember(m)}
-                              >
-                                {isSelf ? "退出" : "移出"}
-                              </Button>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {members.length === 0 && (
+                  {members.length === 0 ? (
+                    <Surface variant="secondary" className="rounded-xl">
                       <EmptyState className="py-8 text-center text-xs text-muted">暂无成员记录</EmptyState>
-                    )}
-                  </Surface>
+                    </Surface>
+                  ) : (
+                    <Table variant="secondary">
+                      <Table.ScrollContainer>
+                        <Table.Content aria-label="团队成员列表">
+                          <Table.Header>
+                            <Table.Column isRowHeader>成员</Table.Column>
+                            <Table.Column className="whitespace-nowrap">角色</Table.Column>
+                            <Table.Column className="whitespace-nowrap text-right">操作</Table.Column>
+                          </Table.Header>
+                          <Table.Body>
+                            {members.map((m) => {
+                              const isSelf = m.user_id === currentUserId;
+                              const canEdit =
+                                isOwnerLevel ||
+                                (selectedTeam.myRole === "team-manager" &&
+                                  (m.role === "team-member" || m.role === "team-view-only"));
+                              return (
+                                <Table.Row key={m.id} id={m.id}>
+                                  <Table.Cell>
+                                    <div className="flex items-center gap-2.5 text-xs">
+                                      <Avatar size="sm" variant="soft" color={m.role === "team-owner" ? "accent" : "default"}>
+                                        <Avatar.Fallback>{(m.display_name || m.username || "U").slice(0, 1).toUpperCase()}</Avatar.Fallback>
+                                      </Avatar>
+                                      <div className="min-w-0">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span className="truncate font-medium text-foreground">
+                                            {m.display_name || m.username || m.user_id.slice(0, 8)}
+                                          </span>
+                                          {m.display_name && m.username && m.display_name !== m.username ? (
+                                            <span className="font-normal text-muted">@{m.username}</span>
+                                          ) : null}
+                                          {isSelf && (
+                                            <Chip size="sm" variant="soft" color="accent">
+                                              <Chip.Label>当前用户</Chip.Label>
+                                            </Chip>
+                                          )}
+                                        </div>
+                                        {m.email && <div className="truncate text-[11px] text-muted">{m.email}</div>}
+                                      </div>
+                                    </div>
+                                  </Table.Cell>
+                                  <Table.Cell className="whitespace-nowrap">
+                                    <Chip color={roleChipColor(m.role)} variant="soft" size="sm">
+                                      <Chip.Label>{ROLE_LABELS[m.role]}</Chip.Label>
+                                    </Chip>
+                                  </Table.Cell>
+                                  <Table.Cell className="whitespace-nowrap text-right">
+                                    <div className="inline-flex items-center justify-end gap-2">
+                                      {canEdit && (!isSelf || useAdminApi) && (
+                                        <Select
+                                          aria-label={`修改 ${m.username} 角色`}
+                                          variant="primary"
+                                          value={m.role}
+                                          onChange={(k) => k != null && void handleRoleChange(m, String(k) as TeamRole)}
+                                          className="w-28"
+                                        >
+                                          <Select.Trigger>
+                                            <Select.Value />
+                                            <Select.Indicator />
+                                          </Select.Trigger>
+                                          <Select.Popover>
+                                            <ListBox>
+                                              {assignableRoles.map((r) => (
+                                                <ListBox.Item key={r.id} id={r.id} textValue={r.label}>
+                                                  {r.label}
+                                                  <ListBox.ItemIndicator />
+                                                </ListBox.Item>
+                                              ))}
+                                            </ListBox>
+                                          </Select.Popover>
+                                        </Select>
+                                      )}
+                                      {(canEdit || isSelf) && (
+                                        <Button
+                                          size="sm"
+                                          variant="danger-soft"
+                                          isDisabled={busy}
+                                          onPress={() => setPendingRemoveMember(m)}
+                                        >
+                                          {isSelf ? "退出" : "移出"}
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </Table.Cell>
+                                </Table.Row>
+                              );
+                            })}
+                          </Table.Body>
+                        </Table.Content>
+                      </Table.ScrollContainer>
+                    </Table>
+                  )}
                 </Card.Content>
               </Card>
 
@@ -705,74 +728,101 @@ export function TeamWorkspace({
                   <Card.Title className="text-sm">团队托管站点（{teamSites.length}）</Card.Title>
                 </Card.Header>
                 <Card.Content className="flex flex-col gap-3">
-                  <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
-                    {teamSites.map((site) => (
-                      <div key={site.id} className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 text-xs">
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate font-medium text-foreground">{site.name}</span>
-                            {site.share_id && (
-                              <Chip size="sm" variant="soft" color="success">
-                                <Chip.Label>已分享</Chip.Label>
-                              </Chip>
-                            )}
-                          </div>
-                          <div className="text-muted">
-                            {site.domain}
-                            {site.owner_username
-                              ? ` · 创建者：${site.owner_display_name || site.owner_username}`
-                              : ""}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {onOpenWebsite && (
-                            <Button size="sm" variant="secondary" onPress={() => onOpenWebsite(site.id)}>
-                              查看报表
-                            </Button>
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                    {teamSites.length === 0 && (
+                  {teamSites.length === 0 ? (
+                    <Surface variant="secondary" className="rounded-xl">
                       <EmptyState className="py-8 text-center text-xs text-muted">该团队暂未绑定任何托管站点</EmptyState>
-                    )}
-                  </Surface>
+                    </Surface>
+                  ) : (
+                    <Table variant="secondary">
+                      <Table.ScrollContainer>
+                        <Table.Content aria-label="团队托管站点列表">
+                          <Table.Header>
+                            <Table.Column isRowHeader>站点与域名</Table.Column>
+                            <Table.Column className="whitespace-nowrap">创建者</Table.Column>
+                            <Table.Column className="whitespace-nowrap text-right">操作</Table.Column>
+                          </Table.Header>
+                          <Table.Body>
+                            {teamSites.map((site) => (
+                              <Table.Row key={site.id} id={site.id}>
+                                <Table.Cell>
+                                  <div className="min-w-0 text-xs">
+                                    <div className="flex items-center gap-2">
+                                      <span className="truncate font-medium text-foreground">{site.name}</span>
+                                      {site.share_id && (
+                                        <Chip size="sm" variant="soft" color="success">
+                                          <Chip.Label>已分享</Chip.Label>
+                                        </Chip>
+                                      )}
+                                    </div>
+                                    <div className="truncate text-[11px] text-muted">{site.domain}</div>
+                                  </div>
+                                </Table.Cell>
+                                <Table.Cell className="whitespace-nowrap text-xs text-muted">
+                                  {site.owner_display_name || site.owner_username || "—"}
+                                </Table.Cell>
+                                <Table.Cell className="whitespace-nowrap text-right">
+                                  {onOpenWebsite ? (
+                                    <Button size="sm" variant="secondary" onPress={() => onOpenWebsite(site.id)}>
+                                      查看报表
+                                    </Button>
+                                  ) : (
+                                    <span className="text-xs text-muted">—</span>
+                                  )}
+                                </Table.Cell>
+                              </Table.Row>
+                            ))}
+                          </Table.Body>
+                        </Table.Content>
+                      </Table.ScrollContainer>
+                    </Table>
+                  )}
 
                   {selectedTeam.isMember && myBindableWebsites.length > 0 && (
-                    <div className="flex flex-col gap-2">
+                    <div className="flex flex-col gap-2 pt-1">
                       <div className="text-xs font-medium text-muted">将我的站点移入或移出本团队</div>
-                      <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
-                        {myBindableWebsites.map((site) => {
-                          const bound = site.TeamID === selectedTeam.id;
-                          return (
-                            <div key={site.ID} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs">
-                              <div>
-                                <div className="font-medium text-foreground">{site.Name}</div>
-                                <div className="text-muted">{site.Domain}</div>
-                              </div>
-                              {bound ? (
-                                <Button
-                                  size="sm"
-                                  variant="secondary"
-                                  isDisabled={busy || selectedTeam.myRole === "team-view-only"}
-                                  onPress={() => void handleAssignSite(site, null)}
-                                >
-                                  取消团队共享
-                                </Button>
-                              ) : (
-                                <Button
-                                  size="sm"
-                                  variant="primary"
-                                  isDisabled={busy || selectedTeam.myRole === "team-view-only"}
-                                  onPress={() => void handleAssignSite(site, selectedTeam.id)}
-                                >
-                                  移入本团队
-                                </Button>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </Surface>
+                      <Table variant="secondary">
+                        <Table.ScrollContainer>
+                          <Table.Content aria-label="我的可绑定站点列表">
+                            <Table.Header>
+                              <Table.Column isRowHeader>站点</Table.Column>
+                              <Table.Column>域名</Table.Column>
+                              <Table.Column className="whitespace-nowrap text-right">归属操作</Table.Column>
+                            </Table.Header>
+                            <Table.Body>
+                              {myBindableWebsites.map((site) => {
+                                const bound = site.TeamID === selectedTeam.id;
+                                return (
+                                  <Table.Row key={site.ID} id={site.ID}>
+                                    <Table.Cell className="text-xs font-medium text-foreground">{site.Name}</Table.Cell>
+                                    <Table.Cell className="font-mono text-xs text-muted">{site.Domain}</Table.Cell>
+                                    <Table.Cell className="whitespace-nowrap text-right">
+                                      {bound ? (
+                                        <Button
+                                          size="sm"
+                                          variant="secondary"
+                                          isDisabled={busy || selectedTeam.myRole === "team-view-only"}
+                                          onPress={() => void handleAssignSite(site, null)}
+                                        >
+                                          取消团队共享
+                                        </Button>
+                                      ) : (
+                                        <Button
+                                          size="sm"
+                                          variant="primary"
+                                          isDisabled={busy || selectedTeam.myRole === "team-view-only"}
+                                          onPress={() => void handleAssignSite(site, selectedTeam.id)}
+                                        >
+                                          移入本团队
+                                        </Button>
+                                      )}
+                                    </Table.Cell>
+                                  </Table.Row>
+                                );
+                              })}
+                            </Table.Body>
+                          </Table.Content>
+                        </Table.ScrollContainer>
+                      </Table>
                     </div>
                   )}
                 </Card.Content>

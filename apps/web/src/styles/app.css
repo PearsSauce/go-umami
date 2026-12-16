@@ -20,6 +20,7 @@
 @import "@heroui-pro/react/css/components/widget.css";
 @import "@heroui-pro/react/css/components/action-bar.css";
 @import "@heroui-pro/react/css/components/map.css";
+@import "@heroui-pro/react/css/components/navbar.css";
 
 /* 沿用 HeroUI v3 与 HeroUI Pro 原生 oklch 设计令牌与内置动效，桥接 Pro 组件引用的 --color-* 语义令牌。 */
 :root {

@@ -1,3 +1,4 @@
+import { CodeBlock } from "@heroui-pro/react/code-block";
 import {
   Alert,
   Button,
@@ -9,6 +10,7 @@ import {
   Select,
   Spinner,
   Surface,
+  Table,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -17,9 +19,7 @@ import {
 import { useCallback, useEffect, useState } from "react";
 
 import { type APIKeyItem, createAPIKey, listAPIKeys, revokeAPIKey } from "../../../shared/apiClient";
-import { copyToClipboard } from "../../../shared/clipboard";
 import { ConfirmDialog } from "../../../shared/ConfirmDialog";
-import { CopyIcon } from "../../../shared/icons";
 
 const ALL_SCOPES = [
   { id: "analytics:read", label: "读取分析数据" },
@@ -44,7 +44,6 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
   const [selectedScopes, setSelectedScopes] = useState<string[]>(["analytics:read", "websites:read"]);
   const [expiresDays, setExpiresDays] = useState<number>(90);
   const [issuedRawKey, setIssuedRawKey] = useState<string>("");
-  const [copied, setCopied] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [revokingKey, setRevokingKey] = useState<APIKeyItem | null>(null);
@@ -102,15 +101,6 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
       setError(err instanceof Error ? err.message : "吊销 API 密钥失败");
     } finally {
       setBusy(false);
-    }
-  };
-
-  const handleCopy = async () => {
-    if (!issuedRawKey) return;
-    const ok = await copyToClipboard(issuedRawKey, "API 密钥已复制");
-    if (ok) {
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
     }
   };
 
@@ -187,20 +177,18 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
       {issuedRawKey && (
         <Alert status="success">
           <Alert.Indicator />
-          <Alert.Content className="flex w-full flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <Alert.Title>新密钥已生成（仅展示这一次）</Alert.Title>
-                <Alert.Description>请立即复制保存，关闭页面后将无法再次查看完整明文。</Alert.Description>
-              </div>
-              <Button size="sm" variant="primary" onPress={() => void handleCopy()}>
-                <CopyIcon className="h-3.5 w-3.5" />
-                <span>{copied ? "已复制" : "复制密钥"}</span>
-              </Button>
+          <Alert.Content className="flex w-full flex-col gap-2.5">
+            <div>
+              <Alert.Title>新密钥已生成（仅展示这一次）</Alert.Title>
+              <Alert.Description>请立即复制保存，关闭页面后将无法再次查看完整明文。</Alert.Description>
             </div>
-            <Surface variant="default" className="overflow-x-auto rounded-lg px-3 py-2 font-mono text-xs text-foreground">
-              {issuedRawKey}
-            </Surface>
+            <CodeBlock className="my-0">
+              <CodeBlock.Header>
+                <span className="text-xs font-medium text-muted">Bearer API 密钥明文</span>
+                <CodeBlock.CopyButton code={issuedRawKey} aria-label="复制 API 密钥" />
+              </CodeBlock.Header>
+              <CodeBlock.Code code={issuedRawKey} language="plaintext" />
+            </CodeBlock>
           </Alert.Content>
         </Alert>
       )}
@@ -214,42 +202,71 @@ export function ApiKeyManager({ token }: ApiKeyManagerProps) {
         </Alert>
       )}
 
-      <Card className="overflow-hidden p-0">
-        <Card.Header className="border-b border-border/70 px-5 py-3.5">
-          <Card.Title className="text-sm">已创建的密钥（{keys.length}）</Card.Title>
-        </Card.Header>
-        <Card.Content className="divide-y divide-border/70 p-0">
-          {keys.map((k) => {
-            const revoked = Boolean(k.revoked_at);
-            return (
-              <div key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3.5 text-xs">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="font-medium text-foreground">{k.name}</span>
-                  <Surface variant="secondary" className="rounded px-1.5 py-0.5 font-mono text-muted">
-                    {k.key_prefix}…
-                  </Surface>
-                  {k.scopes.map((sc) => (
-                    <Chip key={sc} color="default" variant="soft" size="sm">
-                      <Chip.Label>{sc}</Chip.Label>
-                    </Chip>
-                  ))}
-                  <Chip color={revoked ? "danger" : "success"} variant="soft" size="sm">
-                    <Chip.Label>{revoked ? "已吊销" : "有效"}</Chip.Label>
-                  </Chip>
-                </div>
-                {!revoked && (
-                  <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => setRevokingKey(k)}>
-                    吊销
-                  </Button>
-                )}
-              </div>
-            );
-          })}
-          {keys.length === 0 && (
-            <EmptyState className="py-12 text-center text-xs text-muted">尚未创建任何 API 密钥</EmptyState>
-          )}
-        </Card.Content>
-      </Card>
+      <div className="flex flex-col gap-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-sm font-semibold text-foreground">已创建的密钥（{keys.length}）</h2>
+        </div>
+
+        {keys.length === 0 ? (
+          <Card>
+            <Card.Content>
+              <EmptyState className="py-12 text-center text-xs text-muted">尚未创建任何 API 密钥</EmptyState>
+            </Card.Content>
+          </Card>
+        ) : (
+          <Table>
+            <Table.ScrollContainer>
+              <Table.Content aria-label="已创建的 API 密钥列表">
+                <Table.Header>
+                  <Table.Column isRowHeader className="whitespace-nowrap">密钥名称</Table.Column>
+                  <Table.Column className="whitespace-nowrap">前缀</Table.Column>
+                  <Table.Column>权限范围</Table.Column>
+                  <Table.Column className="whitespace-nowrap">状态</Table.Column>
+                  <Table.Column className="whitespace-nowrap text-right">操作</Table.Column>
+                </Table.Header>
+                <Table.Body>
+                  {keys.map((k) => {
+                    const revoked = Boolean(k.revoked_at);
+                    return (
+                      <Table.Row key={k.id} id={k.id}>
+                        <Table.Cell className="text-xs font-medium text-foreground">{k.name}</Table.Cell>
+                        <Table.Cell className="whitespace-nowrap">
+                          <Surface variant="secondary" className="inline-block rounded px-1.5 py-0.5 font-mono text-xs text-muted">
+                            {k.key_prefix}…
+                          </Surface>
+                        </Table.Cell>
+                        <Table.Cell>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {k.scopes.map((sc) => (
+                              <Chip key={sc} color="default" variant="soft" size="sm">
+                                <Chip.Label className="font-mono text-[11px]">{sc}</Chip.Label>
+                              </Chip>
+                            ))}
+                          </div>
+                        </Table.Cell>
+                        <Table.Cell className="whitespace-nowrap">
+                          <Chip color={revoked ? "danger" : "success"} variant="soft" size="sm">
+                            <Chip.Label>{revoked ? "已吊销" : "有效"}</Chip.Label>
+                          </Chip>
+                        </Table.Cell>
+                        <Table.Cell className="whitespace-nowrap text-right">
+                          {revoked ? (
+                            <span className="text-xs text-muted">—</span>
+                          ) : (
+                            <Button size="sm" variant="danger-soft" isDisabled={busy} onPress={() => setRevokingKey(k)}>
+                              吊销
+                            </Button>
+                          )}
+                        </Table.Cell>
+                      </Table.Row>
+                    );
+                  })}
+                </Table.Body>
+              </Table.Content>
+            </Table.ScrollContainer>
+          </Table>
+        )}
+      </div>
 
       <ConfirmDialog
         isOpen={Boolean(revokingKey)}

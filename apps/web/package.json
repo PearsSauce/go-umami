@@ -15,6 +15,7 @@
     "@heroui/styles": "~3.2.9",
     "@internationalized/date": "^3.12.4",
     "@react-aria/utils": "^3.34.1",
+    "@react-stately/utils": "^3.12.1",
     "@tanstack/react-virtual": "^3.14.34",
     "maplibre-gl": "^6.22.0",
     "motion": ">=12.12.0",

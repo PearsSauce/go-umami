@@ -1,5 +1,6 @@
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
+import { Navbar } from "@heroui-pro/react/navbar";
 import {
   Alert,
   Button,
@@ -219,22 +220,24 @@ export function SharePublicPage({
 
   return (
     <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border/70 bg-surface">
-        <div className="mx-auto flex h-14 max-w-[1280px] items-center justify-between px-5 sm:px-8">
-          <Link href="/" className="flex items-center gap-2.5 text-foreground no-underline">
-            <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
-            <span className="text-[16px] font-semibold tracking-tight">{siteName}</span>
-          </Link>
-
-          <div className="flex items-center gap-2">
+      <Navbar position="static" maxWidth="xl" height="3.5rem" className="border-b border-border/70 bg-surface">
+        <Navbar.Header className="mx-auto w-full max-w-[1280px] px-5 sm:px-8">
+          <Navbar.Brand>
+            <Link href="/" className="flex items-center gap-2.5 text-foreground no-underline">
+              <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
+              <span className="text-[16px] font-semibold tracking-tight">{siteName}</span>
+            </Link>
+          </Navbar.Brand>
+          <Navbar.Spacer />
+          <Navbar.Content className="gap-2">
             <ThemeSwitcher mode={themeMode} onChange={onThemeModeChange} variant="ghost" placement="bottom end" />
 
             <Button size="sm" variant="secondary" onPress={() => { window.location.href = "/"; }}>
               登录控制台
             </Button>
-          </div>
-        </div>
-      </header>
+          </Navbar.Content>
+        </Navbar.Header>
+      </Navbar>
 
       <main className="mx-auto flex max-w-[1280px] flex-col gap-6 px-5 py-8 sm:px-8">
         {error ? (

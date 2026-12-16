@@ -1,4 +1,5 @@
 import { Command } from "@heroui-pro/react/command";
+import { Navbar } from "@heroui-pro/react/navbar";
 import { Sidebar, useSidebar } from "@heroui-pro/react/sidebar";
 import { Avatar, Button, Kbd, ListBox, Select, Tooltip } from "@heroui/react";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
@@ -524,25 +525,38 @@ function AppShellInner({
       <Sidebar.Mobile aria-label="移动端导航菜单">{renderNavigationBody()}</Sidebar.Mobile>
 
       <Sidebar.Main className="bg-background text-foreground">
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border/70 bg-background/90 px-4 backdrop-blur-sm md:hidden">
-          <Sidebar.Trigger aria-label="打开导航菜单" />
-          <div className="flex min-w-0 items-center gap-2 font-semibold tracking-tight">
-            <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
-            <span className="truncate">{siteName}</span>
-          </div>
-          <div className="flex items-center gap-1">
-            <Button
-              isIconOnly
-              size="sm"
-              variant="ghost"
-              aria-label="打开快捷命令面板"
-              onPress={() => handleCommandOpenChange(true)}
-            >
-              <SearchIcon className="h-4 w-4" />
-            </Button>
-            <ThemeSwitcher mode={themeMode} onChange={onThemeModeChange} variant="ghost" placement="bottom end" />
-          </div>
-        </header>
+        <div className="sticky top-0 z-30 md:hidden">
+          <Navbar
+            position="static"
+            maxWidth="full"
+            height="3.5rem"
+            className="border-b border-border/70 bg-background/90 backdrop-blur-sm"
+          >
+            <Navbar.Header className="px-4">
+              <Navbar.Content>
+                <Sidebar.Trigger aria-label="打开导航菜单" />
+              </Navbar.Content>
+              <Navbar.Spacer />
+              <Navbar.Brand className="min-w-0 gap-2 font-semibold tracking-tight">
+                <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
+                <span className="truncate">{siteName}</span>
+              </Navbar.Brand>
+              <Navbar.Spacer />
+              <Navbar.Content className="gap-1">
+                <Button
+                  isIconOnly
+                  size="sm"
+                  variant="ghost"
+                  aria-label="打开快捷命令面板"
+                  onPress={() => handleCommandOpenChange(true)}
+                >
+                  <SearchIcon className="h-4 w-4" />
+                </Button>
+                <ThemeSwitcher mode={themeMode} onChange={onThemeModeChange} variant="ghost" placement="bottom end" />
+              </Navbar.Content>
+            </Navbar.Header>
+          </Navbar>
+        </div>
 
         <div
           data-layout-tier={layoutTier}

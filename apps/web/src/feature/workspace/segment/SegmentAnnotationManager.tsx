@@ -13,6 +13,7 @@ import {
   Select,
   Spinner,
   Surface,
+  Table,
   TextField,
   ToggleButton,
   ToggleButtonGroup,
@@ -287,34 +288,50 @@ export function SegmentAnnotationManager({ token, websiteId, websiteName }: Segm
               </div>
             </Surface>
 
-            <Surface variant="default" className="divide-y divide-border/70 rounded-xl ring-1 ring-border/70">
-              {segments.map((s) => (
-                <div key={s.id} className="flex items-center justify-between gap-3 px-4 py-3 text-xs">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <Chip color={s.kind === "cohort" ? "accent" : "default"} variant="soft" size="sm">
-                        <Chip.Label>{s.kind === "cohort" ? "分群" : "分段"}</Chip.Label>
-                      </Chip>
-                      <span className="truncate font-medium text-foreground">{s.name}</span>
-                    </div>
-                    <div className="mt-1 truncate font-mono text-[11px] text-muted">
-                      {s.parameters.filters.map((f) => `${f.column} ${f.op} ${f.value}`).join(" AND ")}
-                    </div>
-                  </div>
-                  <Button
-                    size="sm"
-                    variant="danger-soft"
-                    isDisabled={busy}
-                    onPress={() => setDeletingSegment(s)}
-                  >
-                    删除
-                  </Button>
-                </div>
-              ))}
-              {segments.length === 0 && (
+            {segments.length === 0 ? (
+              <Surface variant="secondary" className="rounded-xl">
                 <EmptyState className="py-10 text-center text-xs text-muted">暂无保存的分段或分群</EmptyState>
-              )}
-            </Surface>
+              </Surface>
+            ) : (
+              <Table variant="secondary">
+                <Table.ScrollContainer>
+                  <Table.Content aria-label="已保存的分段与分群列表">
+                    <Table.Header>
+                      <Table.Column isRowHeader>名称与规则</Table.Column>
+                      <Table.Column className="whitespace-nowrap">类型</Table.Column>
+                      <Table.Column className="whitespace-nowrap text-right">操作</Table.Column>
+                    </Table.Header>
+                    <Table.Body>
+                      {segments.map((s) => (
+                        <Table.Row key={s.id} id={s.id}>
+                          <Table.Cell className="max-w-[280px]">
+                            <div className="truncate text-xs font-medium text-foreground">{s.name}</div>
+                            <div className="mt-0.5 truncate font-mono text-[11px] text-muted">
+                              {s.parameters.filters.map((f) => `${f.column} ${f.op} ${f.value}`).join(" AND ")}
+                            </div>
+                          </Table.Cell>
+                          <Table.Cell className="whitespace-nowrap">
+                            <Chip color={s.kind === "cohort" ? "accent" : "default"} variant="soft" size="sm">
+                              <Chip.Label>{s.kind === "cohort" ? "分群" : "分段"}</Chip.Label>
+                            </Chip>
+                          </Table.Cell>
+                          <Table.Cell className="whitespace-nowrap text-right">
+                            <Button
+                              size="sm"
+                              variant="danger-soft"
+                              isDisabled={busy}
+                              onPress={() => setDeletingSegment(s)}
+                            >
+                              删除
+                            </Button>
+                          </Table.Cell>
+                        </Table.Row>
+                      ))}
+                    </Table.Body>
+                  </Table.Content>
+                </Table.ScrollContainer>
+              </Table>
+            )}
           </Card.Content>
         </Card>
 

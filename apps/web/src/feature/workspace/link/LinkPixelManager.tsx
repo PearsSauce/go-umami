@@ -1,3 +1,4 @@
+import { CodeBlock } from "@heroui-pro/react/code-block";
 import {
   Alert,
   Button,
@@ -10,10 +11,12 @@ import {
   Link,
   ListBox,
   Modal,
+  ScrollShadow,
   Select,
   Separator,
   Spinner,
   Surface,
+  Table,
   TextField,
   toast,
 } from "@heroui/react";
@@ -204,6 +207,10 @@ export function LinkPixelManager({
   const selectedFullUrl = selectedItem ? `${origin}${prefix}${selectedItem.slug}` : "";
   const selectedQrPreview = useMemo(
     () => (isLink && selectedFullUrl ? buildCompactQrPreview(selectedFullUrl) : null),
+    [isLink, selectedFullUrl],
+  );
+  const selectedPixelSnippet = useMemo(
+    () => (!isLink && selectedFullUrl ? `<img src="${selectedFullUrl}" width="1" height="1" alt="" />` : ""),
     [isLink, selectedFullUrl],
   );
 
@@ -444,23 +451,61 @@ export function LinkPixelManager({
               </>
             )}
 
+            {selectedItem && !isLink && selectedPixelSnippet && (
+              <>
+                <div className="flex flex-col gap-2.5 px-5 py-4">
+                  <div className="text-xs font-medium text-foreground">像素嵌入代码</div>
+                  <p className="text-[11px] leading-relaxed text-muted">
+                    将该 1×1 透明图片标签插入邮件 HTML 或外部网页，加载即自动记录访问来源与客户端。
+                  </p>
+                  <CodeBlock className="my-0">
+                    <CodeBlock.Header>
+                      <span className="text-[11px] font-medium text-muted">HTML 像素标签</span>
+                      <CodeBlock.CopyButton code={selectedPixelSnippet} aria-label="复制像素嵌入代码" />
+                    </CodeBlock.Header>
+                    <CodeBlock.Code code={selectedPixelSnippet} language="html" />
+                  </CodeBlock>
+                </div>
+                <Separator />
+              </>
+            )}
+
             <div className="border-b border-border/60 bg-default/30 px-5 py-2 text-[11px] font-medium text-muted">
               最近访问记录（{hits.length} 条）
             </div>
-            <Card.Content className="divide-y divide-border/70 p-0">
-              {hits.map((h) => (
-                <div key={h.id} className="px-5 py-3 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium text-foreground">{h.referrer_domain || "(直接访问)"}</span>
-                    <span className="shrink-0 text-muted tabular-nums">{formatShortDateTime(h.created_at)}</span>
-                  </div>
-                  <div className="mt-0.5 truncate text-[11px] text-muted" title={h.user_agent || undefined}>
-                    {h.user_agent || "—"}
-                  </div>
-                </div>
-              ))}
-              {hits.length === 0 && (
+            <Card.Content className="p-0">
+              {hits.length === 0 ? (
                 <EmptyState className="py-10 text-center text-xs text-muted">暂无访问记录</EmptyState>
+              ) : (
+                <ScrollShadow className="max-h-[420px] overflow-y-auto">
+                  <Table variant="secondary" className="rounded-none shadow-none">
+                    <Table.ScrollContainer>
+                      <Table.Content aria-label="最近访问记录" className="text-xs">
+                        <Table.Header>
+                          <Table.Column isRowHeader>来源与客户端</Table.Column>
+                          <Table.Column className="whitespace-nowrap text-right">时间</Table.Column>
+                        </Table.Header>
+                        <Table.Body>
+                          {hits.map((h) => (
+                            <Table.Row key={h.id} id={h.id}>
+                              <Table.Cell className="max-w-[260px]">
+                                <div className="truncate font-medium text-foreground">
+                                  {h.referrer_domain || "(直接访问)"}
+                                </div>
+                                <div className="mt-0.5 truncate text-[11px] text-muted" title={h.user_agent || undefined}>
+                                  {h.user_agent || "—"}
+                                </div>
+                              </Table.Cell>
+                              <Table.Cell className="whitespace-nowrap text-right text-[11px] text-muted tabular-nums">
+                                {formatShortDateTime(h.created_at)}
+                              </Table.Cell>
+                            </Table.Row>
+                          ))}
+                        </Table.Body>
+                      </Table.Content>
+                    </Table.ScrollContainer>
+                  </Table>
+                </ScrollShadow>
               )}
             </Card.Content>
           </Card>
