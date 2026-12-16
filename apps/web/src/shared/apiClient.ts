@@ -300,15 +300,39 @@ export interface ShareScope {
   share_id: string;
 }
 
+export interface SiteLifetimeTotals {
+  website_id: string;
+  timezone: string;
+  first_day?: string;
+  archived_before?: string;
+  detail_available_since?: string;
+  has_archived_history: boolean;
+  pageviews: number;
+  events: number;
+  visitors: number;
+  visits: number;
+  bounces: number;
+  total_duration_sec: number;
+}
+
 export interface SharedOverviewResponse {
   website: ShareScope;
   stats: OverviewStats;
+  lifetime?: SiteLifetimeTotals;
+  granularity?: "day" | "month";
+  detail_visitors?: number;
   series: TimeSeriesPoint[];
   active_visitors: number;
   top_pages: MetricItem[];
   countries: MetricItem[];
   regions: MetricItem[];
   cities: MetricItem[];
+}
+
+export interface SharedTotalsResponse {
+  website: ShareScope;
+  lifetime: SiteLifetimeTotals;
+  active_visitors: number;
 }
 
 export interface OverviewStats {
@@ -321,6 +345,11 @@ export interface OverviewStats {
   visits: number;
   bounces: number;
   total_duration_sec: number;
+  detail_coverage?: "full" | "partial" | "summary_only";
+  summary_since?: string;
+  detail_available_since?: string;
+  archived_before?: string;
+  timezone_fallback?: boolean;
 }
 
 export interface TimeSeriesPoint {
@@ -333,6 +362,7 @@ export interface TimeSeriesResponse {
   website_id: string;
   timezone: string;
   route_used: "site_tz_bitmap" | "utc_hourly_splice" | "hypercore_exact";
+  granularity?: "day" | "month";
   series: TimeSeriesPoint[];
 }
 
@@ -535,6 +565,8 @@ export interface StepUpTicketResponse {
 export interface PlatformRuntimeSettings {
   allow_public_registration: boolean;
   default_data_retention_days: number;
+  summary_data_retention_days: number;
+  hourly_summary_retention_days: number;
   max_events_per_minute_per_site: number;
   allowed_webhook_domains: string[];
   require_step_up_for_admin_writes: boolean;
@@ -551,6 +583,47 @@ export interface PlatformRuntimeSettings {
   oidc_auto_provision: boolean;
   oidc_default_role: "user" | "view-only";
   updated_at?: string;
+}
+
+export interface RetentionGCPreview {
+  detail_retention_days: number;
+  dim_retention_days: number;
+  hourly_summary_retention_days: number;
+  summary_data_retention_days: number;
+  detail_cutoff: string;
+  effective_detail_cutoff: string;
+  dim_cutoff: string;
+  hourly_cutoff?: string;
+  summary_local_day_cutoff?: string;
+  unprocessed_watermark_cap: boolean;
+  events_to_delete: number;
+  session_seq_to_delete: number;
+  dim_rows_to_delete: number;
+  visit_rows_to_delete: number;
+  hourly_rows_to_delete: number;
+  daily_rows_to_fold: number;
+  daily_rows_preserved: number;
+  archive_sites_count: number;
+  telemetry_to_delete: number;
+  vitals_to_delete: number;
+}
+
+export interface RetentionGCReport {
+  cutoff: string;
+  effective_detail_cutoff: string;
+  unprocessed_watermark_cap: boolean;
+  backfilled_daily_rows: number;
+  events_deleted: number;
+  watermarks_deleted: number;
+  session_seq_deleted: number;
+  dim_rows_deleted: number;
+  visit_rows_deleted: number;
+  hourly_rows_deleted: number;
+  daily_rows_folded: number;
+  rollups_deleted: number;
+  telemetry_rows: number;
+  vitals_rows: number;
+  has_more: boolean;
 }
 
 export interface PlatformSettingsResponse {
@@ -1441,11 +1514,47 @@ export function updatePlatformSettings(
   );
 }
 
+export function previewPlatformRetention(
+  token: string,
+  overrides?: { detailDays?: number; summaryDays?: number; hourlyDays?: number },
+): Promise<RetentionGCPreview> {
+  const qs = new URLSearchParams();
+  if (overrides?.detailDays !== undefined) {
+    qs.set("detail_days", String(overrides.detailDays));
+  }
+  if (overrides?.summaryDays !== undefined) {
+    qs.set("summary_days", String(overrides.summaryDays));
+  }
+  if (overrides?.hourlyDays !== undefined) {
+    qs.set("hourly_days", String(overrides.hourlyDays));
+  }
+  const suffix = qs.toString() ? `?${qs}` : "";
+  return requestJson<RetentionGCPreview>(`/v1/platform/settings/admin/retention/preview${suffix}`, {}, token);
+}
+
+export function runPlatformRetention(token: string, stepUpTicket?: string): Promise<RetentionGCReport> {
+  const headers: Record<string, string> = {
+    "X-Umami-Confirm": "platform.settings.write",
+  };
+  if (stepUpTicket && stepUpTicket.trim() !== "") {
+    headers["X-Umami-Step-Up"] = stepUpTicket.trim();
+  }
+  return requestJson<RetentionGCReport>(
+    "/v1/platform/settings/admin/retention/run",
+    {
+      method: "POST",
+      headers,
+    },
+    token,
+  );
+}
+
 export function fetchSharedOverview(
   slug: string,
   params: {
     startAt: string;
     endAt: string;
+    range?: "all";
     tz?: string;
     country?: string;
     region?: string;
@@ -1456,6 +1565,9 @@ export function fetchSharedOverview(
     start_at: params.startAt,
     end_at: params.endAt,
   });
+  if (params.range === "all") {
+    qs.set("range", "all");
+  }
   if (params.tz) {
     qs.set("tz", params.tz);
   }
@@ -1471,16 +1583,32 @@ export function fetchSharedOverview(
   return requestJson<SharedOverviewResponse>(`/api/share/${encodeURIComponent(slug)}/overview?${qs}`);
 }
 
+export function fetchSharedTotals(slug: string): Promise<SharedTotalsResponse> {
+  return requestJson<SharedTotalsResponse>(`/api/share/${encodeURIComponent(slug)}/totals`);
+}
+
+export function fetchWebsiteLifetime(token: string, websiteId: string): Promise<SiteLifetimeTotals> {
+  return requestJson<SiteLifetimeTotals>(`/v1/analytics/overview/me/${websiteId}/lifetime`, {}, token);
+}
+
 export function fetchOverviewStats(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string; tz: string; referrerNeq?: string; filters?: OverviewFilterParams },
+  params: {
+    startAt: string;
+    endAt: string;
+    range?: "all";
+    tz: string;
+    referrerNeq?: string;
+    filters?: OverviewFilterParams;
+  },
 ): Promise<OverviewStats> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
     end_at: params.endAt,
     tz: params.tz,
   });
+  if (params.range === "all") qs.set("range", "all");
   if (params.referrerNeq) qs.set("referrer_neq", params.referrerNeq);
   appendOverviewFilters(qs, params.filters);
   return requestJson<OverviewStats>(`/v1/analytics/overview/me/${websiteId}/stats?${qs}`, {}, token);
@@ -1489,13 +1617,14 @@ export function fetchOverviewStats(
 export function fetchOverviewTimeSeries(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string; tz: string; filters?: OverviewFilterParams },
+  params: { startAt: string; endAt: string; range?: "all"; tz: string; filters?: OverviewFilterParams },
 ): Promise<TimeSeriesResponse> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
     end_at: params.endAt,
     tz: params.tz,
   });
+  if (params.range === "all") qs.set("range", "all");
   appendOverviewFilters(qs, params.filters);
   return requestJson<TimeSeriesResponse>(`/v1/analytics/overview/me/${websiteId}/timeseries?${qs}`, {}, token);
 }
@@ -1507,7 +1636,14 @@ export function fetchActiveVisitors(token: string, websiteId: string): Promise<A
 export function fetchOverviewMetrics(
   token: string,
   websiteId: string,
-  params: { startAt: string; endAt: string; dimension: string; limit?: number; filters?: OverviewFilterParams },
+  params: {
+    startAt: string;
+    endAt: string;
+    range?: "all";
+    dimension: string;
+    limit?: number;
+    filters?: OverviewFilterParams;
+  },
 ): Promise<{ dimension: string; items: MetricItem[] }> {
   const qs = new URLSearchParams({
     start_at: params.startAt,
@@ -1515,6 +1651,7 @@ export function fetchOverviewMetrics(
     type: params.dimension,
     limit: String(params.limit ?? 10),
   });
+  if (params.range === "all") qs.set("range", "all");
   appendOverviewFilters(qs, params.filters);
   return requestJson<{ dimension: string; items: MetricItem[] }>(
     `/v1/analytics/overview/me/${websiteId}/metrics?${qs}`,

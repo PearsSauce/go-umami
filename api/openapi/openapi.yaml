@@ -359,9 +359,27 @@ paths:
           in: query
           schema:
             type: string
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [all]
       responses:
         "200":
-          description: 公开分享只读概览结果
+          description: 公开分享只读概览结果（含永久总计 lifetime 与归档覆盖元数据）
+  /api/share/{slug}/totals:
+    get:
+      operationId: getSharedWebsiteTotals
+      summary: 公开免登录跨域只读查询站点开站累计总 PV / 精确总 UV / 6 项核心总计与当前在线人数（供博客页脚等外部页面调用）
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 公开分享站点永久总计与在线人数
   /v1/analytics/overview/me/{website_id}/stats:
     get:
       operationId: getOverviewStats
@@ -395,7 +413,26 @@ paths:
   /v1/analytics/overview/me/{website_id}/timeseries:
     get:
       operationId: getOverviewTimeSeries
-      summary: 查询按目标时区自然日切分的 PV 与 100% 精确 UV 时序
+      summary: 查询按目标时区自然日/自然月切分的 PV 与 100% 精确 UV 时序（支持 range=all）
+      parameters:
+        - name: website_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+        - name: range
+          in: query
+          schema:
+            type: string
+            enum: [all]
+      responses:
+        "200":
+          description: 按日或按月精确时序
+  /v1/analytics/overview/me/{website_id}/lifetime:
+    get:
+      operationId: getWebsiteLifetimeTotals
+      summary: 查询站点开站至今永久累计总 PV / 精确总 UV / 6 项核心指标与明细可用水位
       parameters:
         - name: website_id
           in: path
@@ -405,7 +442,7 @@ paths:
             format: uuid
       responses:
         "200":
-          description: 按日时序
+          description: 站点永久累计总指标
   /v1/analytics/overview/me/{website_id}/active:
     get:
       operationId: getActiveVisitors
@@ -806,6 +843,20 @@ paths:
       responses:
         "200":
           description: 更新并即时刷新的运行配置
+  /v1/platform/settings/admin/retention/preview:
+    get:
+      operationId: previewRetentionCleanup
+      summary: 只读 Dry-Run 预估当前四层冷热保留策略下各表待清理、待折叠与保留行数
+      responses:
+        "200":
+          description: 数据保留清理 Dry-Run 预估报告
+  /v1/platform/settings/admin/retention/run:
+    post:
+      operationId: runRetentionCleanup
+      summary: 管理员手动执行一轮安全短事务分层数据清理与超期日汇总折叠（强制校验 X-Umami-Confirm 与可选/强制 X-Umami-Step-Up）
+      responses:
+        "200":
+          description: 分层清理执行结果报告
 components:
   schemas:
     OverviewStats:

@@ -271,6 +271,7 @@ func (a *websiteCacheInvalidatorAdapter) InvalidateWebsite(ctx context.Context, 
 		}
 		seen[s] = struct{}{}
 		_ = a.store.DeleteByPrefix(cCtx, "share:overview:"+s+":")
+		_ = a.store.Delete(cCtx, "share:totals:"+s)
 	}
 }
 
@@ -1346,37 +1347,301 @@ func NewRetentionPurgerAdapter(
 	}
 }
 
-func (a *retentionPurgerAdapter) RunRetentionPurge(ctx context.Context, cutoff time.Time) (settingsdomain.RetentionGCReport, error) {
-	rep := settingsdomain.RetentionGCReport{Cutoff: cutoff.UTC()}
+const (
+	retentionEventBatchSize   int32 = 5000
+	retentionRollupBatchSize  int32 = 10000
+	retentionMaxBatchesPerRun       = 20
+	retentionBackfillLimit    int32 = 500
+)
 
+func (a *retentionPurgerAdapter) resolveEffectiveCutoffs(
+	ctx context.Context,
+	policy settingsdomain.RetentionPolicy,
+) (detailCutoff, dimCutoff time.Time, hourlyCutoff, summaryDay *time.Time, watermarkCapped bool, err error) {
+	detailCutoff = policy.DetailCutoff.UTC()
+	dimCutoff = policy.DimCutoff.UTC()
+	if policy.HourlyCutoff != nil {
+		h := policy.HourlyCutoff.UTC()
+		hourlyCutoff = &h
+	}
+	if policy.SummaryLocalDayCutoff != nil {
+		s := policy.SummaryLocalDayCutoff.UTC()
+		summaryDay = &s
+	}
+
+	var minUnprocessed *time.Time
+	if err = database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		var qErr error
+		minUnprocessed, qErr = a.events.GetMinUnprocessedWatermarkCreatedAt(txCtx)
+		return qErr
+	}); err != nil {
+		return detailCutoff, dimCutoff, hourlyCutoff, summaryDay, false, err
+	}
+
+	// 汇总水位护栏：禁止清理尚未汇总进日/小时位图的原始事件，防止漏计总 PV/UV。
+	if minUnprocessed != nil {
+		guard := minUnprocessed.UTC()
+		if guard.Before(detailCutoff) {
+			detailCutoff = guard
+			watermarkCapped = true
+		}
+		if guard.Before(dimCutoff) {
+			dimCutoff = guard
+			watermarkCapped = true
+		}
+		if hourlyCutoff != nil && guard.Before(*hourlyCutoff) {
+			g := guard
+			hourlyCutoff = &g
+			watermarkCapped = true
+		}
+		if summaryDay != nil {
+			safeGuardDay := time.Date(guard.Year(), guard.Month(), guard.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
+			if safeGuardDay.Before(*summaryDay) {
+				summaryDay = &safeGuardDay
+				watermarkCapped = true
+			}
+		}
+	}
+	return detailCutoff, dimCutoff, hourlyCutoff, summaryDay, watermarkCapped, nil
+}
+
+func (a *retentionPurgerAdapter) PreviewRetentionPurge(ctx context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCPreview, error) {
+	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, err := a.resolveEffectiveCutoffs(ctx, policy)
+	if err != nil {
+		return settingsdomain.RetentionGCPreview{}, err
+	}
+	out := settingsdomain.RetentionGCPreview{
+		DetailRetentionDays:     policy.DetailRetentionDays,
+		DimRetentionDays:        policy.DimRetentionDays,
+		HourlyRetentionDays:     policy.HourlyRetentionDays,
+		SummaryRetentionDays:    policy.SummaryRetentionDays,
+		DetailCutoff:            policy.DetailCutoff.UTC(),
+		EffectiveDetailCutoff:   detailCutoff,
+		DimCutoff:               dimCutoff,
+		HourlyCutoff:            hourlyCutoff,
+		SummaryLocalDayCutoff:   summaryDay,
+		UnprocessedWatermarkCap: capped,
+	}
+
+	if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		evCnt, seqCnt, qErr := a.events.PreviewExpiredEvents(txCtx, detailCutoff, policy.SessionSaltCutoff)
+		if qErr != nil {
+			return qErr
+		}
+		out.EventsToDelete = evCnt
+		out.SessionSeqToDelete = seqCnt
+		return nil
+	}); err != nil {
+		return out, err
+	}
+
+	if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		rc, qErr := a.rollups.PreviewRollupRetention(txCtx, dimCutoff, detailCutoff, hourlyCutoff, summaryDay)
+		if qErr != nil {
+			return qErr
+		}
+		out.DimRowsToDelete = rc.DimRowsToDelete
+		out.VisitRowsToDelete = rc.VisitRowsToDelete
+		out.HourlyRowsToDelete = rc.HourlyRowsToDelete
+		out.DailyRowsToFold = rc.DailyRowsToFold
+		out.DailyRowsPreserved = rc.DailyRowsPreserved
+		out.ArchiveSitesCount = rc.ArchiveSitesCount
+		return nil
+	}); err != nil {
+		return out, err
+	}
+
+	if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		tCnt, qErr := a.tele.CountExpiredTelemetry(txCtx, detailCutoff)
+		if qErr != nil {
+			return qErr
+		}
+		out.TelemetryToDelete = tCnt
+		vCnt, qErr := a.vitals.CountExpiredVitals(txCtx, detailCutoff)
+		if qErr != nil {
+			return qErr
+		}
+		out.VitalsToDelete = vCnt
+		return nil
+	}); err != nil {
+		return out, err
+	}
+
+	return out, nil
+}
+
+func (a *retentionPurgerAdapter) RunRetentionPurge(ctx context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCReport, error) {
+	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, err := a.resolveEffectiveCutoffs(ctx, policy)
+	if err != nil {
+		return settingsdomain.RetentionGCReport{Cutoff: policy.DetailCutoff.UTC()}, err
+	}
+	rep := settingsdomain.RetentionGCReport{
+		Cutoff:                  policy.DetailCutoff.UTC(),
+		EffectiveDetailCutoff:   detailCutoff,
+		UnprocessedWatermarkCap: capped,
+	}
+
+	// 1. 清理明细前先对缺失访次统计的存量历史日行做无损回填，避免清理原始事件后 6 项核心指标缺失。
+	backfillMaxDay := time.Date(detailCutoff.Year(), detailCutoff.Month(), detailCutoff.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
+	var missingRows []rollupdomain.MissingDailyVisitRow
+	if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
+		var qErr error
+		missingRows, qErr = a.rollups.ListDailyRowsMissingVisitStats(txCtx, backfillMaxDay, retentionBackfillLimit)
+		return qErr
+	}); err != nil {
+		return rep, err
+	}
+	for _, row := range missingRows {
+		loc, locErr := time.LoadLocation(row.ReportTimezone)
+		if locErr != nil {
+			loc = time.UTC
+		}
+		dayStart := time.Date(row.LocalDay.Year(), row.LocalDay.Month(), row.LocalDay.Day(), 0, 0, 0, 0, loc).UTC()
+		dayEnd := time.Date(row.LocalDay.Year(), row.LocalDay.Month(), row.LocalDay.Day()+1, 0, 0, 0, 0, loc).UTC()
+		var visits, bounces, durSec int64
+		if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
+			var cErr error
+			visits, bounces, durSec, cErr = a.events.ComputeDailyVisitStatsForWindow(txCtx, row.WebsiteID, dayStart, dayEnd)
+			return cErr
+		}); err != nil {
+			return rep, err
+		}
+		if visits <= 0 {
+			continue
+		}
+		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+			updated, uErr := a.rollups.ApplyDailyVisitStatsBackfill(txCtx, row.WebsiteID, row.LocalDay, visits, bounces, durSec, policy.Now)
+			if uErr != nil {
+				return uErr
+			}
+			rep.BackfilledDailyRows += updated
+			return nil
+		}); err != nil {
+			return rep, err
+		}
+	}
+
+	// 2. 分批独立短事务清理超期原始事件，规避单事务删除数十万行导致的锁表与 WAL 突刺。
+	for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
+		var n int64
+		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+			var dErr error
+			n, dErr = a.events.PurgeExpiredWebsiteEventsBatch(txCtx, detailCutoff, retentionEventBatchSize)
+			return dErr
+		}); err != nil {
+			return rep, err
+		}
+		rep.EventsDeleted += n
+		if n < int64(retentionEventBatchSize) {
+			break
+		}
+		if batch == retentionMaxBatchesPerRun-1 {
+			rep.HasMore = true
+		}
+	}
+
+	// 3. 清理已汇总的旧批次水位与超期月盐会话映射（严禁触碰 ingest_site_seq_counter）。
 	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		n, err := a.events.PurgeExpiredEvents(txCtx, cutoff, 5000)
-		rep.EventsDeleted = n
-		return err
+		wmDel, seqDel, dErr := a.events.PurgeExpiredWatermarksAndSessionSeq(txCtx, detailCutoff, policy.SessionSaltCutoff)
+		if dErr != nil {
+			return dErr
+		}
+		rep.WatermarksDeleted = wmDel
+		rep.SessionSeqDeleted = seqDel
+		return nil
 	}); err != nil {
 		return rep, err
 	}
 
-	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		n, err := a.rollups.PurgeExpiredRollups(txCtx, cutoff)
-		rep.RollupsDeleted = n
-		return err
-	}); err != nil {
-		return rep, err
+	// 4. 按 90 天热窗口短事务分批清理维度小时位图，按明细窗口清理访次摘要。
+	for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
+		var n int64
+		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+			var dErr error
+			n, dErr = a.rollups.PurgeExpiredDimHourlyBatch(txCtx, dimCutoff, retentionRollupBatchSize)
+			return dErr
+		}); err != nil {
+			return rep, err
+		}
+		rep.DimRowsDeleted += n
+		if n < int64(retentionRollupBatchSize) {
+			break
+		}
+		if batch == retentionMaxBatchesPerRun-1 {
+			rep.HasMore = true
+		}
 	}
 
+	for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
+		var n int64
+		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+			var dErr error
+			n, dErr = a.rollups.PurgeExpiredVisitSummaryBatch(txCtx, detailCutoff, retentionRollupBatchSize)
+			return dErr
+		}); err != nil {
+			return rep, err
+		}
+		rep.VisitRowsDeleted += n
+		if n < int64(retentionRollupBatchSize) {
+			break
+		}
+		if batch == retentionMaxBatchesPerRun-1 {
+			rep.HasMore = true
+		}
+	}
+
+	// 5. 按需清理超期 UTC 小时位图（hourly_summary_retention_days > 0 时生效）。
+	if hourlyCutoff != nil {
+		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+			n, dErr := a.rollups.PurgeExpiredUTCHourly(txCtx, *hourlyCutoff)
+			if dErr != nil {
+				return dErr
+			}
+			rep.HourlyRowsDeleted = n
+			return nil
+		}); err != nil {
+			return rep, err
+		}
+	}
+
+	// 6. 当配置了日汇总保留上限时，按站点独立短事务先原子折叠进永久总计基线再删日行，确保总 PV/精确总 UV 永不丢失。
+	if summaryDay != nil {
+		var siteIDs []uuid.UUID
+		if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
+			var lErr error
+			siteIDs, lErr = a.rollups.ListWebsitesWithExpiredSiteTZDaily(txCtx, *summaryDay)
+			return lErr
+		}); err != nil {
+			return rep, err
+		}
+		for _, siteID := range siteIDs {
+			if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
+				folded, fErr := a.rollups.FoldExpiredSiteTZDailyForSite(txCtx, siteID, *summaryDay, policy.Now)
+				if fErr != nil {
+					return fErr
+				}
+				rep.DailyRowsFolded += folded
+				return nil
+			}); err != nil {
+				return rep, err
+			}
+		}
+	}
+	rep.RollupsDeleted = rep.DimRowsDeleted + rep.VisitRowsDeleted + rep.HourlyRowsDeleted + rep.DailyRowsFolded
+
+	// 7. 清理超期错误监控样本与 Core Web Vitals。
 	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		n, err := a.tele.PurgeExpiredTelemetry(txCtx, cutoff)
+		n, dErr := a.tele.PurgeExpiredTelemetry(txCtx, detailCutoff)
 		rep.TelemetryRows = n
-		return err
+		return dErr
 	}); err != nil {
 		return rep, err
 	}
 
 	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		n, err := a.vitals.PurgeExpiredVitals(txCtx, cutoff)
+		n, dErr := a.vitals.PurgeExpiredVitals(txCtx, detailCutoff)
 		rep.VitalsRows = n
-		return err
+		return dErr
 	}); err != nil {
 		return rep, err
 	}

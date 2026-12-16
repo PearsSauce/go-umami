@@ -49,3 +49,59 @@ func TestAggregateEventsRespectsSiteTimezoneAndNonWholeHourSkip(t *testing.T) {
 		t.Fatalf("expected hourly and visit deltas preserved for Kolkata")
 	}
 }
+
+func TestComputeVisitTransitionDeltaAcrossBatches(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	t1 := t0.Add(42 * time.Second)
+	t2 := t0.Add(60 * time.Second)
+
+	// 批次 1：新访次单 PV，记为 1 次访问、1 次跳出、0 秒停留。
+	d1 := ComputeVisitTransitionDelta(nil, VisitDelta{
+		FirstEventAt: t0,
+		EndedAt:      t0,
+		Pageviews:    1,
+	})
+	if d1.Visits != 1 || d1.Bounces != 1 || d1.TotalDurationSec != 0 {
+		t.Fatalf("unexpected batch 1 delta: %+v", d1)
+	}
+
+	// 批次 2：同一访次 42 秒后追加第 2 个 PV，跳出翻转 -1，停留增加 +42s。
+	state1 := &VisitState{FirstEventAt: t0, EndedAt: t0, Pageviews: 1}
+	d2 := ComputeVisitTransitionDelta(state1, VisitDelta{
+		FirstEventAt: t1,
+		EndedAt:      t1,
+		Pageviews:    1,
+	})
+	if d2.Visits != 0 || d2.Bounces != -1 || d2.TotalDurationSec != 42 {
+		t.Fatalf("unexpected batch 2 delta: %+v", d2)
+	}
+
+	// 批次 3：同一访次 60 秒处追加自定义事件（PV=0），停留再增 +18s，跳出不变。
+	state2 := &VisitState{FirstEventAt: t0, EndedAt: t1, Pageviews: 2}
+	d3 := ComputeVisitTransitionDelta(state2, VisitDelta{
+		FirstEventAt: t2,
+		EndedAt:      t2,
+		Pageviews:    0,
+	})
+	if d3.Visits != 0 || d3.Bounces != 0 || d3.TotalDurationSec != 18 {
+		t.Fatalf("unexpected batch 3 delta: %+v", d3)
+	}
+
+	// 汇总核对：累计 Visits=1, Bounces=0, TotalDurationSec=60。
+	if d1.Visits+d2.Visits+d3.Visits != 1 ||
+		d1.Bounces+d2.Bounces+d3.Bounces != 0 ||
+		d1.TotalDurationSec+d2.TotalDurationSec+d3.TotalDurationSec != 60 {
+		t.Fatalf("cumulative mismatch across batches: d1=%+v d2=%+v d3=%+v", d1, d2, d3)
+	}
+
+	// 乱序到达更早事件：向前扩展 FirstEventAt 时停留秒数应精确递增。
+	earlier := t0.Add(-15 * time.Second)
+	d4 := ComputeVisitTransitionDelta(&VisitState{FirstEventAt: t0, EndedAt: t2, Pageviews: 2}, VisitDelta{
+		FirstEventAt: earlier,
+		EndedAt:      earlier,
+		Pageviews:    1,
+	})
+	if d4.Visits != 0 || d4.Bounces != 0 || d4.TotalDurationSec != 15 {
+		t.Fatalf("unexpected out-of-order delta: %+v", d4)
+	}
+}

@@ -129,6 +129,19 @@ func (r *TelemetryRepo) PurgeExpiredTelemetry(ctx context.Context, cutoff time.T
 	return evRows + issueRows, nil
 }
 
+// CountExpiredTelemetry 在只读事务内预估早于 cutoff 的待清理错误事件行数。
+func (r *TelemetryRepo) CountExpiredTelemetry(ctx context.Context, cutoff time.Time) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := db.New(tx).CountExpiredErrorEvents(ctx, cutoff.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("count expired error events: %w", err)
+	}
+	return n, nil
+}
+
 func toDomainIssue(row db.IngestErrorIssue) teledomain.ErrorIssue {
 	return teledomain.ErrorIssue{
 		ID:              row.ID,

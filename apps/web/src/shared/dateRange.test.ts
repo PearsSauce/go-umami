@@ -148,6 +148,17 @@ describe("dateRange & number formatting utilities", () => {
 
     expect(formatChartAxisLabel("2026-12-14")).toBe("12-14");
     expect(formatChartAxisLabel("2026-12-14T14:00:00Z")).toBe("14:00");
+    expect(formatChartAxisLabel("2026-06")).toBe("2026-06");
+
+    const wAll = buildDateWindow("all_time", "Asia/Shanghai", new Date("2026-12-15T01:30:00.000Z"));
+    expect(wAll).toEqual({
+      startAt: "1970-01-01T00:00:00.000Z",
+      endAt: "2026-12-15T16:00:00.000Z",
+    });
+    expect(formatDateWindowLabel("all_time", wAll.startAt, wAll.endAt, "Asia/Shanghai", "2025-11-16")).toBe(
+      "2025-11-16 – 2026-12-15",
+    );
+    expect(formatDateWindowLabel("all_time", wAll.startAt, wAll.endAt, "Asia/Shanghai")).toBe("开站至今 – 2026-12-15");
   });
 
   it("supports custom date ranges, equal-span previous period windows, and trend deltas", () => {

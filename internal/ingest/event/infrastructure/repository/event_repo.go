@@ -3,6 +3,7 @@ package repository
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"time"
@@ -309,8 +310,25 @@ func (r *EventRepo) PurgeWebsiteEvents(ctx context.Context, websiteID uuid.UUID)
 	return total, nil
 }
 
-// PurgeExpiredEvents 按批清理早于 cutoff 的过期事件、已汇总水位与旧会话序号映射。
-func (r *EventRepo) PurgeExpiredEvents(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error) {
+// GetMinUnprocessedWatermarkCreatedAt 查询尚未进入位图汇总的最早批次时间，用于阻断清理未汇总事件。
+func (r *EventRepo) GetMinUnprocessedWatermarkCreatedAt(ctx context.Context) (*time.Time, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := q.GetMinUnprocessedWatermarkCreatedAt(ctx)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get min unprocessed watermark: %w", err)
+	}
+	u := ts.UTC()
+	return &u, nil
+}
+
+// PurgeExpiredWebsiteEventsBatch 在单次短事务内按批次上限清理早于 cutoff 的过期原始事件。
+func (r *EventRepo) PurgeExpiredWebsiteEventsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error) {
 	q, _, err := inTx(ctx)
 	if err != nil {
 		return 0, err
@@ -318,32 +336,66 @@ func (r *EventRepo) PurgeExpiredEvents(ctx context.Context, cutoff time.Time, ba
 	if batchLimit <= 0 {
 		batchLimit = 5000
 	}
-	utcCutoff := cutoff.UTC()
-	var total int64
-	for {
-		n, err := q.DeleteExpiredWebsiteEventsBatch(ctx, db.DeleteExpiredWebsiteEventsBatchParams{
-			CreatedAt: utcCutoff,
-			Limit:     batchLimit,
-		})
-		if err != nil {
-			return total, fmt.Errorf("delete expired website events batch: %w", err)
-		}
-		total += n
-		if n < int64(batchLimit) {
-			break
-		}
+	n, err := q.DeleteExpiredWebsiteEventsBatch(ctx, db.DeleteExpiredWebsiteEventsBatchParams{
+		CreatedAt: cutoff.UTC(),
+		Limit:     batchLimit,
+	})
+	if err != nil {
+		return 0, fmt.Errorf("delete expired website events batch: %w", err)
 	}
-	if n, err := q.DeleteExpiredBatchWatermarks(ctx, utcCutoff); err != nil {
-		return total, fmt.Errorf("delete expired batch watermarks: %w", err)
-	} else {
-		total += n
+	return n, nil
+}
+
+// PurgeExpiredWatermarksAndSessionSeq 清理已汇总的旧批次水位与过期月盐会话映射，严禁触碰 ingest_site_seq_counter。
+func (r *EventRepo) PurgeExpiredWatermarksAndSessionSeq(ctx context.Context, detailCutoff, sessionSaltCutoff time.Time) (int64, int64, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return 0, 0, err
 	}
-	if n, err := q.DeleteExpiredSessionSeq(ctx, utcCutoff); err != nil {
-		return total, fmt.Errorf("delete expired session seq: %w", err)
-	} else {
-		total += n
+	wmDeleted, err := q.DeleteExpiredBatchWatermarks(ctx, detailCutoff.UTC())
+	if err != nil {
+		return 0, 0, fmt.Errorf("delete expired batch watermarks: %w", err)
 	}
-	return total, nil
+	seqDeleted, err := q.DeleteExpiredSessionSeq(ctx, sessionSaltCutoff.UTC())
+	if err != nil {
+		return wmDeleted, 0, fmt.Errorf("delete expired session seq: %w", err)
+	}
+	return wmDeleted, seqDeleted, nil
+}
+
+// PreviewExpiredEvents 在只读事务内预估过期原始事件与过期月盐会话映射的待清理行数。
+func (r *EventRepo) PreviewExpiredEvents(ctx context.Context, detailCutoff, sessionSaltCutoff time.Time) (int64, int64, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	evCount, err := q.CountExpiredWebsiteEvents(ctx, detailCutoff.UTC())
+	if err != nil {
+		return 0, 0, fmt.Errorf("count expired website events: %w", err)
+	}
+	seqCount, err := q.CountExpiredSessionSeq(ctx, sessionSaltCutoff.UTC())
+	if err != nil {
+		return evCount, 0, fmt.Errorf("count expired session seq: %w", err)
+	}
+	return evCount, seqCount, nil
+}
+
+// ComputeDailyVisitStatsForWindow 计算指定站点在半开区间 [startUTC, endUTC) 内的精确访问次数、跳出次数与总停留秒数，
+// 供清理过期明细前无损回填历史日汇总行。
+func (r *EventRepo) ComputeDailyVisitStatsForWindow(ctx context.Context, websiteID uuid.UUID, startUTC, endUTC time.Time) (int64, int64, int64, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	row, err := q.ComputeDailyVisitStatsForWindow(ctx, db.ComputeDailyVisitStatsForWindowParams{
+		WebsiteID:   websiteID,
+		CreatedAt:   startUTC.UTC(),
+		CreatedAt_2: endUTC.UTC(),
+	})
+	if err != nil {
+		return 0, 0, 0, fmt.Errorf("compute daily visit stats for window: %w", err)
+	}
+	return row.Visits, row.Bounces, row.TotalDurationSec, nil
 }
 
 func deduplicateAndSortKeys(keys []eventdomain.SessionSeqKey) []eventdomain.SessionSeqKey {

@@ -29,8 +29,9 @@ type Repository interface {
 	UpdateErrorIssueStatus(ctx context.Context, websiteID, issueID uuid.UUID, status string) (ErrorIssue, error)
 }
 
-// TelemetryPurger 定义按站点重置与按保留期清理泳道 3 错误数据的事务内仓储窄口。
+// TelemetryPurger 定义按站点重置、按保留期清理与预估泳道 3 错误数据的事务内仓储窄口。
 type TelemetryPurger interface {
 	PurgeWebsiteTelemetry(ctx context.Context, websiteID uuid.UUID) (int64, error)
 	PurgeExpiredTelemetry(ctx context.Context, cutoff time.Time) (int64, error)
+	CountExpiredTelemetry(ctx context.Context, cutoff time.Time) (int64, error)
 }

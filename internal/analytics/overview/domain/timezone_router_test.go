@@ -121,3 +121,57 @@ func TestComputeWindowRetentionExactSetEquivalence(t *testing.T) {
 		t.Fatalf("unexpected day2 retention: %+v", rows[2])
 	}
 }
+
+func TestEvaluateDataCoverageBoundaries(t *testing.T) {
+	day2024 := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+	day2025 := time.Date(2025, 12, 16, 0, 0, 0, 0, time.UTC)
+	ev2025 := time.Date(2025, 12, 16, 2, 0, 0, 0, time.UTC)
+	ev2026 := time.Date(2026, 12, 10, 2, 0, 0, 0, time.UTC)
+	day2026 := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+
+	// 1. 新站点未清理任何历史：coverage=full，无归档标记。
+	covFresh := EvaluateDataCoverage(SiteDataBounds{
+		EarliestDailyDay: &day2026,
+		EarliestEventAt:  &ev2026,
+	}, "Asia/Shanghai", ev2026, ev2026.Add(48*time.Hour), false)
+	if covFresh.DetailCoverage != "full" || covFresh.HasArchivedHistory {
+		t.Fatalf("expected full coverage for fresh site, got %+v", covFresh)
+	}
+
+	// 2. 存在已清理明细的历史站点（汇总自 2024-01-01，明细自 2025-12-16 起）。
+	archivedBounds := SiteDataBounds{
+		ArchiveFirstDay:   &day2024,
+		ArchivedBeforeDay: &day2025,
+		EarliestDailyDay:  &day2025,
+		EarliestEventAt:   &ev2025,
+	}
+	// 2a. 查近期窗口 -> full
+	covRecent := EvaluateDataCoverage(archivedBounds, "Asia/Shanghai",
+		time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), false)
+	if covRecent.DetailCoverage != "full" || !covRecent.HasArchivedHistory || covRecent.SummarySince != "2024-01-01" {
+		t.Fatalf("expected full coverage for recent window, got %+v", covRecent)
+	}
+	// 2b. 查跨边界窗口 -> partial
+	covPartial := EvaluateDataCoverage(archivedBounds, "Asia/Shanghai",
+		time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 16, 0, 0, 0, 0, time.UTC), false)
+	if covPartial.DetailCoverage != "partial" || covPartial.DetailAvailableSince == nil {
+		t.Fatalf("expected partial coverage across cutoff, got %+v", covPartial)
+	}
+	// 2c. 查纯归档历史窗口 -> summary_only
+	covSummaryOnly := EvaluateDataCoverage(archivedBounds, "Asia/Shanghai",
+		time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2025, 6, 1, 0, 0, 0, 0, time.UTC), false)
+	if covSummaryOnly.DetailCoverage != "summary_only" {
+		t.Fatalf("expected summary_only coverage for archived range, got %+v", covSummaryOnly)
+	}
+	// 2d. 全部明细已清理、仅剩汇总 -> summary_only
+	covNoRaw := EvaluateDataCoverage(SiteDataBounds{
+		ArchiveFirstDay:   &day2024,
+		ArchivedBeforeDay: &day2025,
+	}, "Asia/Shanghai", time.Time{}, time.Time{}, true)
+	if covNoRaw.DetailCoverage != "summary_only" || covNoRaw.DetailAvailableSince != nil {
+		t.Fatalf("expected summary_only when no raw events remain, got %+v", covNoRaw)
+	}
+}

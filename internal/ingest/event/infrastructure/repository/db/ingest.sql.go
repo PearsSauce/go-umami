@@ -79,6 +79,70 @@ func (q *Queries) ClaimSafeWatermarks(ctx context.Context, limit int32) ([]Claim
 	return items, nil
 }
 
+const computeDailyVisitStatsForWindow = `-- name: ComputeDailyVisitStatsForWindow :one
+SELECT
+    COALESCE(COUNT(*), 0)::bigint AS visits,
+    COALESCE(COUNT(*) FILTER (WHERE pv_count <= 1), 0)::bigint AS bounces,
+    ROUND(COALESCE(SUM(EXTRACT(EPOCH FROM (max_ts - min_ts))), 0))::bigint AS total_duration_sec
+FROM (
+    SELECT
+        visit_id,
+        COUNT(*) FILTER (WHERE event_type = 1) AS pv_count,
+        MIN(created_at) AS min_ts,
+        MAX(created_at) AS max_ts
+    FROM ingest_website_events
+    WHERE website_id = $1
+      AND created_at >= $2
+      AND created_at < $3
+    GROUP BY visit_id
+) v
+`
+
+type ComputeDailyVisitStatsForWindowParams struct {
+	WebsiteID   uuid.UUID `json:"website_id"`
+	CreatedAt   time.Time `json:"created_at"`
+	CreatedAt_2 time.Time `json:"created_at_2"`
+}
+
+type ComputeDailyVisitStatsForWindowRow struct {
+	Visits           int64 `json:"visits"`
+	Bounces          int64 `json:"bounces"`
+	TotalDurationSec int64 `json:"total_duration_sec"`
+}
+
+func (q *Queries) ComputeDailyVisitStatsForWindow(ctx context.Context, arg ComputeDailyVisitStatsForWindowParams) (ComputeDailyVisitStatsForWindowRow, error) {
+	row := q.db.QueryRow(ctx, computeDailyVisitStatsForWindow, arg.WebsiteID, arg.CreatedAt, arg.CreatedAt_2)
+	var i ComputeDailyVisitStatsForWindowRow
+	err := row.Scan(&i.Visits, &i.Bounces, &i.TotalDurationSec)
+	return i, err
+}
+
+const countExpiredSessionSeq = `-- name: CountExpiredSessionSeq :one
+SELECT COUNT(*)::bigint
+FROM ingest_session_seq
+WHERE salt_period < $1
+`
+
+func (q *Queries) CountExpiredSessionSeq(ctx context.Context, saltPeriod time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredSessionSeq, saltPeriod)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countExpiredWebsiteEvents = `-- name: CountExpiredWebsiteEvents :one
+SELECT COUNT(*)::bigint
+FROM ingest_website_events
+WHERE created_at < $1
+`
+
+func (q *Queries) CountExpiredWebsiteEvents(ctx context.Context, createdAt time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredWebsiteEvents, createdAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteBatchWatermarksBySite = `-- name: DeleteBatchWatermarksBySite :execrows
 DELETE FROM ingest_batch_watermark
 WHERE website_id = $1
@@ -108,11 +172,11 @@ func (q *Queries) DeleteExpiredBatchWatermarks(ctx context.Context, maxCreatedAt
 
 const deleteExpiredSessionSeq = `-- name: DeleteExpiredSessionSeq :execrows
 DELETE FROM ingest_session_seq
-WHERE created_at < $1
+WHERE salt_period < $1
 `
 
-func (q *Queries) DeleteExpiredSessionSeq(ctx context.Context, createdAt time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredSessionSeq, createdAt)
+func (q *Queries) DeleteExpiredSessionSeq(ctx context.Context, saltPeriod time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSessionSeq, saltPeriod)
 	if err != nil {
 		return 0, err
 	}
@@ -180,6 +244,21 @@ func (q *Queries) DeleteWebsiteEventsBySite(ctx context.Context, websiteID uuid.
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const getMinUnprocessedWatermarkCreatedAt = `-- name: GetMinUnprocessedWatermarkCreatedAt :one
+SELECT min_created_at
+FROM ingest_batch_watermark
+WHERE NOT processed
+ORDER BY min_created_at ASC
+LIMIT 1
+`
+
+func (q *Queries) GetMinUnprocessedWatermarkCreatedAt(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getMinUnprocessedWatermarkCreatedAt)
+	var min_created_at time.Time
+	err := row.Scan(&min_created_at)
+	return min_created_at, err
 }
 
 const insertBatchWatermark = `-- name: InsertBatchWatermark :one

@@ -29,25 +29,42 @@ type AnalyticsDimUvHourly struct {
 	Pageviews int64     `json:"pageviews"`
 }
 
+type AnalyticsSiteArchiveTotal struct {
+	WebsiteID         uuid.UUID `json:"website_id"`
+	FirstDay          time.Time `json:"first_day"`
+	ArchivedBeforeDay time.Time `json:"archived_before_day"`
+	UvBm              []byte    `json:"uv_bm"`
+	Pageviews         int64     `json:"pageviews"`
+	Events            int64     `json:"events"`
+	Visits            int64     `json:"visits"`
+	Bounces           int64     `json:"bounces"`
+	TotalDurationSec  int64     `json:"total_duration_sec"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
 type AnalyticsSiteTzUvDaily struct {
-	WebsiteID      uuid.UUID `json:"website_id"`
-	ReportTimezone string    `json:"report_timezone"`
-	LocalDay       time.Time `json:"local_day"`
-	UvBm           []byte    `json:"uv_bm"`
-	Pageviews      int64     `json:"pageviews"`
-	Events         int64     `json:"events"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	WebsiteID        uuid.UUID `json:"website_id"`
+	ReportTimezone   string    `json:"report_timezone"`
+	LocalDay         time.Time `json:"local_day"`
+	UvBm             []byte    `json:"uv_bm"`
+	Pageviews        int64     `json:"pageviews"`
+	Events           int64     `json:"events"`
+	UpdatedAt        time.Time `json:"updated_at"`
+	Visits           int64     `json:"visits"`
+	Bounces          int64     `json:"bounces"`
+	TotalDurationSec int64     `json:"total_duration_sec"`
 }
 
 type AnalyticsVisitSummary struct {
-	WebsiteID  uuid.UUID `json:"website_id"`
-	StartedAt  time.Time `json:"started_at"`
-	VisitID    uuid.UUID `json:"visit_id"`
-	SessionSeq int32     `json:"session_seq"`
-	EndedAt    time.Time `json:"ended_at"`
-	Pageviews  int32     `json:"pageviews"`
-	EntryPath  string    `json:"entry_path"`
-	ExitPath   string    `json:"exit_path"`
+	WebsiteID    uuid.UUID `json:"website_id"`
+	StartedAt    time.Time `json:"started_at"`
+	VisitID      uuid.UUID `json:"visit_id"`
+	SessionSeq   int32     `json:"session_seq"`
+	EndedAt      time.Time `json:"ended_at"`
+	Pageviews    int32     `json:"pageviews"`
+	EntryPath    string    `json:"entry_path"`
+	ExitPath     string    `json:"exit_path"`
+	FirstEventAt time.Time `json:"first_event_at"`
 }
 
 type IamTeam struct {

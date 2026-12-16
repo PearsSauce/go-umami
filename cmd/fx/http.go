@@ -45,12 +45,30 @@ func isPublicStaticCORSPath(reqPath string) bool {
 	return reqPath == "/script.js" || strings.HasPrefix(reqPath, "/assets/")
 }
 
-// publicIngestCORSMiddleware 为公开匿名采集面提供无凭据跨域放行与预检缓存（24h），
-// 确保任意子域或第三方站点引入 script.js 后无需重启修改 CORS_ALLOWED_ORIGINS 即可上报。
+// isPublicShareTotalsCORSPath 标识无凭据公开总 PV/UV 只读挂件端点（/api/share/:slug/totals）。
+// 允许任意外部博客与静态站跨域只读拉取累计访问量，与带凭据的控制台 /v1/* 严格隔离。
+func isPublicShareTotalsCORSPath(reqPath string) bool {
+	return strings.HasPrefix(reqPath, "/api/share/") && strings.HasSuffix(reqPath, "/totals")
+}
+
+// publicIngestCORSMiddleware 为公开匿名采集面及公开只读总计端点提供无凭据跨域放行与预检缓存（24h），
+// 确保任意子域或第三方站点引入 script.js 或页脚总计挂件后无需重启修改 CORS_ALLOWED_ORIGINS。
 func publicIngestCORSMiddleware() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			if !isPublicIngestCORSPath(c.Request().URL.Path) {
+			p := c.Request().URL.Path
+			if isPublicShareTotalsCORSPath(p) {
+				hdr := c.Response().Header()
+				hdr.Set(echo.HeaderAccessControlAllowOrigin, "*")
+				hdr.Set(echo.HeaderAccessControlAllowMethods, "GET, OPTIONS")
+				hdr.Set(echo.HeaderAccessControlAllowHeaders, "Accept")
+				hdr.Set(echo.HeaderAccessControlMaxAge, "86400")
+				if c.Request().Method == http.MethodOptions {
+					return c.NoContent(http.StatusNoContent)
+				}
+				return next(c)
+			}
+			if !isPublicIngestCORSPath(p) {
 				return next(c)
 			}
 			hdr := c.Response().Header()
@@ -200,7 +218,7 @@ func NewEcho(env config.EnvConfig) *echo.Echo {
 		e.Use(middleware.CORSWithConfig(middleware.CORSConfig{
 			Skipper: func(c *echo.Context) bool {
 				p := c.Request().URL.Path
-				return isPublicIngestCORSPath(p) || isPublicStaticCORSPath(p)
+				return isPublicIngestCORSPath(p) || isPublicStaticCORSPath(p) || isPublicShareTotalsCORSPath(p)
 			},
 			AllowOrigins:     env.CORSAllowedOrigins,
 			AllowMethods:     []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},

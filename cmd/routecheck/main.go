@@ -23,6 +23,7 @@ var publicProtocolPaths = map[string]bool{
 	"/api/error":                                    true,
 	"/api/vitals":                                   true,
 	"/api/share/:slug/overview":                     true,
+	"/api/share/:slug/totals":                       true,
 	"/api/me":                                       true,
 	"/api/websites":                                 true,
 	"/api/websites/:website_id/active":              true,

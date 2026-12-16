@@ -12,6 +12,82 @@ import (
 	"github.com/google/uuid"
 )
 
+const countAllSiteTZDaily = `-- name: CountAllSiteTZDaily :one
+SELECT COUNT(*)::bigint
+FROM analytics_site_tz_uv_daily
+`
+
+func (q *Queries) CountAllSiteTZDaily(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countAllSiteTZDaily)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countExpiredDimHourly = `-- name: CountExpiredDimHourly :one
+SELECT COUNT(*)::bigint
+FROM analytics_dim_uv_hourly
+WHERE utc_hour < $1
+`
+
+func (q *Queries) CountExpiredDimHourly(ctx context.Context, utcHour time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredDimHourly, utcHour)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countExpiredSiteTZDaily = `-- name: CountExpiredSiteTZDaily :one
+SELECT COUNT(*)::bigint
+FROM analytics_site_tz_uv_daily
+WHERE local_day < $1
+`
+
+func (q *Queries) CountExpiredSiteTZDaily(ctx context.Context, localDay time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredSiteTZDaily, localDay)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countExpiredUTCHourly = `-- name: CountExpiredUTCHourly :one
+SELECT COUNT(*)::bigint
+FROM analytics_cagg_uv_hourly
+WHERE utc_hour < $1
+`
+
+func (q *Queries) CountExpiredUTCHourly(ctx context.Context, utcHour time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredUTCHourly, utcHour)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countExpiredVisitSummary = `-- name: CountExpiredVisitSummary :one
+SELECT COUNT(*)::bigint
+FROM analytics_visit_summary
+WHERE started_at < $1
+`
+
+func (q *Queries) CountExpiredVisitSummary(ctx context.Context, startedAt time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredVisitSummary, startedAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countSiteArchiveTotals = `-- name: CountSiteArchiveTotals :one
+SELECT COUNT(*)::bigint
+FROM analytics_site_archive_totals
+`
+
+func (q *Queries) CountSiteArchiveTotals(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countSiteArchiveTotals)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteDimHourlyBySite = `-- name: DeleteDimHourlyBySite :execrows
 DELETE FROM analytics_dim_uv_hourly
 WHERE website_id = $1
@@ -25,26 +101,43 @@ func (q *Queries) DeleteDimHourlyBySite(ctx context.Context, websiteID uuid.UUID
 	return result.RowsAffected(), nil
 }
 
-const deleteExpiredDimHourly = `-- name: DeleteExpiredDimHourly :execrows
-DELETE FROM analytics_dim_uv_hourly
-WHERE utc_hour < $1
+const deleteExpiredDimHourlyBatch = `-- name: DeleteExpiredDimHourlyBatch :execrows
+DELETE FROM analytics_dim_uv_hourly AS target
+WHERE (target.website_id, target.utc_hour, target.dim_type, target.dim_value) IN (
+    SELECT src.website_id, src.utc_hour, src.dim_type, src.dim_value
+    FROM analytics_dim_uv_hourly AS src
+    WHERE src.utc_hour < $1
+    ORDER BY src.utc_hour ASC
+    LIMIT $2
+)
 `
 
-func (q *Queries) DeleteExpiredDimHourly(ctx context.Context, utcHour time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredDimHourly, utcHour)
+type DeleteExpiredDimHourlyBatchParams struct {
+	UtcHour time.Time `json:"utc_hour"`
+	Limit   int32     `json:"limit"`
+}
+
+func (q *Queries) DeleteExpiredDimHourlyBatch(ctx context.Context, arg DeleteExpiredDimHourlyBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredDimHourlyBatch, arg.UtcHour, arg.Limit)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
 }
 
-const deleteExpiredSiteTZDaily = `-- name: DeleteExpiredSiteTZDaily :execrows
+const deleteExpiredSiteTZDailyBySite = `-- name: DeleteExpiredSiteTZDailyBySite :execrows
 DELETE FROM analytics_site_tz_uv_daily
-WHERE local_day < $1
+WHERE website_id = $1
+  AND local_day < $2
 `
 
-func (q *Queries) DeleteExpiredSiteTZDaily(ctx context.Context, localDay time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredSiteTZDaily, localDay)
+type DeleteExpiredSiteTZDailyBySiteParams struct {
+	WebsiteID uuid.UUID `json:"website_id"`
+	LocalDay  time.Time `json:"local_day"`
+}
+
+func (q *Queries) DeleteExpiredSiteTZDailyBySite(ctx context.Context, arg DeleteExpiredSiteTZDailyBySiteParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSiteTZDailyBySite, arg.WebsiteID, arg.LocalDay)
 	if err != nil {
 		return 0, err
 	}
@@ -64,13 +157,37 @@ func (q *Queries) DeleteExpiredUTCHourly(ctx context.Context, utcHour time.Time)
 	return result.RowsAffected(), nil
 }
 
-const deleteExpiredVisitSummary = `-- name: DeleteExpiredVisitSummary :execrows
-DELETE FROM analytics_visit_summary
-WHERE started_at < $1
+const deleteExpiredVisitSummaryBatch = `-- name: DeleteExpiredVisitSummaryBatch :execrows
+DELETE FROM analytics_visit_summary AS target
+WHERE (target.website_id, target.started_at, target.visit_id) IN (
+    SELECT src.website_id, src.started_at, src.visit_id
+    FROM analytics_visit_summary AS src
+    WHERE src.started_at < $1
+    ORDER BY src.started_at ASC
+    LIMIT $2
+)
 `
 
-func (q *Queries) DeleteExpiredVisitSummary(ctx context.Context, startedAt time.Time) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredVisitSummary, startedAt)
+type DeleteExpiredVisitSummaryBatchParams struct {
+	StartedAt time.Time `json:"started_at"`
+	Limit     int32     `json:"limit"`
+}
+
+func (q *Queries) DeleteExpiredVisitSummaryBatch(ctx context.Context, arg DeleteExpiredVisitSummaryBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredVisitSummaryBatch, arg.StartedAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSiteArchiveTotalsBySite = `-- name: DeleteSiteArchiveTotalsBySite :execrows
+DELETE FROM analytics_site_archive_totals
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteSiteArchiveTotalsBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSiteArchiveTotalsBySite, websiteID)
 	if err != nil {
 		return 0, err
 	}
@@ -151,9 +268,143 @@ func (q *Queries) GetDimHourlyForUpdate(ctx context.Context, arg GetDimHourlyFor
 	return i, err
 }
 
+const getSiteArchiveTotalsForUpdate = `-- name: GetSiteArchiveTotalsForUpdate :one
+SELECT
+    website_id, first_day, archived_before_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec
+FROM analytics_site_archive_totals
+WHERE website_id = $1
+FOR UPDATE
+`
+
+type GetSiteArchiveTotalsForUpdateRow struct {
+	WebsiteID         uuid.UUID `json:"website_id"`
+	FirstDay          time.Time `json:"first_day"`
+	ArchivedBeforeDay time.Time `json:"archived_before_day"`
+	UvBm              []byte    `json:"uv_bm"`
+	Pageviews         int64     `json:"pageviews"`
+	Events            int64     `json:"events"`
+	Visits            int64     `json:"visits"`
+	Bounces           int64     `json:"bounces"`
+	TotalDurationSec  int64     `json:"total_duration_sec"`
+}
+
+func (q *Queries) GetSiteArchiveTotalsForUpdate(ctx context.Context, websiteID uuid.UUID) (GetSiteArchiveTotalsForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getSiteArchiveTotalsForUpdate, websiteID)
+	var i GetSiteArchiveTotalsForUpdateRow
+	err := row.Scan(
+		&i.WebsiteID,
+		&i.FirstDay,
+		&i.ArchivedBeforeDay,
+		&i.UvBm,
+		&i.Pageviews,
+		&i.Events,
+		&i.Visits,
+		&i.Bounces,
+		&i.TotalDurationSec,
+	)
+	return i, err
+}
+
+const listDailyRowsMissingVisitStats = `-- name: ListDailyRowsMissingVisitStats :many
+SELECT
+    website_id, report_timezone, local_day
+FROM analytics_site_tz_uv_daily
+WHERE visits = 0
+  AND (pageviews > 0 OR events > 0)
+  AND local_day <= $1
+ORDER BY website_id ASC, local_day ASC
+LIMIT $2
+`
+
+type ListDailyRowsMissingVisitStatsParams struct {
+	LocalDay time.Time `json:"local_day"`
+	Limit    int32     `json:"limit"`
+}
+
+type ListDailyRowsMissingVisitStatsRow struct {
+	WebsiteID      uuid.UUID `json:"website_id"`
+	ReportTimezone string    `json:"report_timezone"`
+	LocalDay       time.Time `json:"local_day"`
+}
+
+func (q *Queries) ListDailyRowsMissingVisitStats(ctx context.Context, arg ListDailyRowsMissingVisitStatsParams) ([]ListDailyRowsMissingVisitStatsRow, error) {
+	rows, err := q.db.Query(ctx, listDailyRowsMissingVisitStats, arg.LocalDay, arg.Limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDailyRowsMissingVisitStatsRow{}
+	for rows.Next() {
+		var i ListDailyRowsMissingVisitStatsRow
+		if err := rows.Scan(&i.WebsiteID, &i.ReportTimezone, &i.LocalDay); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listExpiredSiteTZDailyBySiteForUpdate = `-- name: ListExpiredSiteTZDailyBySiteForUpdate :many
+SELECT
+    local_day, report_timezone, uv_bm, pageviews, events, visits, bounces, total_duration_sec
+FROM analytics_site_tz_uv_daily
+WHERE website_id = $1
+  AND local_day < $2
+ORDER BY local_day ASC
+FOR UPDATE
+`
+
+type ListExpiredSiteTZDailyBySiteForUpdateParams struct {
+	WebsiteID uuid.UUID `json:"website_id"`
+	LocalDay  time.Time `json:"local_day"`
+}
+
+type ListExpiredSiteTZDailyBySiteForUpdateRow struct {
+	LocalDay         time.Time `json:"local_day"`
+	ReportTimezone   string    `json:"report_timezone"`
+	UvBm             []byte    `json:"uv_bm"`
+	Pageviews        int64     `json:"pageviews"`
+	Events           int64     `json:"events"`
+	Visits           int64     `json:"visits"`
+	Bounces          int64     `json:"bounces"`
+	TotalDurationSec int64     `json:"total_duration_sec"`
+}
+
+func (q *Queries) ListExpiredSiteTZDailyBySiteForUpdate(ctx context.Context, arg ListExpiredSiteTZDailyBySiteForUpdateParams) ([]ListExpiredSiteTZDailyBySiteForUpdateRow, error) {
+	rows, err := q.db.Query(ctx, listExpiredSiteTZDailyBySiteForUpdate, arg.WebsiteID, arg.LocalDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListExpiredSiteTZDailyBySiteForUpdateRow{}
+	for rows.Next() {
+		var i ListExpiredSiteTZDailyBySiteForUpdateRow
+		if err := rows.Scan(
+			&i.LocalDay,
+			&i.ReportTimezone,
+			&i.UvBm,
+			&i.Pageviews,
+			&i.Events,
+			&i.Visits,
+			&i.Bounces,
+			&i.TotalDurationSec,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSiteTZDailyForUpdate = `-- name: ListSiteTZDailyForUpdate :many
 SELECT
-    local_day, report_timezone, uv_bm, pageviews, events
+    local_day, report_timezone, uv_bm, pageviews, events, visits, bounces, total_duration_sec
 FROM analytics_site_tz_uv_daily
 WHERE website_id = $1
   AND local_day = ANY($2::date[])
@@ -166,11 +417,14 @@ type ListSiteTZDailyForUpdateParams struct {
 }
 
 type ListSiteTZDailyForUpdateRow struct {
-	LocalDay       time.Time `json:"local_day"`
-	ReportTimezone string    `json:"report_timezone"`
-	UvBm           []byte    `json:"uv_bm"`
-	Pageviews      int64     `json:"pageviews"`
-	Events         int64     `json:"events"`
+	LocalDay         time.Time `json:"local_day"`
+	ReportTimezone   string    `json:"report_timezone"`
+	UvBm             []byte    `json:"uv_bm"`
+	Pageviews        int64     `json:"pageviews"`
+	Events           int64     `json:"events"`
+	Visits           int64     `json:"visits"`
+	Bounces          int64     `json:"bounces"`
+	TotalDurationSec int64     `json:"total_duration_sec"`
 }
 
 func (q *Queries) ListSiteTZDailyForUpdate(ctx context.Context, arg ListSiteTZDailyForUpdateParams) ([]ListSiteTZDailyForUpdateRow, error) {
@@ -188,6 +442,9 @@ func (q *Queries) ListSiteTZDailyForUpdate(ctx context.Context, arg ListSiteTZDa
 			&i.UvBm,
 			&i.Pageviews,
 			&i.Events,
+			&i.Visits,
+			&i.Bounces,
+			&i.TotalDurationSec,
 		); err != nil {
 			return nil, err
 		}
@@ -245,6 +502,126 @@ func (q *Queries) ListUTCHourlyForUpdate(ctx context.Context, arg ListUTCHourlyF
 	return items, nil
 }
 
+const listVisitSummariesForUpdate = `-- name: ListVisitSummariesForUpdate :many
+SELECT
+    started_at, visit_id, first_event_at, ended_at, pageviews
+FROM analytics_visit_summary
+WHERE website_id = $1
+  AND started_at >= $2
+  AND started_at <= $3
+  AND visit_id = ANY($4::uuid[])
+FOR UPDATE
+`
+
+type ListVisitSummariesForUpdateParams struct {
+	WebsiteID   uuid.UUID   `json:"website_id"`
+	StartedAt   time.Time   `json:"started_at"`
+	StartedAt_2 time.Time   `json:"started_at_2"`
+	Column4     []uuid.UUID `json:"column_4"`
+}
+
+type ListVisitSummariesForUpdateRow struct {
+	StartedAt    time.Time `json:"started_at"`
+	VisitID      uuid.UUID `json:"visit_id"`
+	FirstEventAt time.Time `json:"first_event_at"`
+	EndedAt      time.Time `json:"ended_at"`
+	Pageviews    int32     `json:"pageviews"`
+}
+
+func (q *Queries) ListVisitSummariesForUpdate(ctx context.Context, arg ListVisitSummariesForUpdateParams) ([]ListVisitSummariesForUpdateRow, error) {
+	rows, err := q.db.Query(ctx, listVisitSummariesForUpdate,
+		arg.WebsiteID,
+		arg.StartedAt,
+		arg.StartedAt_2,
+		arg.Column4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListVisitSummariesForUpdateRow{}
+	for rows.Next() {
+		var i ListVisitSummariesForUpdateRow
+		if err := rows.Scan(
+			&i.StartedAt,
+			&i.VisitID,
+			&i.FirstEventAt,
+			&i.EndedAt,
+			&i.Pageviews,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWebsitesWithExpiredSiteTZDaily = `-- name: ListWebsitesWithExpiredSiteTZDaily :many
+SELECT DISTINCT website_id
+FROM analytics_site_tz_uv_daily
+WHERE local_day < $1
+ORDER BY website_id ASC
+`
+
+func (q *Queries) ListWebsitesWithExpiredSiteTZDaily(ctx context.Context, localDay time.Time) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listWebsitesWithExpiredSiteTZDaily, localDay)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var website_id uuid.UUID
+		if err := rows.Scan(&website_id); err != nil {
+			return nil, err
+		}
+		items = append(items, website_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const updateSiteTZDailyVisitStats = `-- name: UpdateSiteTZDailyVisitStats :execrows
+UPDATE analytics_site_tz_uv_daily
+SET visits = $3,
+    bounces = $4,
+    total_duration_sec = $5,
+    updated_at = $6
+WHERE website_id = $1
+  AND local_day = $2
+  AND visits = 0
+  AND (pageviews > 0 OR events > 0)
+`
+
+type UpdateSiteTZDailyVisitStatsParams struct {
+	WebsiteID        uuid.UUID `json:"website_id"`
+	LocalDay         time.Time `json:"local_day"`
+	Visits           int64     `json:"visits"`
+	Bounces          int64     `json:"bounces"`
+	TotalDurationSec int64     `json:"total_duration_sec"`
+	UpdatedAt        time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpdateSiteTZDailyVisitStats(ctx context.Context, arg UpdateSiteTZDailyVisitStatsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, updateSiteTZDailyVisitStats,
+		arg.WebsiteID,
+		arg.LocalDay,
+		arg.Visits,
+		arg.Bounces,
+		arg.TotalDurationSec,
+		arg.UpdatedAt,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const upsertDimHourly = `-- name: UpsertDimHourly :exec
 INSERT INTO analytics_dim_uv_hourly (
     website_id, utc_hour, dim_type, dim_value, uv_bm, pageviews
@@ -277,28 +654,81 @@ func (q *Queries) UpsertDimHourly(ctx context.Context, arg UpsertDimHourlyParams
 	return err
 }
 
+const upsertSiteArchiveTotals = `-- name: UpsertSiteArchiveTotals :exec
+INSERT INTO analytics_site_archive_totals (
+    website_id, first_day, archived_before_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, updated_at
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+)
+ON CONFLICT (website_id) DO UPDATE
+SET first_day = LEAST(analytics_site_archive_totals.first_day, EXCLUDED.first_day),
+    archived_before_day = GREATEST(analytics_site_archive_totals.archived_before_day, EXCLUDED.archived_before_day),
+    uv_bm = EXCLUDED.uv_bm,
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events,
+    visits = EXCLUDED.visits,
+    bounces = EXCLUDED.bounces,
+    total_duration_sec = EXCLUDED.total_duration_sec,
+    updated_at = EXCLUDED.updated_at
+`
+
+type UpsertSiteArchiveTotalsParams struct {
+	WebsiteID         uuid.UUID `json:"website_id"`
+	FirstDay          time.Time `json:"first_day"`
+	ArchivedBeforeDay time.Time `json:"archived_before_day"`
+	UvBm              []byte    `json:"uv_bm"`
+	Pageviews         int64     `json:"pageviews"`
+	Events            int64     `json:"events"`
+	Visits            int64     `json:"visits"`
+	Bounces           int64     `json:"bounces"`
+	TotalDurationSec  int64     `json:"total_duration_sec"`
+	UpdatedAt         time.Time `json:"updated_at"`
+}
+
+func (q *Queries) UpsertSiteArchiveTotals(ctx context.Context, arg UpsertSiteArchiveTotalsParams) error {
+	_, err := q.db.Exec(ctx, upsertSiteArchiveTotals,
+		arg.WebsiteID,
+		arg.FirstDay,
+		arg.ArchivedBeforeDay,
+		arg.UvBm,
+		arg.Pageviews,
+		arg.Events,
+		arg.Visits,
+		arg.Bounces,
+		arg.TotalDurationSec,
+		arg.UpdatedAt,
+	)
+	return err
+}
+
 const upsertSiteTZDaily = `-- name: UpsertSiteTZDaily :exec
 INSERT INTO analytics_site_tz_uv_daily (
-    website_id, report_timezone, local_day, uv_bm, pageviews, events, updated_at
+    website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 )
 ON CONFLICT (website_id, local_day) DO UPDATE
 SET report_timezone = EXCLUDED.report_timezone,
     uv_bm = EXCLUDED.uv_bm,
     pageviews = EXCLUDED.pageviews,
     events = EXCLUDED.events,
+    visits = EXCLUDED.visits,
+    bounces = EXCLUDED.bounces,
+    total_duration_sec = EXCLUDED.total_duration_sec,
     updated_at = EXCLUDED.updated_at
 `
 
 type UpsertSiteTZDailyParams struct {
-	WebsiteID      uuid.UUID `json:"website_id"`
-	ReportTimezone string    `json:"report_timezone"`
-	LocalDay       time.Time `json:"local_day"`
-	UvBm           []byte    `json:"uv_bm"`
-	Pageviews      int64     `json:"pageviews"`
-	Events         int64     `json:"events"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	WebsiteID        uuid.UUID `json:"website_id"`
+	ReportTimezone   string    `json:"report_timezone"`
+	LocalDay         time.Time `json:"local_day"`
+	UvBm             []byte    `json:"uv_bm"`
+	Pageviews        int64     `json:"pageviews"`
+	Events           int64     `json:"events"`
+	Visits           int64     `json:"visits"`
+	Bounces          int64     `json:"bounces"`
+	TotalDurationSec int64     `json:"total_duration_sec"`
+	UpdatedAt        time.Time `json:"updated_at"`
 }
 
 func (q *Queries) UpsertSiteTZDaily(ctx context.Context, arg UpsertSiteTZDailyParams) error {
@@ -309,6 +739,9 @@ func (q *Queries) UpsertSiteTZDaily(ctx context.Context, arg UpsertSiteTZDailyPa
 		arg.UvBm,
 		arg.Pageviews,
 		arg.Events,
+		arg.Visits,
+		arg.Bounces,
+		arg.TotalDurationSec,
 		arg.UpdatedAt,
 	)
 	return err
@@ -350,29 +783,37 @@ func (q *Queries) UpsertUTCHourly(ctx context.Context, arg UpsertUTCHourlyParams
 
 const upsertVisitSummary = `-- name: UpsertVisitSummary :exec
 INSERT INTO analytics_visit_summary (
-    website_id, started_at, visit_id, session_seq, ended_at, pageviews, entry_path, exit_path
+    website_id, started_at, visit_id, session_seq, first_event_at, ended_at, pageviews, entry_path, exit_path
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
 ON CONFLICT (website_id, started_at, visit_id) DO UPDATE
-SET ended_at = GREATEST(analytics_visit_summary.ended_at, EXCLUDED.ended_at),
+SET first_event_at = LEAST(analytics_visit_summary.first_event_at, EXCLUDED.first_event_at),
+    ended_at = GREATEST(analytics_visit_summary.ended_at, EXCLUDED.ended_at),
     pageviews = analytics_visit_summary.pageviews + EXCLUDED.pageviews,
+    entry_path = CASE
+        WHEN EXCLUDED.first_event_at < analytics_visit_summary.first_event_at THEN EXCLUDED.entry_path
+        ELSE analytics_visit_summary.entry_path
+    END,
     exit_path = CASE
         WHEN EXCLUDED.ended_at >= analytics_visit_summary.ended_at THEN EXCLUDED.exit_path
         ELSE analytics_visit_summary.exit_path
     END
-WHERE EXCLUDED.pageviews > 0 OR EXCLUDED.ended_at > analytics_visit_summary.ended_at
+WHERE EXCLUDED.pageviews > 0
+   OR EXCLUDED.ended_at > analytics_visit_summary.ended_at
+   OR EXCLUDED.first_event_at < analytics_visit_summary.first_event_at
 `
 
 type UpsertVisitSummaryParams struct {
-	WebsiteID  uuid.UUID `json:"website_id"`
-	StartedAt  time.Time `json:"started_at"`
-	VisitID    uuid.UUID `json:"visit_id"`
-	SessionSeq int32     `json:"session_seq"`
-	EndedAt    time.Time `json:"ended_at"`
-	Pageviews  int32     `json:"pageviews"`
-	EntryPath  string    `json:"entry_path"`
-	ExitPath   string    `json:"exit_path"`
+	WebsiteID    uuid.UUID `json:"website_id"`
+	StartedAt    time.Time `json:"started_at"`
+	VisitID      uuid.UUID `json:"visit_id"`
+	SessionSeq   int32     `json:"session_seq"`
+	FirstEventAt time.Time `json:"first_event_at"`
+	EndedAt      time.Time `json:"ended_at"`
+	Pageviews    int32     `json:"pageviews"`
+	EntryPath    string    `json:"entry_path"`
+	ExitPath     string    `json:"exit_path"`
 }
 
 func (q *Queries) UpsertVisitSummary(ctx context.Context, arg UpsertVisitSummaryParams) error {
@@ -381,6 +822,7 @@ func (q *Queries) UpsertVisitSummary(ctx context.Context, arg UpsertVisitSummary
 		arg.StartedAt,
 		arg.VisitID,
 		arg.SessionSeq,
+		arg.FirstEventAt,
 		arg.EndedAt,
 		arg.Pageviews,
 		arg.EntryPath,

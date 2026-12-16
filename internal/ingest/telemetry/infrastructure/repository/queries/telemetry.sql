@@ -43,6 +43,11 @@ WHERE website_id = $1;
 DELETE FROM ingest_error_issues
 WHERE website_id = $1;
 
+-- name: CountExpiredErrorEvents :one
+SELECT COUNT(*)::bigint
+FROM ingest_error_events
+WHERE occurred_at < $1;
+
 -- name: DeleteExpiredErrorEvents :execrows
 DELETE FROM ingest_error_events
 WHERE occurred_at < $1;

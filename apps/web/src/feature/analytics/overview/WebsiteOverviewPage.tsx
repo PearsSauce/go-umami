@@ -28,12 +28,14 @@ import {
   fetchOverviewMetrics,
   fetchOverviewStats,
   fetchOverviewTimeSeries,
+  fetchWebsiteLifetime,
   listAnnotations,
   listSegments,
   type MetricItem,
   type OverviewFilterParams,
   type OverviewStats,
   type SegmentItem,
+  type SiteLifetimeTotals,
   type TimeSeriesPoint,
   type WebsiteItem,
 } from "../../../shared/apiClient";
@@ -46,6 +48,7 @@ import {
   computeTrendDelta,
   type CustomDateRange,
   type DateRangePreset,
+  formatDate,
   formatDateWindowLabel,
   formatDurationSeconds,
   formatExactNumber,
@@ -370,6 +373,7 @@ export function WebsiteOverviewPage({
 
   const [stats, setStats] = useState<OverviewStats | null>(null);
   const [prevStats, setPrevStats] = useState<OverviewStats | null>(null);
+  const [lifetime, setLifetime] = useState<SiteLifetimeTotals | null>(null);
   const [series, setSeries] = useState<TimeSeriesPoint[]>([]);
   const [active, setActive] = useState<ActiveVisitorsResponse | null>(null);
   const [annotations, setAnnotations] = useState<AnnotationItem[]>([]);
@@ -384,6 +388,9 @@ export function WebsiteOverviewPage({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const isAllTime = datePreset === "all_time";
+  const rangeParam: "all" | undefined = isAllTime ? "all" : undefined;
+
   const windowBounds = useMemo(
     () => buildDateWindow(datePreset, timezone, new Date(), customDateRange),
     [datePreset, timezone, customDateRange],
@@ -393,8 +400,15 @@ export function WebsiteOverviewPage({
     [windowBounds.startAt, windowBounds.endAt],
   );
   const windowLabel = useMemo(
-    () => formatDateWindowLabel(datePreset, windowBounds.startAt, windowBounds.endAt, timezone),
-    [datePreset, windowBounds.startAt, windowBounds.endAt, timezone],
+    () =>
+      formatDateWindowLabel(
+        datePreset,
+        windowBounds.startAt,
+        windowBounds.endAt,
+        timezone,
+        stats?.summary_since || lifetime?.first_day,
+      ),
+    [datePreset, windowBounds.startAt, windowBounds.endAt, timezone, stats?.summary_since, lifetime?.first_day],
   );
 
   useEffect(() => {
@@ -424,21 +438,25 @@ export function WebsiteOverviewPage({
     const curSourceTab = sourceTabRef.current;
     const curEnvTab = envTabRef.current;
     try {
-      const [st, prevSt, ts, act, anns, pMet, sMet, eMet, cMet, rMet, ciMet] = await Promise.all([
-        fetchOverviewStats(token, website.ID, { ...windowBounds, tz: timezone, filters }),
-        fetchOverviewStats(token, website.ID, { ...prevWindowBounds, tz: timezone, filters }).catch(() => null),
-        fetchOverviewTimeSeries(token, website.ID, { ...windowBounds, tz: timezone, filters }),
+      const [st, prevSt, lt, ts, act, anns, pMet, sMet, eMet, cMet, rMet, ciMet] = await Promise.all([
+        fetchOverviewStats(token, website.ID, { ...windowBounds, range: rangeParam, tz: timezone, filters }),
+        isAllTime
+          ? Promise.resolve(null)
+          : fetchOverviewStats(token, website.ID, { ...prevWindowBounds, tz: timezone, filters }).catch(() => null),
+        fetchWebsiteLifetime(token, website.ID).catch(() => null),
+        fetchOverviewTimeSeries(token, website.ID, { ...windowBounds, range: rangeParam, tz: timezone, filters }),
         fetchActiveVisitors(token, website.ID),
         listAnnotations(token, website.ID).catch(() => ({ items: [] as AnnotationItem[] })),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: curPagesTab, limit: 10, filters }),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: curSourceTab, limit: 10, filters }),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: curEnvTab, limit: 10, filters }),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "country", limit: 60, filters }),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "region", limit: 60, filters }),
-        fetchOverviewMetrics(token, website.ID, { ...windowBounds, dimension: "city", limit: 60, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, range: rangeParam, dimension: curPagesTab, limit: 10, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, range: rangeParam, dimension: curSourceTab, limit: 10, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, range: rangeParam, dimension: curEnvTab, limit: 10, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, range: rangeParam, dimension: "country", limit: 60, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, range: rangeParam, dimension: "region", limit: 60, filters }),
+        fetchOverviewMetrics(token, website.ID, { ...windowBounds, range: rangeParam, dimension: "city", limit: 60, filters }),
       ]);
       setStats(st);
       setPrevStats(prevSt);
+      setLifetime(lt);
       setSeries(ts.series);
       setActive(act);
       setAnnotations(anns.items);
@@ -453,7 +471,7 @@ export function WebsiteOverviewPage({
     } finally {
       setLoading(false);
     }
-  }, [token, website.ID, windowBounds, prevWindowBounds, timezone, filters]);
+  }, [token, website.ID, windowBounds, prevWindowBounds, isAllTime, rangeParam, timezone, filters]);
 
   useEffect(() => {
     void loadOverview();
@@ -471,6 +489,7 @@ export function WebsiteOverviewPage({
       try {
         const res = await fetchOverviewMetrics(token, website.ID, {
           ...windowBounds,
+          range: rangeParam,
           dimension: dim,
           limit: 10,
           filters,
@@ -488,7 +507,7 @@ export function WebsiteOverviewPage({
         }
       }
     },
-    [token, website.ID, windowBounds, filters],
+    [token, website.ID, windowBounds, rangeParam, filters],
   );
 
   const toggleFilter = (key: FilterKey, value: string) => {
@@ -569,6 +588,19 @@ export function WebsiteOverviewPage({
                 <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                 <Chip.Label className="tabular-nums">{formatExactNumber(active?.visitors ?? 0)} 人在线</Chip.Label>
               </Chip>
+              {lifetime && (lifetime.pageviews > 0 || lifetime.visitors > 0) && (
+                <button
+                  type="button"
+                  onClick={() => onDatePresetChange("all_time")}
+                  title={`开站至今总浏览量 ${formatExactNumber(lifetime.pageviews)} · 精确总访客 ${formatExactNumber(lifetime.visitors)}${lifetime.first_day ? `（自 ${lifetime.first_day} 起）` : ""}`}
+                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-default-100 px-2.5 py-0.5 text-[11px] font-medium text-muted tabular-nums transition-colors hover:bg-default-200 hover:text-foreground dark:bg-default-100/70"
+                >
+                  <span>开站累计</span>
+                  <span className="font-semibold text-foreground">{formatShortNumber(lifetime.pageviews)} PV</span>
+                  <span>·</span>
+                  <span className="font-semibold text-foreground">{formatShortNumber(lifetime.visitors)} UV</span>
+                </button>
+              )}
             </div>
             <div className="mt-0.5 flex items-center gap-3 text-xs text-muted">
               <span>{website.Domain}</span>
@@ -742,6 +774,28 @@ export function WebsiteOverviewPage({
           <Alert.Indicator />
           <Alert.Content>
             <Alert.Description>{error}</Alert.Description>
+          </Alert.Content>
+        </Alert>
+      )}
+
+      {stats && (stats.detail_coverage === "partial" || stats.detail_coverage === "summary_only") && (
+        <Alert status="accent">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Description className="text-xs leading-relaxed">
+              {stats.detail_coverage === "summary_only"
+                ? `所选区间的详细访问记录已按数据保留策略归档，当前完整展示总体 PV、精确 UV 与 6 项核心指标${
+                    stats.detail_available_since
+                      ? `；维度排行、地图与会话明细自 ${formatDate(stats.detail_available_since, timezone)} 起可用`
+                      : ""
+                  }。`
+                : `所选区间包含已归档历史：上方 KPI 与趋势图覆盖完整周期${
+                    stats.detail_available_since
+                      ? `，下方维度排行、地理地图与会话明细统计自 ${formatDate(stats.detail_available_since, timezone)} 起`
+                      : ""
+                  }。`}
+              {stats.timezone_fallback ? ` 已自动按站点主时区（${stats.timezone}）呈现归档汇总。` : ""}
+            </Alert.Description>
           </Alert.Content>
         </Alert>
       )}

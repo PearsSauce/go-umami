@@ -74,3 +74,16 @@ func (r *VitalsRepo) PurgeExpiredVitals(ctx context.Context, cutoff time.Time) (
 	}
 	return rows, nil
 }
+
+// CountExpiredVitals 在只读事务内预估早于 cutoff 的待清理 Core Web Vitals 样本行数。
+func (r *VitalsRepo) CountExpiredVitals(ctx context.Context, cutoff time.Time) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	n, err := db.New(tx).CountExpiredWebVitals(ctx, cutoff.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("count expired web vitals: %w", err)
+	}
+	return n, nil
+}

@@ -12,8 +12,9 @@ type Repository interface {
 	InsertVitalBatch(ctx context.Context, records []VitalRecord) error
 }
 
-// VitalsPurger 定义按站点重置与按保留期清理 Core Web Vitals 样本的事务内仓储窄口。
+// VitalsPurger 定义按站点重置、按保留期清理与预估 Core Web Vitals 样本的事务内仓储窄口。
 type VitalsPurger interface {
 	PurgeWebsiteVitals(ctx context.Context, websiteID uuid.UUID) (int64, error)
 	PurgeExpiredVitals(ctx context.Context, cutoff time.Time) (int64, error)
+	CountExpiredVitals(ctx context.Context, cutoff time.Time) (int64, error)
 }

@@ -91,6 +91,19 @@ func (uc *AdvanceWatermarks) Handle(ctx context.Context, maxBatches int32) (Adva
 			if err != nil {
 				return fmt.Errorf("aggregate events for site %s: %w", siteID, err)
 			}
+			// 先落盘访次摘要并计算跨批次精确差分，再合并进主时区日汇总表，保证 6 项核心指标严格对齐。
+			visitDeltasByDay, err := uc.rollupRepo.UpsertVisitSummaries(txCtx, siteID, agg.Visits)
+			if err != nil {
+				return err
+			}
+			for i := range agg.SiteTZDaily {
+				dayKey := agg.SiteTZDaily[i].LocalDay.Format("2006-01-02")
+				if vd, ok := visitDeltasByDay[dayKey]; ok {
+					agg.SiteTZDaily[i].Visits += vd.Visits
+					agg.SiteTZDaily[i].Bounces += vd.Bounces
+					agg.SiteTZDaily[i].TotalDurationSec += vd.TotalDurationSec
+				}
+			}
 			if err := uc.rollupRepo.MergeSiteTZDaily(txCtx, siteID, agg.SiteTZDaily, now); err != nil {
 				return err
 			}
@@ -98,9 +111,6 @@ func (uc *AdvanceWatermarks) Handle(ctx context.Context, maxBatches int32) (Adva
 				return err
 			}
 			if err := uc.rollupRepo.MergeDimHourly(txCtx, siteID, agg.DimHourly); err != nil {
-				return err
-			}
-			if err := uc.rollupRepo.UpsertVisitSummaries(txCtx, agg.Visits); err != nil {
 				return err
 			}
 			res.EventsAggregated += len(events)

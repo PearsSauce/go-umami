@@ -89,10 +89,14 @@ type WatermarkReader interface {
 	MarkWatermarksProcessed(ctx context.Context, batchIDs []int64) error
 }
 
-// EventPurger 定义按站点重置与按保留期清理泳道 1 事件数据的事务内仓储窄口。
+// EventPurger 定义按站点重置、未汇总水位护栏、分批清理与回填统计的事务内仓储窄口。
 type EventPurger interface {
 	PurgeWebsiteEvents(ctx context.Context, websiteID uuid.UUID) (int64, error)
-	PurgeExpiredEvents(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error)
+	GetMinUnprocessedWatermarkCreatedAt(ctx context.Context) (*time.Time, error)
+	PurgeExpiredWebsiteEventsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error)
+	PurgeExpiredWatermarksAndSessionSeq(ctx context.Context, detailCutoff, sessionSaltCutoff time.Time) (int64, int64, error)
+	PreviewExpiredEvents(ctx context.Context, detailCutoff, sessionSaltCutoff time.Time) (eventsCount, sessionSeqCount int64, err error)
+	ComputeDailyVisitStatsForWindow(ctx context.Context, websiteID uuid.UUID, startUTC, endUTC time.Time) (visits, bounces, durationSec int64, err error)
 }
 
 // EventBuffer 定义本地环形 WAL（或后续 NATS JetStream）异步缓冲抽象。

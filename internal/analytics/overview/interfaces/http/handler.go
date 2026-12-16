@@ -19,12 +19,14 @@ import (
 // Handler 注册 /v1/analytics/overview/me 客户面分析端点（四层同形，统计统一 /stats，规范 §7.1、§7.2）。
 type Handler struct {
 	overview       *overviewquery.GetOverview
+	lifetime       *overviewquery.GetLifetime
 	active         *overviewquery.GetActive
 	metrics        *overviewquery.GetMetrics
 	sessions       *overviewquery.ListSessions
 	events         *overviewquery.ListEvents
 	eventData      *overviewquery.GetEventData
 	sharedOverview *overviewquery.GetSharedOverview
+	sharedTotals   *overviewquery.GetSharedTotals
 	authMW         echo.MiddlewareFunc
 }
 
@@ -54,11 +56,20 @@ func (h *Handler) WithEventData(eventData *overviewquery.GetEventData) *Handler 
 	return h
 }
 
+// WithLifetime 挂载站点永久总计与公开轻量总 PV/UV 读用例。
+func (h *Handler) WithLifetime(lifetime *overviewquery.GetLifetime, sharedTotals *overviewquery.GetSharedTotals) *Handler {
+	h.lifetime = lifetime
+	h.sharedTotals = sharedTotals
+	return h
+}
+
 func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	// perm: me.analytics.overview.read
 	e.GET("/v1/analytics/overview/me/:website_id/stats", h.Stats, h.authMW)
 	// perm: me.analytics.overview.read
 	e.GET("/v1/analytics/overview/me/:website_id/timeseries", h.TimeSeries, h.authMW)
+	// perm: me.analytics.overview.read
+	e.GET("/v1/analytics/overview/me/:website_id/lifetime", h.Lifetime, h.authMW)
 	// perm: me.analytics.overview.read
 	e.GET("/v1/analytics/overview/me/:website_id/active", h.Active, h.authMW)
 	// perm: me.analytics.overview.read
@@ -71,6 +82,8 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 	e.GET("/v1/analytics/overview/me/:website_id/event-data", h.EventData, h.authMW)
 	// public-protocol: share-overview
 	e.GET("/api/share/:slug/overview", h.SharedOverview)
+	// public-protocol: share-totals
+	e.GET("/api/share/:slug/totals", h.SharedTotals)
 }
 
 func (h *Handler) Stats(c *echo.Context) error {
@@ -87,11 +100,34 @@ func (h *Handler) TimeSeries(c *echo.Context) error {
 		return response.FailErr(c, mapOverviewError(err))
 	}
 	return response.Success(c, map[string]any{
-		"website_id": res.Stats.WebsiteID,
-		"timezone":   res.Stats.Timezone,
-		"route_used": res.Stats.RouteUsed,
-		"series":     res.Series,
+		"website_id":  res.Stats.WebsiteID,
+		"timezone":    res.Stats.Timezone,
+		"route_used":  res.Stats.RouteUsed,
+		"granularity": res.Granularity,
+		"series":      res.Series,
 	})
+}
+
+func (h *Handler) Lifetime(c *echo.Context) error {
+	if h.lifetime == nil {
+		return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, nil))
+	}
+	principal, ok := auth.PrincipalFromContext(c)
+	if !ok {
+		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
+	}
+	if !principal.HasScope("analytics:read") {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
+	siteID, err := uuid.Parse(c.Param("website_id"))
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	out, err := h.lifetime.Handle(c.Request().Context(), principal.ID, siteID)
+	if err != nil {
+		return response.FailErr(c, mapOverviewError(err))
+	}
+	return response.Success(c, out)
 }
 
 func (h *Handler) Active(c *echo.Context) error {
@@ -238,6 +274,7 @@ func (h *Handler) EventData(c *echo.Context) error {
 
 func (h *Handler) SharedOverview(c *echo.Context) error {
 	now := time.Now().UTC()
+	allTime := isAllTimeRangeParam(c.QueryParam("range"))
 	start, err := parseTimeParam(c.QueryParam("start_at"), now.Add(-7*24*time.Hour).Truncate(time.Hour))
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
@@ -251,9 +288,21 @@ func (h *Handler) SharedOverview(c *echo.Context) error {
 		ViewerTimezone: c.QueryParam("tz"),
 		Start:          start,
 		End:            end,
+		AllTime:        allTime,
 		Now:            now,
 		Filters:        parsePublicGeoFilters(c),
 	})
+	if err != nil {
+		return response.FailErr(c, mapOverviewError(err))
+	}
+	return response.Success(c, out)
+}
+
+func (h *Handler) SharedTotals(c *echo.Context) error {
+	if h.sharedTotals == nil {
+		return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, nil))
+	}
+	out, err := h.sharedTotals.Handle(c.Request().Context(), c.Param("slug"), time.Now().UTC())
 	if err != nil {
 		return response.FailErr(c, mapOverviewError(err))
 	}
@@ -271,9 +320,15 @@ func (h *Handler) executeOverview(c *echo.Context, includeVisitStats bool) (over
 		ViewerTimezone:    c.QueryParam("tz"),
 		Start:             start,
 		End:               end,
+		AllTime:           isAllTimeRangeParam(c.QueryParam("range")),
 		Filters:           parseFilters(c),
 		IncludeVisitStats: includeVisitStats,
 	})
+}
+
+func isAllTimeRangeParam(raw string) bool {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	return v == "all" || v == "all_time"
 }
 
 func parseCommonQuery(c *echo.Context) (auth.Principal, uuid.UUID, time.Time, time.Time, error) {
@@ -289,6 +344,9 @@ func parseCommonQuery(c *echo.Context) (auth.Principal, uuid.UUID, time.Time, ti
 		return auth.Principal{}, uuid.Nil, time.Time{}, time.Time{}, apperr.New(apperr.CodeInvalidRequest, err)
 	}
 	now := time.Now().UTC()
+	if isAllTimeRangeParam(c.QueryParam("range")) {
+		return principal, siteID, time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC), now.Truncate(time.Hour).Add(time.Hour), nil
+	}
 	start, err := parseTimeParam(c.QueryParam("start_at"), now.Add(-7*24*time.Hour).Truncate(time.Hour))
 	if err != nil {
 		return auth.Principal{}, uuid.Nil, time.Time{}, time.Time{}, apperr.New(apperr.CodeInvalidRequest, err)

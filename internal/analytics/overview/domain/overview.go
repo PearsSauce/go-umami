@@ -56,29 +56,150 @@ type ShareSiteAccessReader interface {
 	ResolveByShareID(ctx context.Context, shareID string) (ShareScope, error)
 }
 
-// SharedOverviewResult 仅向公开分享访客暴露汇总、按日时序、实时活跃、Top 页面与地理聚合排行，不暴露个体明细。
-type SharedOverviewResult struct {
-	Website   ShareScope        `json:"website"`
-	Stats     OverviewStats     `json:"stats"`
-	Series    []TimeSeriesPoint `json:"series"`
-	Active    uint64            `json:"active_visitors"`
-	TopPages  []MetricItem      `json:"top_pages"`
-	Countries []MetricItem      `json:"countries"`
-	Regions   []MetricItem      `json:"regions"`
-	Cities    []MetricItem      `json:"cities"`
+// SiteLifetimeTotals 表示站点的开站至今永久累计总指标（融合永久归档基线 + 全部按日精确位图，永不因明细清理而丢失）。
+type SiteLifetimeTotals struct {
+	WebsiteID            uuid.UUID  `json:"website_id"`
+	Timezone             string     `json:"timezone"`
+	FirstDay             string     `json:"first_day,omitempty"`
+	ArchivedBefore       string     `json:"archived_before,omitempty"`
+	DetailAvailableSince *time.Time `json:"detail_available_since,omitempty"`
+	HasArchivedHistory   bool       `json:"has_archived_history"`
+	Pageviews            int64      `json:"pageviews"`
+	Events               int64      `json:"events"`
+	Visitors             uint64     `json:"visitors"`
+	Visits               int64      `json:"visits"`
+	Bounces              int64      `json:"bounces"`
+	TotalDurationSec     int64      `json:"total_duration_sec"`
 }
 
-// OverviewStats 为大盘概览聚合结果（含 100% 精确 UV、精确会话统计与实际命中路由层）。
+// SiteDataBounds 描述站点各数据层的最早时间水位，供覆盖范围判定与归档保护路由使用。
+type SiteDataBounds struct {
+	ArchiveFirstDay   *time.Time
+	ArchivedBeforeDay *time.Time
+	EarliestDailyDay  *time.Time
+	EarliestEventAt   *time.Time
+	EarliestHourlyAt  *time.Time
+}
+
+// SiteDataCoverage 描述当前查询窗相对于明细保留水位的覆盖状态。
+type SiteDataCoverage struct {
+	DetailCoverage       string     `json:"detail_coverage"`
+	SummarySince         string     `json:"summary_since,omitempty"`
+	DetailAvailableSince *time.Time `json:"detail_available_since,omitempty"`
+	ArchivedBefore       string     `json:"archived_before,omitempty"`
+	HasArchivedHistory   bool       `json:"has_archived_history"`
+}
+
+// EvaluateDataCoverage 纯计算当前查询区间相对于明细与汇总水位的覆盖状态（零 DB 可独立单测）。
+func EvaluateDataCoverage(bounds SiteDataBounds, siteTZ string, start, end time.Time, allTime bool) SiteDataCoverage {
+	loc, err := time.LoadLocation(siteTZ)
+	if err != nil {
+		loc = time.UTC
+	}
+
+	var earliestSummaryDay *time.Time
+	if bounds.ArchiveFirstDay != nil {
+		d := normalizeDayDate(*bounds.ArchiveFirstDay)
+		earliestSummaryDay = &d
+	}
+	if bounds.EarliestDailyDay != nil {
+		d := normalizeDayDate(*bounds.EarliestDailyDay)
+		if earliestSummaryDay == nil || d.Before(*earliestSummaryDay) {
+			earliestSummaryDay = &d
+		}
+	}
+	var earliestEventDay *time.Time
+	if bounds.EarliestEventAt != nil {
+		lt := bounds.EarliestEventAt.In(loc)
+		d := time.Date(lt.Year(), lt.Month(), lt.Day(), 0, 0, 0, 0, time.UTC)
+		earliestEventDay = &d
+		if earliestSummaryDay == nil || d.Before(*earliestSummaryDay) {
+			earliestSummaryDay = &d
+		}
+	}
+
+	out := SiteDataCoverage{
+		DetailCoverage: "full",
+	}
+	if earliestSummaryDay != nil {
+		out.SummarySince = earliestSummaryDay.Format("2006-01-02")
+	}
+	if bounds.ArchivedBeforeDay != nil {
+		out.ArchivedBefore = normalizeDayDate(*bounds.ArchivedBeforeDay).Format("2006-01-02")
+	}
+
+	// 当存在已折叠基线，或最早日汇总早于现存最早明细事件日（含全部明细已清理场景）时，判定存在归档历史。
+	hasArchived := bounds.ArchivedBeforeDay != nil ||
+		(earliestSummaryDay != nil && (earliestEventDay == nil || earliestSummaryDay.Before(*earliestEventDay)))
+	out.HasArchivedHistory = hasArchived
+	if !hasArchived {
+		return out
+	}
+
+	if bounds.EarliestEventAt == nil {
+		out.DetailCoverage = "summary_only"
+		return out
+	}
+
+	detailStart := bounds.EarliestEventAt.UTC()
+	out.DetailAvailableSince = &detailStart
+	if allTime {
+		out.DetailCoverage = "partial"
+		return out
+	}
+	if start.UTC().Before(detailStart) {
+		if !end.UTC().After(detailStart) {
+			out.DetailCoverage = "summary_only"
+		} else {
+			out.DetailCoverage = "partial"
+		}
+	}
+	return out
+}
+
+func normalizeDayDate(t time.Time) time.Time {
+	u := t.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+// SharedOverviewResult 仅向公开分享访客暴露汇总、按日时序、永久累计总计、实时活跃、Top 页面与地理聚合排行，不暴露个体明细。
+type SharedOverviewResult struct {
+	Website        ShareScope          `json:"website"`
+	Stats          OverviewStats       `json:"stats"`
+	Lifetime       *SiteLifetimeTotals `json:"lifetime,omitempty"`
+	Granularity    string              `json:"granularity,omitempty"`
+	DetailVisitors uint64              `json:"detail_visitors,omitempty"`
+	Series         []TimeSeriesPoint   `json:"series"`
+	Active         uint64              `json:"active_visitors"`
+	TopPages       []MetricItem        `json:"top_pages"`
+	Countries      []MetricItem        `json:"countries"`
+	Regions        []MetricItem        `json:"regions"`
+	Cities         []MetricItem        `json:"cities"`
+}
+
+// SharedTotalsResult 为轻量公开总计接口响应（供博客页脚等挂件跨域只读获取开站总 PV/UV 与在线数）。
+type SharedTotalsResult struct {
+	Website  ShareScope         `json:"website"`
+	Lifetime SiteLifetimeTotals `json:"lifetime"`
+	Active   uint64             `json:"active_visitors"`
+}
+
+// OverviewStats 为大盘概览聚合结果（含 100% 精确 UV、精确会话统计、实际命中路由层与归档覆盖元数据）。
 type OverviewStats struct {
-	WebsiteID        uuid.UUID  `json:"website_id"`
-	Timezone         string     `json:"timezone"`
-	RouteUsed        QueryRoute `json:"route_used"`
-	Pageviews        int64      `json:"pageviews"`
-	Events           int64      `json:"events"`
-	Visitors         uint64     `json:"visitors"`
-	Visits           int64      `json:"visits"`
-	Bounces          int64      `json:"bounces"`
-	TotalDurationSec int64      `json:"total_duration_sec"`
+	WebsiteID            uuid.UUID  `json:"website_id"`
+	Timezone             string     `json:"timezone"`
+	RouteUsed            QueryRoute `json:"route_used"`
+	Pageviews            int64      `json:"pageviews"`
+	Events               int64      `json:"events"`
+	Visitors             uint64     `json:"visitors"`
+	Visits               int64      `json:"visits"`
+	Bounces              int64      `json:"bounces"`
+	TotalDurationSec     int64      `json:"total_duration_sec"`
+	DetailCoverage       string     `json:"detail_coverage,omitempty"`
+	SummarySince         string     `json:"summary_since,omitempty"`
+	DetailAvailableSince *time.Time `json:"detail_available_since,omitempty"`
+	ArchivedBefore       string     `json:"archived_before,omitempty"`
+	TimezoneFallback     bool       `json:"timezone_fallback,omitempty"`
 }
 
 // VisitSummaryStats 表示查询窗与筛选条件下的精确访问次数、跳出次数与总停留秒数。
@@ -222,14 +343,17 @@ type VisibleWebsitesReader interface {
 	ListVisibleWebsites(ctx context.Context, userID uuid.UUID, limit, offset int32) ([]VisibleWebsiteSummary, error)
 }
 
-// OverviewResult 同时承载单窗大盘聚合与按日时序，避免同一查询重复解码位图。
+// OverviewResult 同时承载单窗大盘聚合与按日/按月时序，避免同一查询重复解码位图。
 type OverviewResult struct {
-	Stats  OverviewStats     `json:"stats"`
-	Series []TimeSeriesPoint `json:"series"`
+	Stats       OverviewStats     `json:"stats"`
+	Granularity string            `json:"granularity,omitempty"`
+	Series      []TimeSeriesPoint `json:"series"`
 }
 
 // Repository 定义 analytics.overview 只读分析仓储契约；实现首行必须走 inTx(ctx)。
 type Repository interface {
+	QuerySiteDataBounds(ctx context.Context, websiteID uuid.UUID) (SiteDataBounds, error)
+	QuerySiteLifetime(ctx context.Context, websiteID uuid.UUID, siteTZ string, includeSeries bool) (OverviewResult, SiteLifetimeTotals, error)
 	QuerySiteTZBitmap(ctx context.Context, websiteID uuid.UUID, siteTZ string, start, end time.Time) (OverviewResult, error)
 	QueryUTCHourlySplice(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time, singleDim *FilterClause) (OverviewResult, error)
 	QueryHypercoreExact(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time, filters []FilterClause) (OverviewResult, error)

@@ -174,9 +174,13 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 	listSessUC := overviewquery.NewListSessions(txMgr, ovAccess, ovRepo)
 	listEvUC := overviewquery.NewListEvents(txMgr, txMgr, ovAccess, ovRepo)
 	getEvDataUC := overviewquery.NewGetEventData(txMgr, txMgr, ovAccess, ovRepo)
-	getShareUC := overviewquery.NewGetSharedOverview(txMgr, txMgr, fxapp.NewShareSiteAccessAdapter(wRepo), ovRepo)
+	shareAccess := fxapp.NewShareSiteAccessAdapter(wRepo)
+	getShareUC := overviewquery.NewGetSharedOverview(txMgr, txMgr, shareAccess, ovRepo)
+	getLifetimeUC := overviewquery.NewGetLifetime(txMgr, ovAccess, ovRepo)
+	getSharedTotalsUC := overviewquery.NewGetSharedTotals(txMgr, shareAccess, ovRepo)
 	overviewhttp.NewHandler(getOvUC, getActUC, getMetUC, listSessUC, listEvUC, getShareUC, authMW).
 		WithEventData(getEvDataUC).
+		WithLifetime(getLifetimeUC, getSharedTotalsUC).
 		RegisterRoutes(e)
 	overviewhttp.NewCompatHandler(
 		true,
@@ -606,43 +610,153 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 		t.Fatalf("expected siteB events untouched after siteA reset, got %d", siteBEvents)
 	}
 
-	// === 场景 6：数据保留期 GC Worker ===
-	oldAt := now.AddDate(0, 0, -45)
-	freshAt := now.AddDate(0, 0, -2)
-
-	// 写入 1 条过期事件（45 天前）与 1 条新事件（2 天前）。
-	if _, err := pool.Exec(ctx, `
-		INSERT INTO ingest_website_events (
-			event_id, website_id, session_id, session_seq, visit_id, event_type, url_path, created_at
-		) VALUES
-			($1, $2, $3, 10, $4, 1, '/old', $5),
-			($6, $2, $7, 11, $8, 1, '/fresh', $9)
-	`, idgen.MustNewV7(), siteB.ID, idgen.MustNewV7(), idgen.MustNewV7(), oldAt,
-		idgen.MustNewV7(), idgen.MustNewV7(), idgen.MustNewV7(), freshAt); err != nil {
-		t.Fatal(err)
+	// === 场景 6：四层冷热数据保留 GC、永久总 PV/UV 基线折叠、全部时间与公开总计端点 ===
+	// 为 siteB 开启公开分享，以验证公开 /api/share/:slug/totals 端点与跨域隔离。
+	shareBRec := doAuthedJSON(t, e, http.MethodPatch, fmt.Sprintf("/v1/workspace/website/me/%s/share", siteB.ID), jwtTok, map[string]any{"enabled": true})
+	if shareBRec.Code != http.StatusOK {
+		t.Fatalf("enable share for siteB expected 200, got %d: %s", shareBRec.Code, shareBRec.Body.String())
+	}
+	var sharedSiteB websitedomain.Website
+	_ = json.Unmarshal(shareBRec.Body.Bytes(), &sharedSiteB)
+	if sharedSiteB.ShareID == "" {
+		t.Fatal("expected non-empty share_id for siteB")
 	}
 
+	oldAt := now.AddDate(0, 0, -45).Truncate(time.Hour).Add(10 * time.Minute)
+	freshAt := now.AddDate(0, 0, -2).Truncate(time.Hour).Add(10 * time.Minute)
+	oldVisitStay := idgen.MustNewV7()
+	oldVisitBounce := idgen.MustNewV7()
+	freshVisit := idgen.MustNewV7()
+
+	// 经批水位写入 45 天前 3 条事件（2 次访问：1 次停留 40s 的双 PV 访问 + 1 次单 PV 跳出访问）与 2 天前 1 条事件，随后推进 Rollup。
+	var oldBatchID, freshBatchID int64
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ingest_batch_watermark (website_id, event_count, min_created_at, max_created_at)
+		VALUES ($1, 3, $2, $3) RETURNING batch_id
+	`, siteB.ID, oldAt, oldAt.Add(40*time.Second)).Scan(&oldBatchID); err != nil {
+		t.Fatal(err)
+	}
+	if err := pool.QueryRow(ctx, `
+		INSERT INTO ingest_batch_watermark (website_id, event_count, min_created_at, max_created_at)
+		VALUES ($1, 1, $2, $2) RETURNING batch_id
+	`, siteB.ID, freshAt).Scan(&freshBatchID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `
+		INSERT INTO ingest_website_events (
+			event_id, website_id, session_id, session_seq, visit_id, event_type, url_path, batch_id, created_at
+		) VALUES
+			($1, $2, $3, 10, $4, 1, '/old-a', $5, $6),
+			($7, $2, $3, 10, $4, 1, '/old-b', $5, $8),
+			($9, $2, $10, 11, $11, 1, '/old-bounce', $5, $6),
+			($12, $2, $13, 12, $14, 1, '/fresh', $15, $16)
+	`, idgen.MustNewV7(), siteB.ID, idgen.MustNewV7(), oldVisitStay, oldBatchID, oldAt,
+		idgen.MustNewV7(), oldAt.Add(40*time.Second),
+		idgen.MustNewV7(), idgen.MustNewV7(), oldVisitBounce,
+		idgen.MustNewV7(), idgen.MustNewV7(), freshVisit, freshBatchID, freshAt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := advUC.Handle(ctx, 50); err != nil {
+		t.Fatalf("rollup advance for siteB historical events failed: %v", err)
+	}
+
+	// 1) 记录清理前的站点开站累计总计基线（应含早先 1 条 + 45 天前 3 条 + 2 天前 1 条 = 5 PV）。
+	ltBeforeRec := doAuthedJSON(t, e, http.MethodGet, fmt.Sprintf("/v1/analytics/overview/me/%s/lifetime", siteB.ID), jwtTok, nil)
+	if ltBeforeRec.Code != http.StatusOK {
+		t.Fatalf("lifetime before GC expected 200, got %d: %s", ltBeforeRec.Code, ltBeforeRec.Body.String())
+	}
+	var ltBefore overviewdomain.SiteLifetimeTotals
+	_ = json.Unmarshal(ltBeforeRec.Body.Bytes(), &ltBefore)
+	if ltBefore.Pageviews != 5 || ltBefore.Visits < 4 || ltBefore.TotalDurationSec != 40 {
+		t.Fatalf("unexpected 6-metric lifetime before GC: %+v", ltBefore)
+	}
+
+	// 2) Dry-Run 预览：明细保留 30 天、日汇总永久保留（0）。
+	retentionPurger := fxapp.NewRetentionPurgerAdapter(txMgr, evRepo, teleRepo, vitRepo, rollRepo)
+	policyKeepDaily := settingsdomain.BuildRetentionPolicy(settingsdomain.RuntimeSettings{
+		DefaultDataRetentionDays:   30,
+		SummaryDataRetentionDays:   0,
+		HourlySummaryRetentionDays: 730,
+	}, now)
+	preview, err := retentionPurger.PreviewRetentionPurge(ctx, policyKeepDaily)
+	if err != nil {
+		t.Fatalf("retention preview failed: %v", err)
+	}
+	if preview.EventsToDelete < 3 || preview.DailyRowsToFold != 0 || preview.DailyRowsPreserved < 2 {
+		t.Fatalf("unexpected dry-run preview: %+v", preview)
+	}
+
+	// 3) 执行第一轮分层 GC（明细 30 天，日汇总永久保留）：仅清理 45 天前原始明细，完整保留日汇总与 6 项总计。
 	retentionSrc := func() settingsdomain.RuntimeSettings {
 		cfg := settingsdomain.DefaultRuntimeSettings()
 		cfg.DefaultDataRetentionDays = 30
+		cfg.SummaryDataRetentionDays = 0
 		return cfg
 	}
-	retentionPurger := fxapp.NewRetentionPurgerAdapter(txMgr, evRepo, teleRepo, vitRepo, rollRepo)
 	gcWorker := settingsworker.NewRetentionGCWorker(retentionSrc, retentionPurger, time.Second, time.Hour)
 	gcRep, err := gcWorker.RunOnce(ctx, now)
 	if err != nil {
 		t.Fatalf("retention gc RunOnce failed: %v", err)
 	}
-	if gcRep.EventsDeleted < 1 {
-		t.Fatalf("expected >=1 expired event deleted, got %+v", gcRep)
+	if gcRep.EventsDeleted < 3 || gcRep.DailyRowsFolded != 0 {
+		t.Fatalf("expected >=3 expired events deleted and 0 daily rows folded, got %+v", gcRep)
 	}
 
-	// 验证旧事件已清理、新事件保留。
+	// 验证旧明细已清理、新明细保留。
 	var oldLeft, freshLeft int64
-	_ = pool.QueryRow(ctx, "SELECT COUNT(*) FROM ingest_website_events WHERE website_id = $1 AND url_path = '/old'", siteB.ID).Scan(&oldLeft)
+	_ = pool.QueryRow(ctx, "SELECT COUNT(*) FROM ingest_website_events WHERE website_id = $1 AND url_path LIKE '/old%'", siteB.ID).Scan(&oldLeft)
 	_ = pool.QueryRow(ctx, "SELECT COUNT(*) FROM ingest_website_events WHERE website_id = $1 AND url_path = '/fresh'", siteB.ID).Scan(&freshLeft)
 	if oldLeft != 0 || freshLeft != 1 {
 		t.Fatalf("expected oldLeft=0 freshLeft=1, got old=%d fresh=%d", oldLeft, freshLeft)
+	}
+
+	// 验证清理明细后：range=all 与 /lifetime 与公开 /api/share/:slug/totals 仍返回 100% 一致的 6 项累计总指标，且标明 detail_coverage=partial。
+	allStatsRec := doAuthedJSON(t, e, http.MethodGet, fmt.Sprintf("/v1/analytics/overview/me/%s/stats?range=all", siteB.ID), jwtTok, nil)
+	if allStatsRec.Code != http.StatusOK {
+		t.Fatalf("all-time stats expected 200, got %d: %s", allStatsRec.Code, allStatsRec.Body.String())
+	}
+	var allStats overviewdomain.OverviewStats
+	_ = json.Unmarshal(allStatsRec.Body.Bytes(), &allStats)
+	if allStats.Pageviews != ltBefore.Pageviews || allStats.Visitors != ltBefore.Visitors ||
+		allStats.Visits != ltBefore.Visits || allStats.Bounces != ltBefore.Bounces ||
+		allStats.TotalDurationSec != ltBefore.TotalDurationSec {
+		t.Fatalf("all-time stats drifted after detail purge: before=%+v after=%+v", ltBefore, allStats)
+	}
+	if allStats.DetailCoverage != "partial" || allStats.DetailAvailableSince == nil {
+		t.Fatalf("expected detail_coverage=partial after old detail purge, got %+v", allStats)
+	}
+
+	// 4) 开启日汇总保留上限（30 天）再跑一轮 GC：验证超期日行先原子折叠进 analytics_site_archive_totals 再删除，总 PV/精确总 UV/6 项指标仍 100% 守恒。
+	foldPolicy := settingsdomain.BuildRetentionPolicy(settingsdomain.RuntimeSettings{
+		DefaultDataRetentionDays:   30,
+		SummaryDataRetentionDays:   30,
+		HourlySummaryRetentionDays: 30,
+	}, now)
+	foldRep, err := retentionPurger.RunRetentionPurge(ctx, foldPolicy)
+	if err != nil {
+		t.Fatalf("fold retention gc failed: %v", err)
+	}
+	if foldRep.DailyRowsFolded < 1 {
+		t.Fatalf("expected >=1 expired daily row folded into archive totals, got %+v", foldRep)
+	}
+
+	// 验证公开只读 /api/share/:slug/totals 跨域头与折叠后总指标完全一致。
+	totalsReq := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/share/%s/totals", sharedSiteB.ShareID), nil)
+	totalsReq.Header.Set("Origin", "https://blog.external.example")
+	totalsRec := httptest.NewRecorder()
+	e.ServeHTTP(totalsRec, totalsReq)
+	if totalsRec.Code != http.StatusOK {
+		t.Fatalf("public share totals expected 200, got %d: %s", totalsRec.Code, totalsRec.Body.String())
+	}
+	if gotACAO := totalsRec.Header().Get("Access-Control-Allow-Origin"); gotACAO != "*" {
+		t.Fatalf("expected public share totals ACAO=*, got %q", gotACAO)
+	}
+	var pubTotals overviewdomain.SharedTotalsResult
+	_ = json.Unmarshal(totalsRec.Body.Bytes(), &pubTotals)
+	if pubTotals.Lifetime.Pageviews != ltBefore.Pageviews || pubTotals.Lifetime.Visitors != ltBefore.Visitors ||
+		pubTotals.Lifetime.Visits != ltBefore.Visits || pubTotals.Lifetime.Bounces != ltBefore.Bounces ||
+		pubTotals.Lifetime.TotalDurationSec != ltBefore.TotalDurationSec || pubTotals.Lifetime.ArchivedBefore == "" {
+		t.Fatalf("public lifetime totals drifted after daily fold: before=%+v after=%+v", ltBefore, pubTotals.Lifetime)
 	}
 }
 

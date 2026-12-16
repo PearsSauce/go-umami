@@ -12,6 +12,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const countExpiredErrorEvents = `-- name: CountExpiredErrorEvents :one
+SELECT COUNT(*)::bigint
+FROM ingest_error_events
+WHERE occurred_at < $1
+`
+
+func (q *Queries) CountExpiredErrorEvents(ctx context.Context, occurredAt time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredErrorEvents, occurredAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteErrorEventsBySite = `-- name: DeleteErrorEventsBySite :execrows
 DELETE FROM ingest_error_events
 WHERE website_id = $1

@@ -12,6 +12,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const countExpiredWebVitals = `-- name: CountExpiredWebVitals :one
+SELECT COUNT(*)::bigint
+FROM ingest_web_vitals
+WHERE created_at < $1
+`
+
+func (q *Queries) CountExpiredWebVitals(ctx context.Context, createdAt time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredWebVitals, createdAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteExpiredWebVitals = `-- name: DeleteExpiredWebVitals :execrows
 DELETE FROM ingest_web_vitals
 WHERE created_at < $1

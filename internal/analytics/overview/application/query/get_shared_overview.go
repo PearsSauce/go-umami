@@ -23,12 +23,13 @@ type GetSharedOverviewInput struct {
 	ViewerTimezone string
 	Start          time.Time
 	End            time.Time
+	AllTime        bool
 	Now            time.Time
 	Filters        []overviewdomain.FilterClause
 }
 
 // GetSharedOverview 服务 GET /api/share/:slug/overview：
-// 严格只读，通过 share_id 解析站点并复用三路线 100% 精确 UV 引擎，绝不返回个体会话/事件明细或租户 ID。
+// 严格只读，通过 share_id 解析站点并复用三路线 100% 精确 UV 引擎与永久总计基线，绝不返回个体会话/事件明细或租户 ID。
 type GetSharedOverview struct {
 	txMgr      database.TransactionManager
 	replicaMgr database.ReplicaTransactionManager
@@ -62,7 +63,7 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	if shareID == "" {
 		return overviewdomain.SharedOverviewResult{}, overviewdomain.ErrWebsiteNotFound
 	}
-	if !in.End.After(in.Start) {
+	if !in.AllTime && !in.End.After(in.Start) {
 		return overviewdomain.SharedOverviewResult{}, overviewdomain.ErrInvalidTimeRange
 	}
 	now := in.Now
@@ -89,7 +90,7 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		return overviewdomain.SharedOverviewResult{}, err
 	}
 
-	cacheKey := buildSharedOverviewCacheKey(shareID, strings.TrimSpace(in.ViewerTimezone), in.Start, in.End, filters)
+	cacheKey := buildSharedOverviewCacheKey(shareID, strings.TrimSpace(in.ViewerTimezone), in.Start, in.End, in.AllTime, filters)
 	if uc.cacheStore != nil && uc.cacheStore.Enabled() {
 		cCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		cached, hit, cErr := cache.GetJSON[overviewdomain.SharedOverviewResult](cCtx, uc.cacheStore, cacheKey)
@@ -100,10 +101,26 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	}
 
 	var scope overviewdomain.ShareScope
+	var bounds overviewdomain.SiteDataBounds
+	var lifetime overviewdomain.SiteLifetimeTotals
+	var lifetimeRes overviewdomain.OverviewResult
+	var activeCount uint64
 	if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-		var err error
-		scope, err = uc.shares.ResolveByShareID(txCtx, shareID)
-		return err
+		var rErr error
+		scope, rErr = uc.shares.ResolveByShareID(txCtx, shareID)
+		if rErr != nil {
+			return rErr
+		}
+		bounds, rErr = uc.repo.QuerySiteDataBounds(txCtx, scope.WebsiteID)
+		if rErr != nil {
+			return rErr
+		}
+		lifetimeRes, lifetime, rErr = uc.repo.QuerySiteLifetime(txCtx, scope.WebsiteID, scope.ReportTimezone, in.AllTime && len(filters) == 0)
+		if rErr != nil {
+			return rErr
+		}
+		activeCount, rErr = uc.repo.QueryActiveVisitors(txCtx, scope.WebsiteID, now.Add(-activeWindowMinutes*time.Minute), now)
+		return rErr
 	}); err != nil {
 		return overviewdomain.SharedOverviewResult{}, err
 	}
@@ -113,98 +130,162 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		viewerTZ = scope.ReportTimezone
 	}
 
-	route, err := overviewdomain.RouteExactUVQuery(overviewdomain.ExactUVQuerySpec{
-		SiteReportTimezone: scope.ReportTimezone,
-		ViewerTimezone:     viewerTZ,
-		Start:              in.Start,
-		End:                in.End,
-		SessionDimCount:    sessDims,
-		EventEqualDimCount: eventEqDims,
-		HasFuzzyOrRegex:    hasFuzzyOrNeg,
-	})
-	if err != nil {
-		return overviewdomain.SharedOverviewResult{}, err
+	coverage := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, in.Start, in.End, in.AllTime)
+	lifetimeCov := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, time.Time{}, time.Time{}, true)
+	lifetime.HasArchivedHistory = lifetimeCov.HasArchivedHistory
+	lifetime.DetailAvailableSince = lifetimeCov.DetailAvailableSince
+	if lifetime.FirstDay == "" {
+		lifetime.FirstDay = lifetimeCov.SummarySince
 	}
-	route, singleDim := refineRouteForBounds(route, scope.ReportTimezone, in.Start, in.End, filters)
+	if lifetime.ArchivedBefore == "" {
+		lifetime.ArchivedBefore = lifetimeCov.ArchivedBefore
+	}
+
+	effectiveStart := in.Start
+	effectiveEnd := in.End
+	if in.AllTime {
+		effectiveStart = time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
+		if bounds.EarliestEventAt != nil {
+			effectiveStart = bounds.EarliestEventAt.UTC()
+		}
+		effectiveEnd = now.Add(time.Hour)
+	}
 
 	var overviewRes overviewdomain.OverviewResult
-	var activeCount uint64
-	switch route {
-	case overviewdomain.RouteSiteTZBitmap:
-		err = database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-			var qErr error
-			overviewRes, qErr = uc.repo.QuerySiteTZBitmap(txCtx, scope.WebsiteID, scope.ReportTimezone, in.Start, in.End)
-			if qErr != nil {
-				return qErr
-			}
-			activeCount, qErr = uc.repo.QueryActiveVisitors(txCtx, scope.WebsiteID, now.Add(-activeWindowMinutes*time.Minute), now)
-			return qErr
+	var route overviewdomain.QueryRoute
+	timezoneFallback := false
+
+	if in.AllTime && len(filters) == 0 {
+		overviewRes = lifetimeRes
+		route = overviewRes.Stats.RouteUsed
+		if viewerTZ != scope.ReportTimezone {
+			timezoneFallback = true
+		}
+	} else {
+		route, err = overviewdomain.RouteExactUVQuery(overviewdomain.ExactUVQuerySpec{
+			SiteReportTimezone: scope.ReportTimezone,
+			ViewerTimezone:     viewerTZ,
+			Start:              effectiveStart,
+			End:                effectiveEnd,
+			SessionDimCount:    sessDims,
+			EventEqualDimCount: eventEqDims,
+			HasFuzzyOrRegex:    hasFuzzyOrNeg,
 		})
-	case overviewdomain.RouteUTCHourlySplice:
-		err = database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-			var qErr error
-			overviewRes, qErr = uc.repo.QueryUTCHourlySplice(txCtx, scope.WebsiteID, viewerTZ, in.Start, in.End, singleDim)
-			if qErr != nil {
-				return qErr
+		if err != nil {
+			return overviewdomain.SharedOverviewResult{}, err
+		}
+		var singleDim *overviewdomain.FilterClause
+		route, singleDim = refineRouteForBounds(route, scope.ReportTimezone, effectiveStart, effectiveEnd, filters)
+
+		if len(filters) == 0 && coverage.DetailCoverage != "full" {
+			hourlyMissing := route == overviewdomain.RouteUTCHourlySplice &&
+				(bounds.EarliestHourlyAt == nil || effectiveStart.UTC().Before(bounds.EarliestHourlyAt.UTC()))
+			if route == overviewdomain.RouteHypercoreExact || hourlyMissing {
+				route = overviewdomain.RouteSiteTZBitmap
+				singleDim = nil
+				if viewerTZ != scope.ReportTimezone {
+					timezoneFallback = true
+				}
 			}
-			activeCount, qErr = uc.repo.QueryActiveVisitors(txCtx, scope.WebsiteID, now.Add(-activeWindowMinutes*time.Minute), now)
-			return qErr
-		})
-	default:
-		err = database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
-			var qErr error
-			overviewRes, qErr = uc.repo.QueryHypercoreExact(txCtx, scope.WebsiteID, viewerTZ, in.Start, in.End, filters)
-			if qErr != nil {
+		}
+
+		switch route {
+		case overviewdomain.RouteSiteTZBitmap:
+			err = database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+				var qErr error
+				overviewRes, qErr = uc.repo.QuerySiteTZBitmap(txCtx, scope.WebsiteID, scope.ReportTimezone, effectiveStart, effectiveEnd)
 				return qErr
-			}
-			activeCount, qErr = uc.repo.QueryActiveVisitors(txCtx, scope.WebsiteID, now.Add(-activeWindowMinutes*time.Minute), now)
-			return qErr
-		})
-	}
-	if err != nil {
-		return overviewdomain.SharedOverviewResult{}, fmt.Errorf("query shared overview (%s): %w", route, err)
+			})
+		case overviewdomain.RouteUTCHourlySplice:
+			err = database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+				var qErr error
+				overviewRes, qErr = uc.repo.QueryUTCHourlySplice(txCtx, scope.WebsiteID, viewerTZ, effectiveStart, effectiveEnd, singleDim)
+				return qErr
+			})
+		default:
+			err = database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
+				var qErr error
+				overviewRes, qErr = uc.repo.QueryHypercoreExact(txCtx, scope.WebsiteID, viewerTZ, effectiveStart, effectiveEnd, filters)
+				return qErr
+			})
+		}
+		if err != nil {
+			return overviewdomain.SharedOverviewResult{}, fmt.Errorf("query shared overview (%s): %w", route, err)
+		}
 	}
 
 	var topPages, countries, regions, cities []overviewdomain.MetricItem
 	var visitStats overviewdomain.VisitSummaryStats
+	var detailVisitors uint64
+	needVisitFallback := route != overviewdomain.RouteSiteTZBitmap ||
+		len(filters) > 0 ||
+		(overviewRes.Stats.Visits == 0 && (overviewRes.Stats.Pageviews > 0 || overviewRes.Stats.Events > 0))
+
 	if err := database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
 		var mErr error
-		visitStats, mErr = uc.repo.QueryVisitSummaryStats(txCtx, scope.WebsiteID, in.Start, in.End, filters)
-		if mErr != nil {
-			return mErr
+		if needVisitFallback {
+			visitStats, mErr = uc.repo.QueryVisitSummaryStats(txCtx, scope.WebsiteID, effectiveStart, effectiveEnd, filters)
+			if mErr != nil {
+				return mErr
+			}
 		}
-		topPages, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "url_path", in.Start, in.End, filters, 10)
+		topPages, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "url_path", effectiveStart, effectiveEnd, filters, 10)
 		if mErr != nil {
 			return mErr
 		}
 		// 地理分布总览保持全窗基线，便于公开访客在地图与排行卡片上直接切换不同国家或省市。
-		countries, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "country", in.Start, in.End, nil, 60)
+		countries, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "country", effectiveStart, effectiveEnd, nil, 60)
 		if mErr != nil {
 			return mErr
 		}
-		regions, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "region", in.Start, in.End, nil, 80)
+		regions, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "region", effectiveStart, effectiveEnd, nil, 80)
 		if mErr != nil {
 			return mErr
 		}
-		cities, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "city", in.Start, in.End, nil, 80)
-		return mErr
+		cities, mErr = uc.repo.QueryMetrics(txCtx, scope.WebsiteID, "city", effectiveStart, effectiveEnd, nil, 80)
+		if mErr != nil {
+			return mErr
+		}
+		// 当窗口包含已归档历史时，单独获取现存明细期内的访客基数，防止明细排行占比被全历史总访客稀释失真。
+		if coverage.DetailCoverage != "full" && bounds.EarliestEventAt != nil {
+			dStart := effectiveStart
+			if bounds.EarliestEventAt.After(dStart) {
+				dStart = bounds.EarliestEventAt.UTC()
+			}
+			if effectiveEnd.After(dStart) {
+				detailRes, dErr := uc.repo.QueryHypercoreExact(txCtx, scope.WebsiteID, scope.ReportTimezone, dStart, effectiveEnd, filters)
+				if dErr == nil {
+					detailVisitors = detailRes.Stats.Visitors
+				}
+			}
+		}
+		return nil
 	}); err != nil {
 		return overviewdomain.SharedOverviewResult{}, fmt.Errorf("query shared overview breakdowns: %w", err)
 	}
 
-	overviewRes.Stats.Visits = visitStats.Visits
-	overviewRes.Stats.Bounces = visitStats.Bounces
-	overviewRes.Stats.TotalDurationSec = visitStats.TotalDurationSec
+	if needVisitFallback && (visitStats.Visits > 0 || overviewRes.Stats.Visits == 0) {
+		overviewRes.Stats.Visits = visitStats.Visits
+		overviewRes.Stats.Bounces = visitStats.Bounces
+		overviewRes.Stats.TotalDurationSec = visitStats.TotalDurationSec
+	}
+	applyCoverageMetadata(&overviewRes.Stats, coverage)
+	if timezoneFallback {
+		overviewRes.Stats.TimezoneFallback = true
+	}
 
 	res := overviewdomain.SharedOverviewResult{
-		Website:   scope,
-		Stats:     overviewRes.Stats,
-		Series:    overviewRes.Series,
-		Active:    activeCount,
-		TopPages:  topPages,
-		Countries: countries,
-		Regions:   regions,
-		Cities:    cities,
+		Website:        scope,
+		Stats:          overviewRes.Stats,
+		Lifetime:       &lifetime,
+		Granularity:    overviewRes.Granularity,
+		DetailVisitors: detailVisitors,
+		Series:         overviewRes.Series,
+		Active:         activeCount,
+		TopPages:       topPages,
+		Countries:      countries,
+		Regions:        regions,
+		Cities:         cities,
 	}
 	if uc.cacheStore != nil && uc.cacheStore.Enabled() {
 		wCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
@@ -214,9 +295,13 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	return res, nil
 }
 
-func buildSharedOverviewCacheKey(shareID, viewerTZ string, start, end time.Time, filters []overviewdomain.FilterClause) string {
-	parts := make([]string, 0, len(filters)+3)
-	parts = append(parts, viewerTZ, start.UTC().Truncate(time.Minute).Format(time.RFC3339), end.UTC().Truncate(time.Minute).Format(time.RFC3339))
+func buildSharedOverviewCacheKey(shareID, viewerTZ string, start, end time.Time, allTime bool, filters []overviewdomain.FilterClause) string {
+	parts := make([]string, 0, len(filters)+4)
+	if allTime {
+		parts = append(parts, viewerTZ, "all_time")
+	} else {
+		parts = append(parts, viewerTZ, start.UTC().Truncate(time.Minute).Format(time.RFC3339), end.UTC().Truncate(time.Minute).Format(time.RFC3339))
+	}
 	if len(filters) > 0 {
 		fStrs := make([]string, 0, len(filters))
 		for _, f := range filters {

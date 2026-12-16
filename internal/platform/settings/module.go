@@ -12,6 +12,7 @@ import (
 	settingshttp "umami-go/internal/platform/settings/interfaces/http"
 	settingsworker "umami-go/internal/platform/settings/interfaces/worker"
 	"umami-go/shared/infrastructure/config"
+	"umami-go/shared/infrastructure/database"
 )
 
 // Module 暴露 platform.settings 座唯一装配出口：提供动态配置源 config.Source 并周期刷新（规范 §2.3 & §11.2）。
@@ -19,7 +20,14 @@ var Module = fx.Module("platform.settings",
 	fx.Provide(
 		settingsrepo.NewSettingsRepo,
 		func(r *settingsrepo.SettingsRepo) settingsdomain.Repository { return r },
-		settingscmd.NewSettingsStore,
+		func(
+			tx database.TransactionManager,
+			repo settingsdomain.Repository,
+			stepUp settingsdomain.StepUpVerifier,
+			purger settingsdomain.RetentionPurger,
+		) *settingscmd.SettingsStore {
+			return settingscmd.NewSettingsStore(tx, repo, stepUp).WithRetentionPurger(purger)
+		},
 		func(store *settingscmd.SettingsStore) config.Source[settingsdomain.RuntimeSettings] {
 			return store.Source()
 		},

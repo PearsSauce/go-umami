@@ -43,7 +43,7 @@ func NewRetentionGCWorker(
 	}
 }
 
-// RunOnce 立即按当前运行期配置的保留天数执行一轮过期数据清理。
+// RunOnce 立即按当前运行期配置的分层保留策略执行一轮过期数据清理与日汇总折叠。
 func (w *RetentionGCWorker) RunOnce(ctx context.Context, now time.Time) (settingsdomain.RetentionGCReport, error) {
 	if w == nil || w.purger == nil {
 		return settingsdomain.RetentionGCReport{}, nil
@@ -51,27 +51,39 @@ func (w *RetentionGCWorker) RunOnce(ctx context.Context, now time.Time) (setting
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
-	days := settingsdomain.DefaultRuntimeSettings().DefaultDataRetentionDays
+	cfg := settingsdomain.DefaultRuntimeSettings()
 	if w.source != nil {
-		if configured := w.source().DefaultDataRetentionDays; configured >= 7 && configured <= 3650 {
-			days = configured
-		}
+		cfg = w.source()
 	}
-	cutoff := now.UTC().AddDate(0, 0, -days)
-	report, err := w.purger.RunRetentionPurge(ctx, cutoff)
+	policy := settingsdomain.BuildRetentionPolicy(cfg, now)
+	report, err := w.purger.RunRetentionPurge(ctx, policy)
 	if err != nil {
-		slog.Warn("retention gc run failed", "retention_days", days, "cutoff", cutoff.Format(time.RFC3339), "error", err)
+		slog.Warn("retention gc run failed",
+			"detail_days", policy.DetailRetentionDays,
+			"summary_days", policy.SummaryRetentionDays,
+			"detail_cutoff", policy.DetailCutoff.Format(time.RFC3339),
+			"error", err,
+		)
 		return report, err
 	}
-	if report.EventsDeleted > 0 || report.RollupsDeleted > 0 ||
-		report.TelemetryRows > 0 || report.VitalsRows > 0 {
+	if report.EventsDeleted > 0 || report.RollupsDeleted > 0 || report.DailyRowsFolded > 0 ||
+		report.TelemetryRows > 0 || report.VitalsRows > 0 || report.SessionSeqDeleted > 0 {
 		slog.Info("retention gc completed",
-			"retention_days", days,
-			"cutoff", cutoff.Format(time.RFC3339),
+			"detail_days", policy.DetailRetentionDays,
+			"summary_days", policy.SummaryRetentionDays,
+			"hourly_days", policy.HourlyRetentionDays,
+			"effective_detail_cutoff", report.EffectiveDetailCutoff.Format(time.RFC3339),
+			"unprocessed_watermark_cap", report.UnprocessedWatermarkCap,
+			"backfilled_daily_rows", report.BackfilledDailyRows,
 			"events_deleted", report.EventsDeleted,
-			"rollups_deleted", report.RollupsDeleted,
+			"session_seq_deleted", report.SessionSeqDeleted,
+			"dim_rows_deleted", report.DimRowsDeleted,
+			"visit_rows_deleted", report.VisitRowsDeleted,
+			"hourly_rows_deleted", report.HourlyRowsDeleted,
+			"daily_rows_folded", report.DailyRowsFolded,
 			"telemetry_deleted", report.TelemetryRows,
 			"vitals_deleted", report.VitalsRows,
+			"has_more", report.HasMore,
 		)
 	}
 	return report, nil

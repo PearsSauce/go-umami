@@ -3,6 +3,7 @@ package domain
 import (
 	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/RoaringBitmap/roaring/v2"
@@ -64,13 +65,16 @@ type WebsiteTimezoneReader interface {
 	GetReportTimezone(ctx context.Context, websiteID uuid.UUID) (string, error)
 }
 
-// SiteTZDailyDelta 表示单个站点自然日位图桶的增量。
+// SiteTZDailyDelta 表示单个站点自然日位图桶的增量（含 6 项核心指标）。
 type SiteTZDailyDelta struct {
-	LocalDay       time.Time
-	ReportTimezone string
-	Bitmap         *roaring.Bitmap
-	Pageviews      int64
-	Events         int64
+	LocalDay         time.Time
+	ReportTimezone   string
+	Bitmap           *roaring.Bitmap
+	Pageviews        int64
+	Events           int64
+	Visits           int64
+	Bounces          int64
+	TotalDurationSec int64
 }
 
 // UTCHourlyDelta 表示单个 UTC 小时全站位图桶的增量。
@@ -95,16 +99,49 @@ type DimHourlyDelta struct {
 	Pageviews int64
 }
 
+// VisitState 表示已持久化的单次访问聚合状态，用于跨批次差分计算跳出与停留秒数变化量。
+type VisitState struct {
+	FirstEventAt time.Time
+	EndedAt      time.Time
+	Pageviews    int32
+}
+
 // VisitDelta 表示单次访问摘要的增量汇总。
 type VisitDelta struct {
-	WebsiteID  uuid.UUID
-	VisitID    uuid.UUID
-	SessionSeq int32
-	StartedAt  time.Time
-	EndedAt    time.Time
-	Pageviews  int32
-	EntryPath  string
-	ExitPath   string
+	WebsiteID    uuid.UUID
+	VisitID      uuid.UUID
+	SessionSeq   int32
+	StartedAt    time.Time
+	FirstEventAt time.Time
+	EndedAt      time.Time
+	LocalDay     time.Time
+	Pageviews    int32
+	EntryPath    string
+	ExitPath     string
+}
+
+// DailyVisitStatsDelta 表示一个自然日内由访次新建或延续带来的精确差分增量。
+type DailyVisitStatsDelta struct {
+	Visits           int64
+	Bounces          int64
+	TotalDurationSec int64
+}
+
+// MissingDailyVisitRow 表示待补齐访次统计的历史日汇总行坐标。
+type MissingDailyVisitRow struct {
+	WebsiteID      uuid.UUID
+	ReportTimezone string
+	LocalDay       time.Time
+}
+
+// RollupPreviewCounts 表示数据保留期 Dry-Run 预估的汇总层待清理与保留行数。
+type RollupPreviewCounts struct {
+	DimRowsToDelete    int64
+	VisitRowsToDelete  int64
+	HourlyRowsToDelete int64
+	DailyRowsToFold    int64
+	DailyRowsPreserved int64
+	ArchiveSitesCount  int64
 }
 
 // AggregatedBatch 承载一批事件在纯领域层完成的全部位图与访问摘要增量。
@@ -121,13 +158,70 @@ type Repository interface {
 	MergeSiteTZDaily(ctx context.Context, websiteID uuid.UUID, deltas []SiteTZDailyDelta, now time.Time) error
 	MergeUTCHourly(ctx context.Context, websiteID uuid.UUID, deltas []UTCHourlyDelta, now time.Time) error
 	MergeDimHourly(ctx context.Context, websiteID uuid.UUID, deltas []DimHourlyDelta) error
-	UpsertVisitSummaries(ctx context.Context, deltas []VisitDelta) error
+	UpsertVisitSummaries(ctx context.Context, websiteID uuid.UUID, deltas []VisitDelta) (map[string]DailyVisitStatsDelta, error)
 }
 
-// RollupPurger 定义按站点重置与按保留期清理汇总位图与访次摘要的事务内仓储窄口。
+// RollupPurger 定义按站点重置、分层保留清理、原子折叠永久基线与历史回填的事务内仓储窄口。
 type RollupPurger interface {
 	PurgeWebsiteRollups(ctx context.Context, websiteID uuid.UUID) (int64, error)
-	PurgeExpiredRollups(ctx context.Context, cutoff time.Time) (int64, error)
+	PurgeExpiredDimHourlyBatch(ctx context.Context, dimCutoff time.Time, batchLimit int32) (int64, error)
+	PurgeExpiredVisitSummaryBatch(ctx context.Context, detailCutoff time.Time, batchLimit int32) (int64, error)
+	PurgeExpiredUTCHourly(ctx context.Context, hourlyCutoff time.Time) (int64, error)
+	ListWebsitesWithExpiredSiteTZDaily(ctx context.Context, safeSummaryLocalDay time.Time) ([]uuid.UUID, error)
+	FoldExpiredSiteTZDailyForSite(ctx context.Context, websiteID uuid.UUID, safeSummaryLocalDay time.Time, now time.Time) (int64, error)
+	PreviewRollupRetention(ctx context.Context, dimCutoff, detailCutoff time.Time, hourlyCutoff, safeSummaryLocalDay *time.Time) (RollupPreviewCounts, error)
+	ListDailyRowsMissingVisitStats(ctx context.Context, maxLocalDay time.Time, limit int32) ([]MissingDailyVisitRow, error)
+	ApplyDailyVisitStatsBackfill(ctx context.Context, websiteID uuid.UUID, localDay time.Time, visits, bounces, durationSec int64, now time.Time) (int64, error)
+}
+
+// ComputeVisitTransitionDelta 根据访次已有持久化状态与本批增量，纯计算该访次对所属自然日的精确差分增量。
+// 判据：单访次内全部事件处于同一 UTC 小时桶，对任意整点时区均落入同一自然日，因此跨批次跳出翻转与时长增长可严格差分维护。
+func ComputeVisitTransitionDelta(prev *VisitState, incoming VisitDelta) DailyVisitStatsDelta {
+	if prev == nil {
+		bounces := int64(0)
+		if incoming.Pageviews <= 1 {
+			bounces = 1
+		}
+		return DailyVisitStatsDelta{
+			Visits:           1,
+			Bounces:          bounces,
+			TotalDurationSec: roundDurationSec(incoming.FirstEventAt, incoming.EndedAt),
+		}
+	}
+
+	oldBounce := int64(0)
+	if prev.Pageviews <= 1 {
+		oldBounce = 1
+	}
+	oldDur := roundDurationSec(prev.FirstEventAt, prev.EndedAt)
+
+	newFirst := prev.FirstEventAt
+	if incoming.FirstEventAt.Before(newFirst) {
+		newFirst = incoming.FirstEventAt
+	}
+	newEnd := prev.EndedAt
+	if incoming.EndedAt.After(newEnd) {
+		newEnd = incoming.EndedAt
+	}
+	newPV := prev.Pageviews + incoming.Pageviews
+	newBounce := int64(0)
+	if newPV <= 1 {
+		newBounce = 1
+	}
+	newDur := roundDurationSec(newFirst, newEnd)
+
+	return DailyVisitStatsDelta{
+		Visits:           0,
+		Bounces:          newBounce - oldBounce,
+		TotalDurationSec: newDur - oldDur,
+	}
+}
+
+func roundDurationSec(start, end time.Time) int64 {
+	if !end.After(start) {
+		return 0
+	}
+	return int64(math.Round(end.Sub(start).Seconds()))
 }
 
 // AggregateEvents 在领域层执行无 I/O 的全时区位图与访次增量汇总。
@@ -157,15 +251,17 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 		}
 		seq := uint32(ev.SessionSeq)
 		isPV := ev.EventType == 1
+		evUTC := ev.CreatedAt.UTC()
+		var localDayDate time.Time
 
 		if buildSiteDaily {
-			localTs := ev.CreatedAt.In(loc)
+			localTs := evUTC.In(loc)
 			dayKey := localTs.Format("2006-01-02")
+			localDayDate = time.Date(localTs.Year(), localTs.Month(), localTs.Day(), 0, 0, 0, 0, time.UTC)
 			d, ok := dailyMap[dayKey]
 			if !ok {
-				dayDate := time.Date(localTs.Year(), localTs.Month(), localTs.Day(), 0, 0, 0, 0, time.UTC)
 				d = &SiteTZDailyDelta{
-					LocalDay:       dayDate,
+					LocalDay:       localDayDate,
 					ReportTimezone: reportTZ,
 					Bitmap:         roaring.New(),
 				}
@@ -179,7 +275,7 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 			}
 		}
 
-		utcHr := ev.CreatedAt.UTC().Truncate(time.Hour)
+		utcHr := evUTC.Truncate(time.Hour)
 		h, ok := hourlyMap[utcHr]
 		if !ok {
 			h = &UTCHourlyDelta{
@@ -229,21 +325,27 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 				pv = 1
 			}
 			visitMap[ev.VisitID] = &VisitDelta{
-				WebsiteID:  ev.WebsiteID,
-				VisitID:    ev.VisitID,
-				SessionSeq: ev.SessionSeq,
-				StartedAt:  ev.CreatedAt.UTC().Truncate(time.Hour),
-				EndedAt:    ev.CreatedAt.UTC(),
-				Pageviews:  pv,
-				EntryPath:  ev.URLPath,
-				ExitPath:   ev.URLPath,
+				WebsiteID:    ev.WebsiteID,
+				VisitID:      ev.VisitID,
+				SessionSeq:   ev.SessionSeq,
+				StartedAt:    utcHr,
+				FirstEventAt: evUTC,
+				EndedAt:      evUTC,
+				LocalDay:     localDayDate,
+				Pageviews:    pv,
+				EntryPath:    ev.URLPath,
+				ExitPath:     ev.URLPath,
 			}
 		} else {
 			if isPV {
 				v.Pageviews++
 			}
-			if ev.CreatedAt.UTC().After(v.EndedAt) {
-				v.EndedAt = ev.CreatedAt.UTC()
+			if evUTC.Before(v.FirstEventAt) {
+				v.FirstEventAt = evUTC
+				v.EntryPath = ev.URLPath
+			}
+			if evUTC.After(v.EndedAt) {
+				v.EndedAt = evUTC
 				v.ExitPath = ev.URLPath
 			}
 		}

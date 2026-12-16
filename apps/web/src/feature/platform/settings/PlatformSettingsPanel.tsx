@@ -20,11 +20,16 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   getPlatformSettings,
   type PlatformRuntimeSettings,
+  previewPlatformRetention,
   type PublicSiteSettings,
+  type RetentionGCPreview,
+  type RetentionGCReport,
+  runPlatformRetention,
   type StepUpTicketResponse,
   updatePlatformSettings,
 } from "../../../shared/apiClient";
-import { formatDateTime, TIMEZONE_OPTIONS } from "../../../shared/dateRange";
+import { ConfirmDialog } from "../../../shared/ConfirmDialog";
+import { formatDate, formatDateTime, formatExactNumber, TIMEZONE_OPTIONS } from "../../../shared/dateRange";
 import { BrandLogo } from "../../../shared/SiteBrand";
 
 export interface PlatformSettingsPanelProps {
@@ -49,6 +54,12 @@ export function PlatformSettingsPanel({
   const [stepUpTicket, setStepUpTicket] = useState<string>("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [retentionPreview, setRetentionPreview] = useState<RetentionGCPreview | null>(null);
+  const [previewBusy, setPreviewBusy] = useState(false);
+  const [gcConfirmOpen, setGcConfirmOpen] = useState(false);
+  const [gcRunning, setGcRunning] = useState(false);
+  const [lastGcReport, setLastGcReport] = useState<RetentionGCReport | null>(null);
 
   useEffect(() => {
     if (latestStepUp && latestStepUp.scene === "platform.settings.write") {
@@ -119,6 +130,52 @@ export function PlatformSettingsPanel({
       setError(err instanceof Error ? err.message : "保存系统配置失败");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const handlePreviewRetention = async () => {
+    if (!settings) return;
+    setPreviewBusy(true);
+    setError(null);
+    try {
+      const preview = await previewPlatformRetention(token, {
+        detailDays: settings.default_data_retention_days,
+        summaryDays: settings.summary_data_retention_days,
+        hourlyDays: settings.hourly_summary_retention_days,
+      });
+      setRetentionPreview(preview);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "预估数据保留清理范围失败");
+    } finally {
+      setPreviewBusy(false);
+    }
+  };
+
+  const handleRunRetention = async () => {
+    setGcRunning(true);
+    setError(null);
+    try {
+      const report = await runPlatformRetention(token, stepUpTicket);
+      setLastGcReport(report);
+      setGcConfirmOpen(false);
+      setStepUpTicket("");
+      toast.success(
+        `分层清理已完成：清理事件 ${formatExactNumber(report.events_deleted)} 条、汇总 ${formatExactNumber(report.rollups_deleted)} 条${
+          report.daily_rows_folded > 0 ? `（含折叠永久基线 ${formatExactNumber(report.daily_rows_folded)} 天）` : ""
+        }`,
+      );
+      if (settings) {
+        const refreshed = await previewPlatformRetention(token, {
+          detailDays: settings.default_data_retention_days,
+          summaryDays: settings.summary_data_retention_days,
+          hourlyDays: settings.hourly_summary_retention_days,
+        }).catch(() => null);
+        if (refreshed) setRetentionPreview(refreshed);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "执行数据保留清理失败");
+    } finally {
+      setGcRunning(false);
     }
   };
 
@@ -357,11 +414,169 @@ export function PlatformSettingsPanel({
 
       <Card>
         <Card.Header>
+          <Card.Title className="text-base">数据分层保留与清理策略</Card.Title>
+          <Card.Description>
+            冷热四层留存：按期回收明细与 90 天热维度表释放磁盘，同时永久保留站点开站累计总 PV / 精确总 UV 与 6 项核心指标
+          </Card.Description>
+        </Card.Header>
+        <Card.Content className="flex flex-col gap-4">
+          <Alert status="accent">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Description className="text-xs leading-relaxed">
+                清理过期明细前会自动回填缺失的日级访问/跳出/停留指标并校对未汇总水位；若为按日汇总设置保留上限，超期日行会在删除前原子折叠进站点永久总计基线（Roaring Bitmap 精确并集），确保开站至今总 PV 与总 UV 永不丢失。
+              </Alert.Description>
+            </Alert.Content>
+          </Alert>
+
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+            <TextField
+              fullWidth
+              variant="secondary"
+              type="number"
+              value={String(settings.default_data_retention_days)}
+              onChange={(v) => setSettings({ ...settings, default_data_retention_days: Number(v) || 0 })}
+            >
+              <Label>明细数据保留天数（7–3650）</Label>
+              <Input className="font-mono" />
+              <Description>原始事件、会话明细、错误与性能样本；维度加速表自动收敛至近 90 天</Description>
+            </TextField>
+
+            <TextField
+              fullWidth
+              variant="secondary"
+              type="number"
+              value={String(settings.hourly_summary_retention_days ?? 730)}
+              onChange={(v) =>
+                setSettings({
+                  ...settings,
+                  hourly_summary_retention_days: v.trim() === "" ? 0 : Math.max(0, Number(v) || 0),
+                })
+              }
+            >
+              <Label>跨时区小时汇总天数（0=永久）</Label>
+              <Input className="font-mono" />
+              <Description>支撑非站点主时区精确按日拼接，推荐 730 天（每百万事件约 7 MB）</Description>
+            </TextField>
+
+            <TextField
+              fullWidth
+              variant="secondary"
+              type="number"
+              value={String(settings.summary_data_retention_days ?? 0)}
+              onChange={(v) =>
+                setSettings({
+                  ...settings,
+                  summary_data_retention_days: v.trim() === "" ? 0 : Math.max(0, Number(v) || 0),
+                })
+              }
+            >
+              <Label>按日总体 PUV 保留天数（0=永久）</Label>
+              <Input className="font-mono" />
+              <Description>默认 0 永久保留历史按日趋势；设天数时到期前自动折叠进永久总计基线</Description>
+            </TextField>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] text-muted">
+              预估操作严格只读，按上方表单填入的天数试算；手动执行将按数据库中已保存的配置执行一轮安全短事务清理。
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                isDisabled={previewBusy}
+                onPress={() => void handlePreviewRetention()}
+              >
+                {previewBusy && <Spinner size="sm" color="current" />}
+                <span>{previewBusy ? "试算中..." : "预估清理范围（Dry-Run）"}</span>
+              </Button>
+              <Button
+                size="sm"
+                variant="danger-soft"
+                isDisabled={gcRunning}
+                onPress={() => setGcConfirmOpen(true)}
+              >
+                <span>立即执行一轮清理</span>
+              </Button>
+            </div>
+          </div>
+
+          {retentionPreview && (
+            <Surface variant="secondary" className="flex flex-col gap-3 rounded-xl p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">清理影响预估（只读试算）</span>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Chip size="sm" variant="soft" color="default">
+                    <Chip.Label className="font-mono text-[11px] tabular-nums">
+                      明细水位：{formatDate(retentionPreview.effective_detail_cutoff)}
+                    </Chip.Label>
+                  </Chip>
+                  <Chip size="sm" variant="soft" color="success">
+                    <Chip.Label className="tabular-nums">
+                      保留日汇总：{formatExactNumber(retentionPreview.daily_rows_preserved)} 天
+                    </Chip.Label>
+                  </Chip>
+                  {retentionPreview.unprocessed_watermark_cap && (
+                    <Chip size="sm" variant="soft" color="warning">
+                      <Chip.Label>已受未汇总水位保护</Chip.Label>
+                    </Chip>
+                  )}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 text-xs sm:grid-cols-4">
+                <div className="rounded-lg bg-surface px-3 py-2">
+                  <div className="text-[11px] text-muted">待清原始事件</div>
+                  <div className="mt-0.5 font-semibold text-foreground tabular-nums">
+                    {formatExactNumber(retentionPreview.events_to_delete)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-surface px-3 py-2">
+                  <div className="text-[11px] text-muted">待清 90 天热维度</div>
+                  <div className="mt-0.5 font-semibold text-foreground tabular-nums">
+                    {formatExactNumber(retentionPreview.dim_rows_to_delete)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-surface px-3 py-2">
+                  <div className="text-[11px] text-muted">待清访次与月盐映射</div>
+                  <div className="mt-0.5 font-semibold text-foreground tabular-nums">
+                    {formatExactNumber(retentionPreview.visit_rows_to_delete + retentionPreview.session_seq_to_delete)}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-surface px-3 py-2">
+                  <div className="text-[11px] text-muted">待折叠至永久基线日行</div>
+                  <div className="mt-0.5 font-semibold text-foreground tabular-nums">
+                    {formatExactNumber(retentionPreview.daily_rows_to_fold)}
+                  </div>
+                </div>
+              </div>
+            </Surface>
+          )}
+
+          {lastGcReport && (
+            <Alert status="success">
+              <Alert.Indicator />
+              <Alert.Content>
+                <Alert.Description className="text-xs leading-relaxed tabular-nums">
+                  最近一次手动清理已完成：回填历史日访次 {formatExactNumber(lastGcReport.backfilled_daily_rows)} 天，清理原始事件{" "}
+                  {formatExactNumber(lastGcReport.events_deleted)} 条、维度加速行 {formatExactNumber(lastGcReport.dim_rows_deleted)} 条、访次摘要{" "}
+                  {formatExactNumber(lastGcReport.visit_rows_deleted)} 条、月盐映射 {formatExactNumber(lastGcReport.session_seq_deleted)} 条、折叠永久基线{" "}
+                  {formatExactNumber(lastGcReport.daily_rows_folded)} 天
+                  {lastGcReport.has_more ? "（已达单轮短事务批上限，剩余历史行将由下轮自动或手动继续平滑清理）" : ""}。
+                </Alert.Description>
+              </Alert.Content>
+            </Alert>
+          )}
+        </Card.Content>
+      </Card>
+
+      <Card>
+        <Card.Header>
           <Card.Title className="text-base">实例运行与安全参数</Card.Title>
           <Card.Description>修改后实时热更新生效，无需重启服务</Card.Description>
         </Card.Header>
         <Card.Content className="flex flex-col gap-5">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <Select
               fullWidth
               variant="secondary"
@@ -388,17 +603,6 @@ export function PlatformSettingsPanel({
                 </ListBox>
               </Select.Popover>
             </Select>
-
-            <TextField
-              fullWidth
-              variant="secondary"
-              type="number"
-              value={String(settings.default_data_retention_days)}
-              onChange={(v) => setSettings({ ...settings, default_data_retention_days: Number(v) || 0 })}
-            >
-              <Label>默认数据保留天数（7–3650）</Label>
-              <Input className="font-mono" />
-            </TextField>
 
             <TextField
               fullWidth
@@ -451,6 +655,17 @@ export function PlatformSettingsPanel({
           </div>
         </Card.Content>
       </Card>
+      <ConfirmDialog
+        isOpen={gcConfirmOpen}
+        title="确认立即执行一轮分层数据清理"
+        description="将按当前已保存的保留策略执行短事务分批清理：删除超出保留期的原始明细与 90 天热维度加速数据，同时完整保留按日总体 PUV 汇总（或在超限时原子折叠至站点永久总计基线），开站至今的总 PV 与精确总 UV 不会丢失。"
+        confirmLabel="确认执行清理"
+        status="warning"
+        confirmVariant="primary"
+        isPending={gcRunning}
+        onConfirm={handleRunRetention}
+        onClose={() => setGcConfirmOpen(false)}
+      />
     </div>
   );
 }

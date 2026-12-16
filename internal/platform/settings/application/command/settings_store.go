@@ -19,6 +19,7 @@ type SettingsStore struct {
 	tx      database.TransactionManager
 	repo    settingsdomain.Repository
 	stepUp  settingsdomain.StepUpVerifier
+	purger  settingsdomain.RetentionPurger
 	current atomic.Pointer[settingsdomain.RuntimeSettings]
 
 	mu     sync.Mutex
@@ -38,6 +39,12 @@ func NewSettingsStore(
 	}
 	def := settingsdomain.DefaultRuntimeSettings()
 	s.current.Store(&def)
+	return s
+}
+
+// WithRetentionPurger 注入数据保留期分层清理与 Dry-Run 预览适配器，供管理端按需预览与触发。
+func (s *SettingsStore) WithRetentionPurger(purger settingsdomain.RetentionPurger) *SettingsStore {
+	s.purger = purger
 	return s
 }
 
@@ -191,4 +198,96 @@ func (s *SettingsStore) HandleUpdateSettings(ctx context.Context, in UpdateSetti
 	validated.UpdatedAt = now
 	s.current.Store(&validated)
 	return validated, nil
+}
+
+// HandlePreviewRetention 在只读模式下预估当前保留策略（或可选试算覆盖天数）的待清理与保留规模。
+func (s *SettingsStore) HandlePreviewRetention(
+	ctx context.Context,
+	actorRole string,
+	detailDaysOverride, summaryDaysOverride, hourlyDaysOverride *int,
+	now time.Time,
+) (settingsdomain.RetentionGCPreview, error) {
+	if actorRole != "admin" {
+		return settingsdomain.RetentionGCPreview{}, settingsdomain.ErrAdminRequired
+	}
+	if s.purger == nil {
+		return settingsdomain.RetentionGCPreview{}, nil
+	}
+	cfg := s.Source()()
+	if detailDaysOverride != nil {
+		cfg.DefaultDataRetentionDays = *detailDaysOverride
+	}
+	if summaryDaysOverride != nil {
+		cfg.SummaryDataRetentionDays = *summaryDaysOverride
+	}
+	if hourlyDaysOverride != nil {
+		cfg.HourlySummaryRetentionDays = *hourlyDaysOverride
+	}
+	validated, err := settingsdomain.ValidateRuntimeSettings(cfg)
+	if err != nil {
+		return settingsdomain.RetentionGCPreview{}, err
+	}
+	policy := settingsdomain.BuildRetentionPolicy(validated, now)
+	return s.purger.PreviewRetentionPurge(ctx, policy)
+}
+
+// RunRetentionInput 定义管理员手动触发一轮分层清理的安全校验入参。
+type RunRetentionInput struct {
+	ActorID       uuid.UUID
+	ActorRole     string
+	ConfirmHeader string
+	StepUpTicket  string
+	Now           time.Time
+}
+
+// HandleRunRetentionPurge 强校管理员角色、确认头与可选/强制 Step-Up 票据，
+// 鉴权事务提交后在事务外执行短事务分批分层清理，确保长清理不持有认证锁。
+func (s *SettingsStore) HandleRunRetentionPurge(ctx context.Context, in RunRetentionInput) (settingsdomain.RetentionGCReport, error) {
+	if in.ActorRole != "admin" {
+		return settingsdomain.RetentionGCReport{}, settingsdomain.ErrAdminRequired
+	}
+	if in.ConfirmHeader != "platform.settings.write" {
+		return settingsdomain.RetentionGCReport{}, settingsdomain.ErrConfirmRequired
+	}
+	if s.purger == nil {
+		return settingsdomain.RetentionGCReport{}, nil
+	}
+
+	now := in.Now
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+
+	var curCfg settingsdomain.RuntimeSettings
+	if err := database.RunTx(ctx, s.tx, func(txCtx context.Context) error {
+		curRows, lErr := s.repo.ListAllSettings(txCtx)
+		if lErr != nil {
+			return lErr
+		}
+		curCfg = settingsdomain.MergeRows(curRows)
+		if s.stepUp != nil {
+			has2FA, hErr := s.stepUp.HasActive2FA(txCtx, in.ActorID)
+			if hErr != nil {
+				return hErr
+			}
+			if (has2FA && curCfg.RequireStepUpForAdminWrites) || in.StepUpTicket != "" {
+				if in.StepUpTicket == "" {
+					return settingsdomain.ErrStepUpRequired
+				}
+				ok, cErr := s.stepUp.ConsumeStepUp(txCtx, in.ActorID, "platform.settings.write", in.StepUpTicket, now)
+				if cErr != nil {
+					return cErr
+				}
+				if !ok {
+					return settingsdomain.ErrStepUpRequired
+				}
+			}
+		}
+		return nil
+	}); err != nil {
+		return settingsdomain.RetentionGCReport{}, err
+	}
+
+	policy := settingsdomain.BuildRetentionPolicy(curCfg, now)
+	return s.purger.RunRetentionPurge(ctx, policy)
 }

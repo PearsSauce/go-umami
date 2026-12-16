@@ -467,7 +467,7 @@ export function WebsiteSettingsPage({
             <AlertDialog.Body className="flex flex-col gap-3">
               <p className="text-xs leading-relaxed text-muted">
                 即将永久清空网站 <strong className="text-foreground">{website.Name}</strong>（{website.Domain}
-                ）的全部统计事件、汇总报表、错误与性能数据，同时保留 Website ID 与跟踪代码。请输入完整网站名称以确认操作。
+                ）的全部统计事件、按日汇总、开站累计总 PV/UV、错误与性能数据（与保留期清理不同，此操作不可逆），同时保留 Website ID 与跟踪代码。请输入完整网站名称以确认操作。
               </p>
               <TextField
                 fullWidth

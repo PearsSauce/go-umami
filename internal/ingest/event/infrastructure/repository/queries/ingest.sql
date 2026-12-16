@@ -71,6 +71,23 @@ WHERE website_id = $1;
 DELETE FROM ingest_site_seq_counter
 WHERE website_id = $1;
 
+-- name: GetMinUnprocessedWatermarkCreatedAt :one
+SELECT min_created_at
+FROM ingest_batch_watermark
+WHERE NOT processed
+ORDER BY min_created_at ASC
+LIMIT 1;
+
+-- name: CountExpiredWebsiteEvents :one
+SELECT COUNT(*)::bigint
+FROM ingest_website_events
+WHERE created_at < $1;
+
+-- name: CountExpiredSessionSeq :one
+SELECT COUNT(*)::bigint
+FROM ingest_session_seq
+WHERE salt_period < $1;
+
 -- name: DeleteExpiredWebsiteEventsBatch :execrows
 DELETE FROM ingest_website_events AS target
 WHERE (target.website_id, target.created_at, target.event_id) IN (
@@ -88,4 +105,22 @@ WHERE processed = TRUE
 
 -- name: DeleteExpiredSessionSeq :execrows
 DELETE FROM ingest_session_seq
-WHERE created_at < $1;
+WHERE salt_period < $1;
+
+-- name: ComputeDailyVisitStatsForWindow :one
+SELECT
+    COALESCE(COUNT(*), 0)::bigint AS visits,
+    COALESCE(COUNT(*) FILTER (WHERE pv_count <= 1), 0)::bigint AS bounces,
+    ROUND(COALESCE(SUM(EXTRACT(EPOCH FROM (max_ts - min_ts))), 0))::bigint AS total_duration_sec
+FROM (
+    SELECT
+        visit_id,
+        COUNT(*) FILTER (WHERE event_type = 1) AS pv_count,
+        MIN(created_at) AS min_ts,
+        MAX(created_at) AS max_ts
+    FROM ingest_website_events
+    WHERE website_id = $1
+      AND created_at >= $2
+      AND created_at < $3
+    GROUP BY visit_id
+) v;

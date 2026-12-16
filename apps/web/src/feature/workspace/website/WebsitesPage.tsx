@@ -31,6 +31,7 @@ import {
   fetchActiveVisitors,
   fetchOverviewStats,
   fetchOverviewTimeSeries,
+  fetchWebsiteLifetime,
   type SystemRole,
   updateWebsite,
   type WebsiteItem,
@@ -58,6 +59,8 @@ interface WebsiteMicroStat {
   loading: boolean;
   visitors: number;
   pageviews: number;
+  lifetimeVisitors: number;
+  lifetimePageviews: number;
   active: number;
   series: Record<string, string | number>[];
 }
@@ -157,6 +160,8 @@ export function WebsitesPage({
           loading: true,
           visitors: 0,
           pageviews: 0,
+          lifetimeVisitors: 0,
+          lifetimePageviews: 0,
           active: 0,
           series: [],
         };
@@ -172,10 +177,11 @@ export function WebsitesPage({
           const site = targets[cursor++];
           const tz = site.ReportTimezone || "Asia/Shanghai";
           const win = buildDateWindow("7d", tz);
-          const [stRes, actRes, tsRes] = await Promise.allSettled([
+          const [stRes, actRes, tsRes, ltRes] = await Promise.allSettled([
             fetchOverviewStats(token, site.ID, { ...win, tz }),
             fetchActiveVisitors(token, site.ID),
             fetchOverviewTimeSeries(token, site.ID, { ...win, tz }),
+            fetchWebsiteLifetime(token, site.ID),
           ]);
           if (cancelled) return;
           setMicroStats((prev) => ({
@@ -184,6 +190,8 @@ export function WebsitesPage({
               loading: false,
               visitors: stRes.status === "fulfilled" ? stRes.value.visitors : 0,
               pageviews: stRes.status === "fulfilled" ? stRes.value.pageviews : 0,
+              lifetimeVisitors: ltRes.status === "fulfilled" ? ltRes.value.visitors : 0,
+              lifetimePageviews: ltRes.status === "fulfilled" ? ltRes.value.pageviews : 0,
               active: actRes.status === "fulfilled" ? actRes.value.visitors : 0,
               series:
                 tsRes.status === "fulfilled"
@@ -429,6 +437,7 @@ export function WebsitesPage({
                 <Table.Column isRowHeader className="whitespace-nowrap">名称与域名</Table.Column>
                 <Table.Column className="whitespace-nowrap">在线</Table.Column>
                 <Table.Column className="whitespace-nowrap">近 7 天访客 / 浏览量</Table.Column>
+                <Table.Column className="whitespace-nowrap">开站累计访客 / 浏览量</Table.Column>
                 <Table.Column className="whitespace-nowrap">7 日趋势</Table.Column>
                 <Table.Column className="whitespace-nowrap">归属</Table.Column>
                 <Table.Column className="whitespace-nowrap text-right">操作</Table.Column>
@@ -507,6 +516,29 @@ export function WebsitesPage({
                             </span>
                             <span className="text-[11px] text-muted" title={formatExactNumber(st.pageviews)}>
                               {formatShortNumber(st.pageviews)} 浏览量
+                            </span>
+                          </div>
+                        )}
+                      </Table.Cell>
+                      <Table.Cell>
+                        {!st || st.loading ? (
+                          <div className="flex flex-col gap-1.5">
+                            <Skeleton className="h-4 w-24 rounded" />
+                            <Skeleton className="h-3 w-16 rounded" />
+                          </div>
+                        ) : (
+                          <div className="flex flex-col tabular-nums">
+                            <span
+                              className="text-xs font-semibold text-foreground"
+                              title={formatExactNumber(st.lifetimeVisitors)}
+                            >
+                              {formatShortNumber(st.lifetimeVisitors)} 访客
+                            </span>
+                            <span
+                              className="text-[11px] text-muted"
+                              title={formatExactNumber(st.lifetimePageviews)}
+                            >
+                              {formatShortNumber(st.lifetimePageviews)} 浏览量
                             </span>
                           </div>
                         )}

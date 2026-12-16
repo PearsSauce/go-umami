@@ -11,6 +11,11 @@ INSERT INTO ingest_web_vitals (
 DELETE FROM ingest_web_vitals
 WHERE website_id = $1;
 
+-- name: CountExpiredWebVitals :one
+SELECT COUNT(*)::bigint
+FROM ingest_web_vitals
+WHERE created_at < $1;
+
 -- name: DeleteExpiredWebVitals :execrows
 DELETE FROM ingest_web_vitals
 WHERE created_at < $1;

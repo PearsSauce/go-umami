@@ -19,6 +19,7 @@ var Module = fx.Module("analytics.overview",
 		overviewrepo.NewOverviewRepo,
 		func(r *overviewrepo.OverviewRepo) overviewdomain.Repository { return r },
 		overviewquery.NewGetOverview,
+		overviewquery.NewGetLifetime,
 		overviewquery.NewGetActive,
 		overviewquery.NewGetMetrics,
 		overviewquery.NewListSessions,
@@ -34,17 +35,28 @@ var Module = fx.Module("analytics.overview",
 			return overviewquery.NewGetSharedOverview(txMgr, replicaMgr, shares, repo).WithCacheStore(cacheStore)
 		},
 		func(
+			txMgr database.TransactionManager,
+			shares overviewdomain.ShareSiteAccessReader,
+			repo overviewdomain.Repository,
+			cacheStore cache.Store,
+		) *overviewquery.GetSharedTotals {
+			return overviewquery.NewGetSharedTotals(txMgr, shares, repo).WithCacheStore(cacheStore)
+		},
+		func(
 			overview *overviewquery.GetOverview,
+			lifetime *overviewquery.GetLifetime,
 			active *overviewquery.GetActive,
 			metrics *overviewquery.GetMetrics,
 			sessions *overviewquery.ListSessions,
 			events *overviewquery.ListEvents,
 			eventData *overviewquery.GetEventData,
 			sharedOverview *overviewquery.GetSharedOverview,
+			sharedTotals *overviewquery.GetSharedTotals,
 			authMW echo.MiddlewareFunc,
 		) *overviewhttp.Handler {
 			return overviewhttp.NewHandler(overview, active, metrics, sessions, events, sharedOverview, authMW).
-				WithEventData(eventData)
+				WithEventData(eventData).
+				WithLifetime(lifetime, sharedTotals)
 		},
 		func(
 			env config.EnvConfig,

@@ -1,6 +1,7 @@
 import { KPI } from "@heroui-pro/react/kpi";
 import { KPIGroup } from "@heroui-pro/react/kpi-group";
 import {
+  Alert,
   Button,
   Card,
   Chip,
@@ -24,18 +25,20 @@ import {
   type SharedOverviewResponse,
 } from "../../../shared/apiClient";
 import { formatRegionDisplayName, formatRegionShortName } from "../../../shared/chinaRegions";
+import { copyToClipboard } from "../../../shared/clipboard";
 import { lookupCountryByAlpha2 } from "../../../shared/countryGeo";
 import {
   buildDateWindow,
   DATE_RANGE_OPTIONS,
   type DateRangePreset,
+  formatDate,
   formatDateWindowLabel,
   formatExactNumber,
   formatPercent,
   formatShortNumber,
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
-import { CloseIcon, GlobeIcon, RefreshIcon } from "../../../shared/icons";
+import { CloseIcon, CopyIcon, GlobeIcon, RefreshIcon } from "../../../shared/icons";
 import { MapSkeleton, PageViewSkeleton } from "../../../shared/PageSkeletons";
 import { BrandLogo, ComplianceFooter } from "../../../shared/SiteBrand";
 import type { ThemeMode } from "../../../shared/theme";
@@ -95,10 +98,18 @@ export function SharePublicPage({
   const [error, setError] = useState<string | null>(null);
 
   const activeTZ = timezone || data?.stats.timezone || "Asia/Shanghai";
+  const isAllTime = datePreset === "all_time";
   const windowBounds = useMemo(() => buildDateWindow(datePreset, activeTZ), [datePreset, activeTZ]);
   const windowLabel = useMemo(
-    () => formatDateWindowLabel(datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ),
-    [datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ],
+    () =>
+      formatDateWindowLabel(
+        datePreset,
+        windowBounds.startAt,
+        windowBounds.endAt,
+        activeTZ,
+        data?.stats.summary_since || data?.lifetime?.first_day,
+      ),
+    [datePreset, windowBounds.startAt, windowBounds.endAt, activeTZ, data?.stats.summary_since, data?.lifetime?.first_day],
   );
 
   const loadShare = useCallback(
@@ -108,6 +119,7 @@ export function SharePublicPage({
       try {
         const res = await fetchSharedOverview(slug, {
           ...windowBounds,
+          range: isAllTime ? "all" : undefined,
           tz: tz || undefined,
           country: geoFilters.country,
           region: geoFilters.region,
@@ -124,7 +136,7 @@ export function SharePublicPage({
         setLoading(false);
       }
     },
-    [slug, windowBounds, geoFilters],
+    [slug, windowBounds, isAllTime, geoFilters],
   );
 
   useEffect(() => {
@@ -163,10 +175,28 @@ export function SharePublicPage({
   const maxPageVisitors = Math.max(1, ...(data?.top_pages.map((p) => p.visitors) ?? [1]));
   const maxGeoVisitors = Math.max(1, ...activeGeoItems.map((g) => g.visitors));
   const totalVisitors = Math.max(1, data?.stats.visitors ?? 1);
-  const geoTotalVisitors = useMemo(
-    () => Math.max(1, countries.reduce((acc, c) => acc + c.visitors, 0) || totalVisitors),
-    [countries, totalVisitors],
+  // 当查询窗跨过明细保留水位时，明细排行占比使用保留期内的现存访客数作分母，避免历史总访客稀释比例。
+  const breakdownVisitorBase = Math.max(
+    1,
+    data?.stats.detail_coverage && data.stats.detail_coverage !== "full" && data.detail_visitors
+      ? data.detail_visitors
+      : totalVisitors,
   );
+  const geoTotalVisitors = useMemo(
+    () => Math.max(1, countries.reduce((acc, c) => acc + c.visitors, 0) || breakdownVisitorBase),
+    [countries, breakdownVisitorBase],
+  );
+
+  const publicTotalsEndpoint = useMemo(() => {
+    const base =
+      siteSettings.site_url?.trim().replace(/\/+$/, "") ||
+      (typeof window !== "undefined" ? window.location.origin : "");
+    return `${base}/api/share/${encodeURIComponent(slug)}/totals`;
+  }, [siteSettings.site_url, slug]);
+
+  const handleCopyTotalsEndpoint = async () => {
+    await copyToClipboard(publicTotalsEndpoint, "公开总 PV/UV 只读接口地址已复制");
+  };
 
   const activeFilterEntries = useMemo(() => {
     const entries: { key: ShareGeoTab; label: string; value: string }[] = [];
@@ -235,8 +265,32 @@ export function SharePublicPage({
                       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
                       <Chip.Label className="tabular-nums">{formatExactNumber(data.active_visitors)} 人在线</Chip.Label>
                     </Chip>
+                    {data.lifetime && (data.lifetime.pageviews > 0 || data.lifetime.visitors > 0) && (
+                      <button
+                        type="button"
+                        onClick={() => setDatePreset("all_time")}
+                        title={`开站至今总浏览量 ${formatExactNumber(data.lifetime.pageviews)} · 精确总访客 ${formatExactNumber(data.lifetime.visitors)}${data.lifetime.first_day ? `（自 ${data.lifetime.first_day} 起）` : ""}`}
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-default-100 px-2.5 py-0.5 text-[11px] font-medium text-muted tabular-nums transition-colors hover:bg-default-200 hover:text-foreground dark:bg-default-100/70"
+                      >
+                        <span>开站累计</span>
+                        <span className="font-semibold text-foreground">{formatShortNumber(data.lifetime.pageviews)} PV</span>
+                        <span>·</span>
+                        <span className="font-semibold text-foreground">{formatShortNumber(data.lifetime.visitors)} UV</span>
+                      </button>
+                    )}
                   </div>
-                  <div className="mt-0.5 text-xs text-muted">{data.website.domain}</div>
+                  <div className="mt-0.5 flex flex-wrap items-center gap-2.5 text-xs text-muted">
+                    <span>{data.website.domain}</span>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyTotalsEndpoint()}
+                      title={`复制公开总 PV/UV JSON 接口：${publicTotalsEndpoint}`}
+                      className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-muted transition-colors hover:text-accent"
+                    >
+                      <CopyIcon className="h-3 w-3" />
+                      <span>复制总计 JSON 接口</span>
+                    </button>
+                  </div>
                 </div>
               </div>
 
@@ -326,6 +380,27 @@ export function SharePublicPage({
               </div>
             )}
 
+            {(data.stats.detail_coverage === "partial" || data.stats.detail_coverage === "summary_only") && (
+              <Alert status="accent">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Description className="text-xs leading-relaxed">
+                    {data.stats.detail_coverage === "summary_only"
+                      ? `所选区间的详细访问记录已按数据保留策略归档，当前完整展示总体 PV 与精确 UV 汇总${
+                          data.stats.detail_available_since
+                            ? `；页面排行与地理分布自 ${formatDate(data.stats.detail_available_since, activeTZ)} 起可用`
+                            : ""
+                        }。`
+                      : `所选区间包含已归档历史：上方总体指标与趋势图覆盖完整周期${
+                          data.stats.detail_available_since
+                            ? `，下方页面排行与地理地图基于 ${formatDate(data.stats.detail_available_since, activeTZ)} 起的保留明细统计`
+                            : ""
+                        }。`}
+                  </Alert.Description>
+                </Alert.Content>
+              </Alert>
+            )}
+
             <KPIGroup aria-label="公开分享统计指标">
               <KPI>
                 <KPI.Header>
@@ -397,7 +472,7 @@ export function SharePublicPage({
                 </Card.Header>
                 <Card.Content className="flex flex-col gap-3 p-4">
                   {data.top_pages.map((item) => {
-                    const pctLabel = formatPercent((item.visitors / totalVisitors) * 100);
+                    const pctLabel = formatPercent((item.visitors / breakdownVisitorBase) * 100);
                     const barW = Math.max(3, Math.round((item.visitors / maxPageVisitors) * 100));
                     return (
                       <div key={item.value} className="flex flex-col gap-1.5 text-[13px]">

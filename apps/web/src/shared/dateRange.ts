@@ -1,4 +1,13 @@
-export type DateRangePreset = "today" | "24h" | "7d" | "30d" | "90d" | "this_month" | "this_year" | "custom";
+export type DateRangePreset =
+  | "today"
+  | "24h"
+  | "7d"
+  | "30d"
+  | "90d"
+  | "this_month"
+  | "this_year"
+  | "all_time"
+  | "custom";
 
 export interface CustomDateRange {
   startDate: string; // YYYY-MM-DD
@@ -13,6 +22,7 @@ export const DATE_RANGE_OPTIONS: { id: DateRangePreset; label: string }[] = [
   { id: "90d", label: "最近 90 天" },
   { id: "this_month", label: "本月" },
   { id: "this_year", label: "今年" },
+  { id: "all_time", label: "全部时间" },
   { id: "custom", label: "自定义范围" },
 ];
 
@@ -173,6 +183,13 @@ export function buildDateWindow(
   const tomorrow = shiftCivilDate(today.year, today.month, today.day, 1);
   const endMs = zonedMidnightToUTC(tomorrow.year, tomorrow.month, tomorrow.day, tz);
 
+  if (preset === "all_time") {
+    return {
+      startAt: "1970-01-01T00:00:00.000Z",
+      endAt: new Date(endMs).toISOString(),
+    };
+  }
+
   let startDate: { year: number; month: number; day: number };
   switch (preset) {
     case "today":
@@ -302,17 +319,26 @@ export function formatShortDateTime(input?: string | Date | null, timezone?: str
   return `${pad2(month)}-${pad2(day)} ${timePart}`;
 }
 
-// 生成人类可读的时间窗区间标签（如 2026-12-09 – 2026-12-15 或 12-14 10:00 – 12-15 10:00）。
+// 生成人类可读的时间窗区间标签（如 2026-12-09 – 2026-12-15 或 2025-11-16 – 2026-12-16 · 全部时间）。
 export function formatDateWindowLabel(
   preset: DateRangePreset,
   startAt: string,
   endAt: string,
   timezone = "Asia/Shanghai",
+  summarySince?: string,
 ): string {
   const start = parseValidDate(startAt);
   const end = parseValidDate(endAt);
   if (!start || !end) return "—";
   const tz = normalizeTimezone(timezone);
+  if (preset === "all_time") {
+    const inclusiveEnd = new Date(Math.max(0, end.getTime() - 1000));
+    const endLabel = formatDate(inclusiveEnd, tz);
+    if (summarySince && summarySince.trim() !== "") {
+      return `${summarySince.trim()} – ${endLabel}`;
+    }
+    return `开站至今 – ${endLabel}`;
+  }
   if (preset === "24h") {
     return `${formatShortDateTime(start, tz, false)} – ${formatShortDateTime(end, tz, false)}`;
   }

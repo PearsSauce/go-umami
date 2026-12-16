@@ -19,6 +19,8 @@ const (
 
 	KeyAllowPublicRegistration   = "allow_public_registration"
 	KeyDefaultDataRetentionDays  = "default_data_retention_days"
+	KeySummaryDataRetentionDays  = "summary_data_retention_days"
+	KeyHourlySummaryRetentionDays = "hourly_summary_retention_days"
 	KeyMaxEventsPerMinutePerSite = "max_events_per_minute_per_site"
 	KeyAllowedWebhookDomains     = "allowed_webhook_domains"
 	KeyRequireStepUpAdminWrites  = "require_step_up_for_admin_writes"
@@ -49,6 +51,8 @@ var (
 type RuntimeSettings struct {
 	AllowPublicRegistration     bool      `json:"allow_public_registration"`
 	DefaultDataRetentionDays    int       `json:"default_data_retention_days"`
+	SummaryDataRetentionDays    int       `json:"summary_data_retention_days"`
+	HourlySummaryRetentionDays  int       `json:"hourly_summary_retention_days"`
 	MaxEventsPerMinutePerSite   int       `json:"max_events_per_minute_per_site"`
 	AllowedWebhookDomains       []string  `json:"allowed_webhook_domains"`
 	RequireStepUpForAdminWrites bool      `json:"require_step_up_for_admin_writes"`
@@ -120,6 +124,8 @@ func DefaultRuntimeSettings() RuntimeSettings {
 	return RuntimeSettings{
 		AllowPublicRegistration:     false,
 		DefaultDataRetentionDays:    365,
+		SummaryDataRetentionDays:    0,
+		HourlySummaryRetentionDays:  730,
 		MaxEventsPerMinutePerSite:   60000,
 		AllowedWebhookDomains:       []string{},
 		RequireStepUpForAdminWrites: false,
@@ -183,6 +189,12 @@ func validateSafeSiteURL(raw string) (string, error) {
 // ValidateRuntimeSettings 强校运营配置合法区间、品牌字段长度与安全协议白名单及 Webhook 防 SSRF 白名单。
 func ValidateRuntimeSettings(in RuntimeSettings) (RuntimeSettings, error) {
 	if in.DefaultDataRetentionDays < 7 || in.DefaultDataRetentionDays > 3650 {
+		return RuntimeSettings{}, ErrInvalidSettingValue
+	}
+	if in.SummaryDataRetentionDays != 0 && (in.SummaryDataRetentionDays < in.DefaultDataRetentionDays || in.SummaryDataRetentionDays > 3650) {
+		return RuntimeSettings{}, ErrInvalidSettingValue
+	}
+	if in.HourlySummaryRetentionDays != 0 && (in.HourlySummaryRetentionDays < 7 || in.HourlySummaryRetentionDays > 3650) {
 		return RuntimeSettings{}, ErrInvalidSettingValue
 	}
 	if in.MaxEventsPerMinutePerSite < 100 || in.MaxEventsPerMinutePerSite > 5_000_000 {
@@ -288,6 +300,16 @@ func MergeRows(rows []SettingRow) RuntimeSettings {
 			if json.Unmarshal(r.ValueJSON, &v) == nil {
 				cfg.DefaultDataRetentionDays = v
 			}
+		case KeySummaryDataRetentionDays:
+			var v int
+			if json.Unmarshal(r.ValueJSON, &v) == nil {
+				cfg.SummaryDataRetentionDays = v
+			}
+		case KeyHourlySummaryRetentionDays:
+			var v int
+			if json.Unmarshal(r.ValueJSON, &v) == nil {
+				cfg.HourlySummaryRetentionDays = v
+			}
 		case KeyMaxEventsPerMinutePerSite:
 			var v int
 			if json.Unmarshal(r.ValueJSON, &v) == nil {
@@ -377,7 +399,9 @@ func ToRows(cfg RuntimeSettings, now time.Time) ([]SettingRow, error) {
 		val  any
 	}{
 		{KeyAllowPublicRegistration, "是否开放自助注册", cfg.AllowPublicRegistration},
-		{KeyDefaultDataRetentionDays, "默认事件数据保留天数（7..3650）", cfg.DefaultDataRetentionDays},
+		{KeyDefaultDataRetentionDays, "明细事件数据保留天数（7..3650）", cfg.DefaultDataRetentionDays},
+		{KeySummaryDataRetentionDays, "按日总体 PUV 汇总保留天数（0 表示永久保留，非 0 时到期前先折叠进站点永久总计基线）", cfg.SummaryDataRetentionDays},
+		{KeyHourlySummaryRetentionDays, "跨时区 UTC 小时位图保留天数（0 表示永久保留，推荐 730）", cfg.HourlySummaryRetentionDays},
 		{KeyMaxEventsPerMinutePerSite, "单站点每分钟事件采集上限", cfg.MaxEventsPerMinutePerSite},
 		{KeyAllowedWebhookDomains, "允许外发 Webhook 的公网域名白名单", cfg.AllowedWebhookDomains},
 		{KeyRequireStepUpAdminWrites, "已启用 2FA 的管理员修改平台配置时是否强制二次确认票", cfg.RequireStepUpForAdminWrites},
@@ -422,17 +446,125 @@ type Repository interface {
 	UpsertSettings(ctx context.Context, rows []SettingRow) error
 }
 
-// RetentionGCReport 记录单次数据保留期后台清理的各域删除数量，供结构化日志与黄金测试断言。
-type RetentionGCReport struct {
-	Cutoff         time.Time
-	EventsDeleted  int64
-	RollupsDeleted int64
-	TelemetryRows  int64
-	VitalsRows     int64
+// RetentionPolicy 描述由运行时配置派生的四层冷热保留截止水位（明细 / 90 天热维度 / 跨时区小时汇总 / 按日总览与永久基线）。
+type RetentionPolicy struct {
+	Now                   time.Time  `json:"now"`
+	DetailRetentionDays   int        `json:"detail_retention_days"`
+	DimRetentionDays      int        `json:"dim_retention_days"`
+	HourlyRetentionDays   int        `json:"hourly_summary_retention_days"`
+	SummaryRetentionDays  int        `json:"summary_data_retention_days"`
+	DetailCutoff          time.Time  `json:"detail_cutoff"`
+	DimCutoff             time.Time  `json:"dim_cutoff"`
+	SessionSaltCutoff     time.Time  `json:"session_salt_cutoff"`
+	HourlyCutoff          *time.Time `json:"hourly_cutoff,omitempty"`
+	SummaryLocalDayCutoff *time.Time `json:"summary_local_day_cutoff,omitempty"`
 }
 
-// RetentionPurger 是 platform.settings 声明的数据保留期清理跨域窄口（通则 §1.8）。
-// 实现由组合根按座开启独立短事务清理过期行。
+// BuildRetentionPolicy 按四层冷热模型计算各表安全清理水位：
+//   - 维度小时位图仅服务近 90 天跨时区筛选，固定收敛为 min(detail_days, 90)；
+//   - 月盐会话映射固定保留当月与前 2 个完整自然月，避免影响 30 天边缘时间窗去重；
+//   - 按日总体 PUV 汇总设为 0 时永久保留；非 0 时加 1 天极端时区安全缓冲，到期前必须先折叠进永久总计基线。
+func BuildRetentionPolicy(cfg RuntimeSettings, now time.Time) RetentionPolicy {
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	nowUTC := now.UTC()
+	detailDays := cfg.DefaultDataRetentionDays
+	if detailDays < 7 || detailDays > 3650 {
+		detailDays = DefaultRuntimeSettings().DefaultDataRetentionDays
+	}
+	dimDays := detailDays
+	if dimDays > 90 {
+		dimDays = 90
+	}
+	hourlyDays := cfg.HourlySummaryRetentionDays
+	if hourlyDays < 0 || hourlyDays > 3650 {
+		hourlyDays = DefaultRuntimeSettings().HourlySummaryRetentionDays
+	}
+	summaryDays := cfg.SummaryDataRetentionDays
+	if summaryDays < 0 || summaryDays > 3650 {
+		summaryDays = 0
+	}
+	if summaryDays > 0 && summaryDays < detailDays {
+		summaryDays = detailDays
+	}
+
+	detailCutoff := nowUTC.AddDate(0, 0, -detailDays)
+	dimCutoff := nowUTC.AddDate(0, 0, -dimDays)
+	sessionSaltCutoff := time.Date(nowUTC.Year(), nowUTC.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -2, 0)
+
+	var hourlyCutoff *time.Time
+	if hourlyDays > 0 {
+		t := nowUTC.AddDate(0, 0, -hourlyDays)
+		hourlyCutoff = &t
+	}
+	var summaryLocalDayCutoff *time.Time
+	if summaryDays > 0 {
+		sumTs := nowUTC.AddDate(0, 0, -summaryDays)
+		safeDay := time.Date(sumTs.Year(), sumTs.Month(), sumTs.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
+		summaryLocalDayCutoff = &safeDay
+	}
+
+	return RetentionPolicy{
+		Now:                   nowUTC,
+		DetailRetentionDays:   detailDays,
+		DimRetentionDays:      dimDays,
+		HourlyRetentionDays:   hourlyDays,
+		SummaryRetentionDays:  summaryDays,
+		DetailCutoff:          detailCutoff,
+		DimCutoff:             dimCutoff,
+		SessionSaltCutoff:     sessionSaltCutoff,
+		HourlyCutoff:          hourlyCutoff,
+		SummaryLocalDayCutoff: summaryLocalDayCutoff,
+	}
+}
+
+// RetentionGCPreview 表示只读 Dry-Run 预估结果，供管理员在清理前确认影响范围与安全水位。
+type RetentionGCPreview struct {
+	DetailRetentionDays     int        `json:"detail_retention_days"`
+	DimRetentionDays        int        `json:"dim_retention_days"`
+	HourlyRetentionDays     int        `json:"hourly_summary_retention_days"`
+	SummaryRetentionDays    int        `json:"summary_data_retention_days"`
+	DetailCutoff            time.Time  `json:"detail_cutoff"`
+	EffectiveDetailCutoff   time.Time  `json:"effective_detail_cutoff"`
+	DimCutoff               time.Time  `json:"dim_cutoff"`
+	HourlyCutoff            *time.Time `json:"hourly_cutoff,omitempty"`
+	SummaryLocalDayCutoff   *time.Time `json:"summary_local_day_cutoff,omitempty"`
+	UnprocessedWatermarkCap bool       `json:"unprocessed_watermark_cap"`
+	EventsToDelete          int64      `json:"events_to_delete"`
+	SessionSeqToDelete      int64      `json:"session_seq_to_delete"`
+	DimRowsToDelete         int64      `json:"dim_rows_to_delete"`
+	VisitRowsToDelete       int64      `json:"visit_rows_to_delete"`
+	HourlyRowsToDelete      int64      `json:"hourly_rows_to_delete"`
+	DailyRowsToFold         int64      `json:"daily_rows_to_fold"`
+	DailyRowsPreserved      int64      `json:"daily_rows_preserved"`
+	ArchiveSitesCount       int64      `json:"archive_sites_count"`
+	TelemetryToDelete       int64      `json:"telemetry_to_delete"`
+	VitalsToDelete          int64      `json:"vitals_to_delete"`
+}
+
+// RetentionGCReport 记录单次分层数据保留清理的各域执行数量，供结构化日志、管理接口与黄金测试断言。
+type RetentionGCReport struct {
+	Cutoff                  time.Time `json:"cutoff"`
+	EffectiveDetailCutoff   time.Time `json:"effective_detail_cutoff"`
+	UnprocessedWatermarkCap bool      `json:"unprocessed_watermark_cap"`
+	BackfilledDailyRows     int64     `json:"backfilled_daily_rows"`
+	EventsDeleted           int64     `json:"events_deleted"`
+	WatermarksDeleted       int64     `json:"watermarks_deleted"`
+	SessionSeqDeleted       int64     `json:"session_seq_deleted"`
+	DimRowsDeleted          int64     `json:"dim_rows_deleted"`
+	VisitRowsDeleted        int64     `json:"visit_rows_deleted"`
+	HourlyRowsDeleted       int64     `json:"hourly_rows_deleted"`
+	DailyRowsFolded         int64     `json:"daily_rows_folded"`
+	RollupsDeleted          int64     `json:"rollups_deleted"`
+	TelemetryRows           int64     `json:"telemetry_rows"`
+	VitalsRows              int64     `json:"vitals_rows"`
+	HasMore                 bool      `json:"has_more"`
+}
+
+// RetentionPurger 是 platform.settings 声明的数据保留期分层清理与 Dry-Run 预览跨域窄口（通则 §1.8）。
+// 实现由组合根按批次开启独立短事务执行，杜绝长事务锁表与未汇总误删。
 type RetentionPurger interface {
-	RunRetentionPurge(ctx context.Context, cutoff time.Time) (RetentionGCReport, error)
+	RunRetentionPurge(ctx context.Context, policy RetentionPolicy) (RetentionGCReport, error)
+	PreviewRetentionPurge(ctx context.Context, policy RetentionPolicy) (RetentionGCPreview, error)
 }
