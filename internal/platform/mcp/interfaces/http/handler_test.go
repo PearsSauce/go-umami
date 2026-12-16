@@ -121,6 +121,7 @@ func setupMCPTestServer(t *testing.T, enabled bool, rateLimit int) (*echo.Echo, 
 				Name:           "Blog\x00 Main",
 				Domain:         "blog.example.com",
 				ReportTimezone: "Asia/Shanghai",
+				ShareID:        "pub-share-secret",
 				CreatedAt:      now.AddDate(0, -6, 0),
 			},
 			{
@@ -215,11 +216,12 @@ func setupMCPTestServer(t *testing.T, enabled bool, rateLimit int) (*echo.Echo, 
 
 	verifier := stubVerifier{
 		principals: map[string]auth.Principal{
-			"umk_full":       {ID: userID, Role: "user", AuthKind: "apikey", Scopes: []string{"websites:read", "analytics:read"}},
-			"umk_ro_web":     {ID: userID, Role: "user", AuthKind: "apikey", Scopes: []string{"websites:read"}},
-			"umk_site1_only": {ID: userID, Role: "user", AuthKind: "apikey", Scopes: []string{"websites:read", "analytics:read"}, AllowedWebsiteIDs: []uuid.UUID{siteID}},
-			"umk_admin_ops":  {ID: userID, Role: "admin", AuthKind: "apikey", Scopes: []string{auth.ScopeAdminAnalyticsRead}},
-			"jwt_user":       {ID: userID, Role: "admin", AuthKind: "jwt"},
+			"umk_full":         {ID: userID, Role: "user", AuthKind: "apikey", Scopes: []string{"websites:read", "analytics:read"}},
+			"umk_ro_web":       {ID: userID, Role: "user", AuthKind: "apikey", Scopes: []string{"websites:read"}},
+			"umk_ro_analytics": {ID: userID, Role: "user", AuthKind: "apikey", Scopes: []string{"analytics:read"}},
+			"umk_site1_only":   {ID: userID, Role: "user", AuthKind: "apikey", Scopes: []string{"websites:read", "analytics:read"}, AllowedWebsiteIDs: []uuid.UUID{siteID}},
+			"umk_admin_ops":    {ID: userID, Role: "admin", AuthKind: "apikey", Scopes: []string{auth.ScopeAdminAnalyticsRead}},
+			"jwt_user":         {ID: userID, Role: "admin", AuthKind: "jwt"},
 		},
 	}
 
@@ -430,6 +432,29 @@ func TestMCPAuthAndProtocolLifecycle(t *testing.T) {
 	})
 	if admList.Code != http.StatusOK || !strings.Contains(admList.Body.String(), `"platform_all"`) || !strings.Contains(admList.Body.String(), "client.example.com") {
 		t.Fatalf("admin analytics key list_websites failed: %d %s", admList.Code, admList.Body.String())
+	}
+
+	// 12. 仅勾选 analytics:read 的 Key 也可拉取精简站点目录（不含 share_id）并执行多站对比与短链分析
+	anaList := doMCPRequest(e, http.MethodPost, "umk_ro_analytics", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      601,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "list_websites", "arguments": map[string]any{}},
+	})
+	if anaList.Code != http.StatusOK || strings.Contains(anaList.Body.String(), `"isError":true`) || !strings.Contains(anaList.Body.String(), "blog.example.com") {
+		t.Fatalf("analytics:read list_websites failed: %d %s", anaList.Code, anaList.Body.String())
+	}
+	if strings.Contains(anaList.Body.String(), "pub-share-secret") {
+		t.Fatalf("analytics:read-only key should not expose share_id config field: %s", anaList.Body.String())
+	}
+	anaCmp := doMCPRequest(e, http.MethodPost, "umk_ro_analytics", map[string]any{
+		"jsonrpc": "2.0",
+		"id":      602,
+		"method":  "tools/call",
+		"params":  map[string]any{"name": "compare_websites_summary", "arguments": map[string]any{"range": "7d"}},
+	})
+	if anaCmp.Code != http.StatusOK || strings.Contains(anaCmp.Body.String(), `"isError":true`) {
+		t.Fatalf("analytics:read compare_websites_summary failed: %d %s", anaCmp.Code, anaCmp.Body.String())
 	}
 }
 

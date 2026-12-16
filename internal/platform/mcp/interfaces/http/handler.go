@@ -155,7 +155,7 @@ func buildMCPServer(ops *mcpquery.OperationsService) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "list_websites",
 		Title:       "List Accessible Websites",
-		Description: "List websites accessible to the current API key with their IDs, domains, and authoritative report timezones. Call this first to map a site name or domain to a website_id. Requires websites:read scope.",
+		Description: "List websites accessible to the current API key with their IDs, domains, and authoritative report timezones. Call this first to map a site name or domain to a website_id. Requires analytics:read or websites:read scope.",
 		Annotations: readOnlyAnnotations("List Accessible Websites"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpquery.ListWebsitesInput) (*mcp.CallToolResult, mcpquery.ListWebsitesOutput, error) {
 		p, err := principalFromCtx(ctx)
@@ -173,7 +173,7 @@ func buildMCPServer(ops *mcpquery.OperationsService) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "compare_websites_summary",
 		Title:       "Compare Websites Summary",
-		Description: "Compare up to 20 accessible websites side by side over a period (default 7d) with precomputed KPIs (PV, exact UV, visits, bounce rate, avg duration), period-over-period growth percentages, and portfolio totals. Ideal for multi-site weekly reviews and spotting top risers or drops. Requires websites:read and analytics:read scopes.",
+		Description: "Compare up to 20 accessible websites side by side over a period (default 7d) with precomputed KPIs (PV, exact UV, visits, bounce rate, avg duration), period-over-period growth percentages, and portfolio totals. Ideal for multi-site weekly reviews and spotting top risers or drops. Requires analytics:read scope.",
 		Annotations: readOnlyAnnotations("Compare Websites Summary"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpquery.CompareWebsitesInput) (*mcp.CallToolResult, mcpquery.CompareWebsitesOutput, error) {
 		p, err := principalFromCtx(ctx)
@@ -263,7 +263,7 @@ func buildMCPServer(ops *mcpquery.OperationsService) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "get_campaign_links",
 		Title:       "Get Campaign Links & Pixels",
-		Description: "Inspect marketing short links (/q/:slug) and 1x1 tracking pixels (/p/:slug) ranked by hit count with hit share percentages, plus optional recent hit referrer/country/device breakdown for a specific link_id. Requires websites:read and analytics:read scopes.",
+		Description: "Inspect marketing short links (/q/:slug) and 1x1 tracking pixels (/p/:slug) ranked by hit count with hit share percentages, plus optional recent hit referrer/browser/device breakdown for a specific link_id. Requires analytics:read scope.",
 		Annotations: readOnlyAnnotations("Get Campaign Links & Pixels"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpquery.CampaignLinksInput) (*mcp.CallToolResult, mcpquery.CampaignLinksOutput, error) {
 		p, err := principalFromCtx(ctx)

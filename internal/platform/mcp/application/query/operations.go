@@ -71,6 +71,18 @@ func requireScopes(p auth.Principal, scopes ...string) error {
 	return nil
 }
 
+func requireAnyScope(p auth.Principal, scopes ...string) error {
+	for _, sc := range scopes {
+		if p.HasScope(sc) {
+			return nil
+		}
+		if (sc == "analytics:read" || sc == "websites:read") && p.CanAdminAnalyticsInspect() {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: requires one of scopes %v", mcpdomain.ErrInsufficientScope, scopes)
+}
+
 func resolveScopeMode(p auth.Principal) string {
 	if len(p.AllowedWebsiteIDs) > 0 {
 		if p.CanAdminAnalyticsInspect() {
@@ -163,7 +175,7 @@ type ListWebsitesOutput struct {
 }
 
 func (s *OperationsService) ListWebsites(ctx context.Context, p auth.Principal, in ListWebsitesInput) (ListWebsitesOutput, error) {
-	if err := requireScopes(p, "websites:read"); err != nil {
+	if err := requireAnyScope(p, "websites:read", "analytics:read"); err != nil {
 		return ListWebsitesOutput{}, err
 	}
 	limit := clampInt(in.Limit, defaultListLimit, 1, maxListLimit)
@@ -171,6 +183,7 @@ func (s *OperationsService) ListWebsites(ctx context.Context, p auth.Principal, 
 	if err != nil {
 		return ListWebsitesOutput{}, err
 	}
+	includeConfigMeta := p.HasScope("websites:read") || p.CanAdminAnalyticsInspect()
 	kw := strings.ToLower(strings.TrimSpace(in.Keyword))
 	items := make([]WebsiteSummaryOutput, 0, min(len(raw), limit))
 	for _, w := range raw {
@@ -180,12 +193,16 @@ func (s *OperationsService) ListWebsites(ctx context.Context, p auth.Principal, 
 		if kw != "" && !strings.Contains(strings.ToLower(w.Name), kw) && !strings.Contains(strings.ToLower(w.Domain), kw) {
 			continue
 		}
+		shareID := ""
+		if includeConfigMeta {
+			shareID = w.ShareID
+		}
 		items = append(items, WebsiteSummaryOutput{
 			ID:             w.ID.String(),
 			Name:           mcpdomain.SanitizeExternalText(w.Name, 120),
 			Domain:         mcpdomain.SanitizeExternalText(w.Domain, 160),
 			ReportTimezone: w.ReportTimezone,
-			ShareID:        w.ShareID,
+			ShareID:        shareID,
 			CreatedAt:      w.CreatedAt.UTC().Format(time.RFC3339),
 		})
 		if len(items) >= limit {
@@ -240,7 +257,7 @@ type CompareWebsitesOutput struct {
 }
 
 func (s *OperationsService) CompareWebsitesSummary(ctx context.Context, p auth.Principal, in CompareWebsitesInput) (CompareWebsitesOutput, error) {
-	if err := requireScopes(p, "websites:read", "analytics:read"); err != nil {
+	if err := requireScopes(p, "analytics:read"); err != nil {
 		return CompareWebsitesOutput{}, err
 	}
 	if strings.EqualFold(strings.TrimSpace(in.Range), "all") {
@@ -1127,7 +1144,7 @@ type CampaignLinksOutput struct {
 }
 
 func (s *OperationsService) GetCampaignLinks(ctx context.Context, p auth.Principal, in CampaignLinksInput) (CampaignLinksOutput, error) {
-	if err := requireScopes(p, "websites:read", "analytics:read"); err != nil {
+	if err := requireScopes(p, "analytics:read"); err != nil {
 		return CampaignLinksOutput{}, err
 	}
 	websiteID, err := parseAuthorizedWebsiteUUID(p, in.WebsiteID)

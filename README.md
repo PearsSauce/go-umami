@@ -183,7 +183,7 @@ Configure any remote-MCP compatible client (Claude, Cursor, Kettu, Dify, Cherry 
 }
 ```
 
-Included read-only operational capabilities (require `websites:read` and/or `analytics:read` API key scopes; keys can optionally be restricted to specific `website_ids`, and platform administrators may explicitly grant `admin:analytics:read` for cross-tenant read-only analytics inspection):
+Included read-only operational capabilities (granting `analytics:read` unlocks all 10 read-only operational tools including the minimal site directory; keys can optionally be restricted to specific `website_ids`, and platform administrators may explicitly grant `admin:analytics:read` for cross-tenant read-only analytics inspection):
 - **10 Operational Tools**: `list_websites`, `compare_websites_summary` (multi-site ranking with MoM/WoW growth), `get_operations_brief` (one-call KPIs + deltas + anomaly days + top breakdowns + annotations + experience snapshot), `get_dimension_breakdown`, `get_realtime_traffic`, `get_lifetime_totals`, `get_campaign_links` (short links & pixels), `get_event_data`, `analyze_conversion` (`goals` / `funnel` / `attribution` / `retention` / `journey`), and `get_experience_health` (errors & Core Web Vitals).
 - **3 Operational Prompts**: `ops_weekly_report`, `ops_anomaly_diagnosis`, and `ops_campaign_review`.
 

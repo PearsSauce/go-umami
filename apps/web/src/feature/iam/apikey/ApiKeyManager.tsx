@@ -491,9 +491,8 @@ export function ApiKeyManager({ token, userRole }: ApiKeyManagerProps) {
             </Chip>
           </div>
           <Card.Description>
-            通过统一无状态 Streamable HTTP 入口接入 Claude、Cursor、Kettu、Dify 等客户端，内置 10 个只读运营分析工具与 3 个复盘 Prompts（需勾选{" "}
-            <span className="font-mono text-foreground">analytics:read</span> 与{" "}
-            <span className="font-mono text-foreground">websites:read</span>；支持按需限定指定站点
+            通过统一无状态 Streamable HTTP 入口接入 Claude、Cursor、Kettu、Dify 等客户端，内置 10 个只读运营分析工具与 3 个复盘 Prompts（勾选{" "}
+            <span className="font-mono text-foreground">analytics:read</span> 即可解锁全部只读运营分析工具；支持按需限定指定站点
             {isAdmin && (
               <>
                 ，亦可显式勾选 <span className="font-mono text-foreground">admin:analytics:read</span> 执行全平台只读巡检

@@ -1,1 +1,0 @@
-import{_ as e,g as t,h as n}from"./elements-fNbKuZuX.js";import{La as r,Pa as i}from"./index-BvZA1HW3.js";var a=r(i(),1);function o(){!t.current&&n();let[r]=(0,a.useState)(e.current);return r}export{o as t};

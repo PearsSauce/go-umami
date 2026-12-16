@@ -183,7 +183,7 @@ Umami Go 内置基于官方 Go MCP SDK 的无状态 **Streamable HTTP MCP** 入�
 }
 ```
 
-内置只读运营分析能力（常规需 API 密钥勾选 `websites:read` 与 `analytics:read` 权限；支持创建密钥时可选限定指定 `website_ids`，平台管理员亦可显式勾选 `admin:analytics:read` 执行跨租户全平台只读巡检）：
+内置只读运营分析能力（勾选 `analytics:read` 即可解锁全部 10 个只读运营工具及精简站点目录；支持创建密钥时可选限定指定 `website_ids`，平台管理员亦可显式勾选 `admin:analytics:read` 执行跨租户全平台只读巡检）：
 - **10 个运营分析工具**：`list_websites`、`compare_websites_summary`（多站横向排行与环比增幅）、`get_operations_brief`（单站一键运营体检：环比 KPI、异常波动日、核心维度排行、时间线标注与体验健康度）、`get_dimension_breakdown`、`get_realtime_traffic`、`get_lifetime_totals`、`get_campaign_links`（短链与像素投放表现）、`get_event_data`、`analyze_conversion`（`goals` / `funnel` / `attribution` / `retention` / `journey`）、`get_experience_health`（前端报错与 Core Web Vitals）。
 - **3 个内置运营复盘 Prompts**：`ops_weekly_report`（周期运营复盘）、`ops_anomaly_diagnosis`（异常波动根因诊断）、`ops_campaign_review`（推广活动与渠道 ROI 复盘）。
 
