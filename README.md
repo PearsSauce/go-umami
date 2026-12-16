@@ -1,6 +1,6 @@
 # Umami Go
 
-**English** | [简体中文](./README.zh-CN.md) · [Repository](https://cnb.cool/nsuuu/go-umami) · [MIT License](./LICENSE)
+**English** | [简体中文](./README.zh-CN.md) · [GitHub](https://github.com/PearsSauce/go-umami) · [CNB](https://cnb.cool/nsuuu/go-umami) · [MIT License](./LICENSE)
 
 Umami Go is a self-hosted web analytics platform engineered as a full-featured reimplementation of Umami v3.5.1 using **Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB** on the backend and **Bun + Vite 8 + React 19 + HeroUI v3** on the frontend. Both the management SPA and the zero-dependency tracking script (`script.js`, gzip <= 2.2 KB) are embedded into a single Go binary, requiring zero Bun or Node.js runtime in production.
 
@@ -72,17 +72,30 @@ The backend enforces strict layered boundaries (`internal/<domain>/<seat>/{domai
 ### Option 1: Docker Compose (Recommended)
 
 ```bash
-git clone https://cnb.cool/nsuuu/go-umami.git
+git clone https://github.com/PearsSauce/go-umami.git
 cd go-umami
 cp .env.example .env
-# Edit .env to set POSTGRES_PASSWORD, INGEST_SALT, FIELD_ENCRYPTION_KEY, and BOOTSTRAP_ADMIN_PASSWORD
-docker compose up -d --build
+# Edit .env to replace the 5 required secrets and credentials
+docker compose up -d
+# Or build locally from source: docker compose up -d --build
 ```
 
 Services started by [docker-compose.yml](./docker-compose.yml):
 - `timescaledb`: PostgreSQL 18 with TimescaleDB extension initialized automatically
 - `redis`: Redis 7 LRU cache and distributed rate-limit store
-- `umami`: Multi-stage production container (Debian bookworm-slim, zero Bun/Node runtime) listening on `http://localhost:8080`
+- `umami`: Multi-arch (`linux/amd64`, `linux/arm64`) production image `ghcr.io/pearssauce/go-umami:latest` (Debian bookworm-slim, zero Bun/Node runtime) listening on `http://localhost:8080`
+
+If you already run PostgreSQL 18 externally, you can start the container directly with only the 5 required variables:
+
+```bash
+docker run -d --name go-umami -p 8080:8080 -v umami_data:/data \
+  -e DATABASE_URL="postgres://umami:password@pg-host:5432/umami?sslmode=disable" \
+  -e INGEST_SALT="replace-with-32byte-random-ingest-salt" \
+  -e FIELD_ENCRYPTION_KEY="replace-with-32byte-random-master-key" \
+  -e BOOTSTRAP_ADMIN_USERNAME="admin" \
+  -e BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
+  ghcr.io/pearssauce/go-umami:latest
+```
 
 Verify health:
 
@@ -149,28 +162,76 @@ Supported script attributes and client APIs:
 
 ## Configuration
 
-All deployment-time configuration is loaded from environment variables (see [.env.example](./.env.example) and [shared/infrastructure/config/config.go](./shared/infrastructure/config/config.go)). Dynamic platform policies (registration switch, per-site rate limit, data retention days) are managed in the **Settings** console and refreshed every 15 seconds without restart.
+Deployment-time configuration is loaded from environment variables (parsing logic in [shared/infrastructure/config/config.go](./shared/infrastructure/config/config.go)). Dynamic platform policies (registration switch, per-site rate limit, data retention days, site title/logo/footer) are managed in the **Settings** console and refreshed every 15 seconds without restart.
+
+### Required Environment Variables
+
+Minimal template: [.env.example](./.env.example). Only these variables are needed for production startup (when using [docker-compose.yml](./docker-compose.yml), `DATABASE_URL` is assembled automatically from `POSTGRES_PASSWORD`):
+
+| Variable | Required When | Description |
+| --- | --- | --- |
+| `DATABASE_URL` | Always (direct run / binary) | Primary PostgreSQL 18 / TimescaleDB connection string (auto-composed from `POSTGRES_PASSWORD` in Docker Compose) |
+| `INGEST_SALT` | Always in `prod` | High-entropy secret salt for privacy-preserving session hashing (default/placeholder values are rejected in `prod`) |
+| `FIELD_ENCRYPTION_KEY` | Always in `prod` | Master encryption key for TOTP secrets and external SSO credentials (>= 16 chars; placeholders are rejected in `prod`) |
+| `BOOTSTRAP_ADMIN_USERNAME` | First-time empty DB | Initial administrator username (idempotent; does not overwrite existing accounts) |
+| `BOOTSTRAP_ADMIN_PASSWORD` | First-time empty DB | Initial administrator password (safe to remove after the admin account is created) |
+
+### Optional Environment Variables
+
+Full copy-ready reference: [.env.optional.example](./.env.optional.example). All optional variables have safe defaults or stay disabled until configured; with Docker Compose, simply copy any needed line into `.env`.
+
+<details>
+<summary>Expand all optional environment variables by category</summary>
+
+#### 1. Runtime & Ports
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `LISTEN_ADDR` | `:8080` | HTTP server listen address |
-| `DATABASE_URL` | *(required)* | Primary PostgreSQL 18 / TimescaleDB connection string |
-| `DATABASE_REPLICA_URL` | *(empty)* | Optional PostgreSQL read-replica DSN for analytics queries |
-| `REDIS_URL` | *(empty)* | Optional Redis DSN (`redis://host:6379/0`); falls back to local memory if unset |
-| `REDIS_KEY_PREFIX` | `umami` | Redis key namespace prefix |
-| `INGEST_WAL_PATH` | `./data/lane1.wal` | Local ring WAL file path for Lane 1 event buffering |
-| `INGEST_SALT` | *(dev default)* | High-entropy secret salt for privacy-preserving session hashing |
-| `FIELD_ENCRYPTION_KEY` | *(dev default)* | Master encryption key for TOTP secrets and stored credentials |
-| `CORS_ALLOWED_ORIGINS` | *(empty)* | Comma-separated allowed CORS origins (leave empty for same-origin hosting) |
-| `IP_LOCATION_URL` | `https://v1.tqq.me/v1/ipLocation` | Optional IP geolocation lookup endpoint; set to `off` or `disabled` to disable |
-| `IP_LOCATION_TIMEOUT_MS` | `1200` | IP geolocation HTTP timeout in milliseconds (`100`..`10000`) |
+| `APP_ENV` | `prod` | Runtime mode: `prod` (enforces secret validation, disables demo seed) or `dev` |
+| `LISTEN_ADDR` | `:8080` | HTTP listen address for direct binary execution (`:8080` inside container) |
+| `INGEST_WAL_PATH` | `./data/lane1.wal` | Local ring WAL file path (`/data/lane1.wal` inside container) |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | Enable read-only `/api/websites/*` Umami ecosystem compatibility endpoints |
-| `BOOTSTRAP_ADMIN_USERNAME` | `admin` | Initial administrator username (idempotent; does not overwrite existing accounts) |
-| `BOOTSTRAP_ADMIN_PASSWORD` | *(none)* | Initial administrator password for first-time bootstrap |
-| `BOOTSTRAP_DEMO_SEED` | `false` | Seed demo websites and sample events on an empty database |
+| `UMAMI_PORT` | `8080` | Host port mapping used by Docker Compose |
+
+#### 2. Database Tuning & Read Replica
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `DATABASE_REPLICA_URL` | *(empty)* | Optional PostgreSQL read-replica DSN for analytics queries |
+| `POSTGRES_USER` / `POSTGRES_DB` / `POSTGRES_PORT` | `umami` / `umami` / `5432` | PostgreSQL container parameters used by Docker Compose |
+| `PG_SHARED_BUFFERS` / `PG_EFFECTIVE_CACHE_SIZE` | `1GB` / `3GB` | PostgreSQL memory tuning parameters used by Docker Compose |
+
+#### 3. Redis Shared Cache & Distributed Rate Limiting
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `REDIS_URL` | *(empty)* | Optional Redis/DragonflyDB DSN (`redis://host:6379/0`); falls back to local memory if unset |
+| `REDIS_KEY_PREFIX` | `umami` | Redis key namespace prefix |
+| `REDIS_PORT` / `REDIS_MAXMEMORY` | `6379` / `256mb` | Redis container parameters used by Docker Compose |
+
+#### 4. Reverse Proxy, CDN Real IP & CORS
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TRUSTED_PROXY_CIDRS` | Loopback + RFC1918 / Docker subnets | Trusted reverse proxy CIDRs; set to `none` when exposed directly to the public internet without a proxy |
+| `TRUSTED_CLIENT_IP_HEADER` | *(empty)* | Trusted CDN/WAF real-IP header name (e.g., `True-Client-IP` for Alibaba Cloud ESA, `CF-Connecting-IP` for Cloudflare) |
+| `CORS_ALLOWED_ORIGINS` | *(empty)* | Comma-separated allowed CORS origins for `/v1/*` console APIs (public `/api/send` already allows cross-origin collection) |
+
+#### 5. IP Geolocation
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `IP_LOCATION_URL` | `https://v1.tqq.me/v1/ipLocation` | Optional IP geolocation endpoint; set to `off` or `disabled` for fully offline operation |
+| `IP_LOCATION_TIMEOUT_MS` | `1200` | IP geolocation HTTP timeout in milliseconds (`100`..`10000`) |
+
+#### 6. OIDC / OAuth 2.0 Single Sign-On (Disabled by Default)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `BOOTSTRAP_ADMIN_EMAIL` | *(empty)* | Optional verified email bound to the bootstrapped admin for seamless first-time SSO claim |
 | `TQQ_SSO_ENABLED` | `false` | Enable OpenID Connect / OAuth 2.0 SSO (PKCE `S256` + Back-Channel Logout 1.0) |
 | `TQQ_SSO_DISPLAY_NAME` | `青桔通行证` | Display label shown on the login and account binding UI |
-| `TQQ_SSO_ISSUER` | `https://accounts.tqq.me` | OIDC Issuer base URL |
+| `TQQ_SSO_ISSUER` | `https://accounts.tqq.me` | OIDC Issuer base URL (compatible with any standard OIDC provider) |
 | `TQQ_SSO_CLIENT_ID` | *(empty)* | OIDC Client ID |
 | `TQQ_SSO_CLIENT_SECRET` | *(empty)* | Optional OIDC Client Secret (leave empty for public PKCE clients) |
 | `TQQ_SSO_REDIRECT_URI` | *(empty)* | Fixed OIDC callback URL matching the IdP whitelist |
@@ -179,6 +240,15 @@ All deployment-time configuration is loaded from environment variables (see [.en
 | `TQQ_SSO_AUTO_PROVISION` | `true` | Automatically create local user records on first SSO login |
 | `TQQ_SSO_ADMIN_EMAILS` | *(empty)* | Comma-separated verified emails granted administrator role |
 | `TQQ_SSO_ADMIN_SUBJECTS` | *(empty)* | Comma-separated OIDC `sub` values granted administrator role |
+
+#### 7. Local Development & Migration CLI Only
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `BOOTSTRAP_DEMO_SEED` | `false` | Seed demo websites and sample events (only effective when `APP_ENV=dev`; ignored in `prod`) |
+| `SOURCE_DATABASE_URL` / `SOURCE_SQL_FILE` / `TARGET_DATABASE_URL` | *(empty)* | Used exclusively by the `umami-migrate` CLI (ignored by `umami-server`) |
+
+</details>
 
 ---
 

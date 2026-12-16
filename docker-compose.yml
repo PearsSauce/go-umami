@@ -1,5 +1,6 @@
-# 生产单机自托管编排（PostgreSQL 18 + TimescaleDB 2.x + Go 单二进制 SPA 宿主）。
-# 常规启动：docker compose up -d --build
+# 生产单机自托管编排（PostgreSQL 18 + TimescaleDB 2.x + Redis 7 + Go 单二进制 SPA 宿主）。
+# 常规启动：cp .env.example .env && docker compose up -d
+# 本地构建：docker compose up -d --build
 # 离线迁移：docker compose --profile migrate run --rm migrate --source-dsn "$LEGACY_UMAMI_DSN" --target-dsn "$DATABASE_URL"
 
 services:
@@ -61,6 +62,7 @@ services:
       start_period: 5s
 
   umami:
+    image: ghcr.io/pearssauce/go-umami:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -70,35 +72,17 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+    # 可选环境变量（见 .env.optional.example）写入 .env 后自动注入容器，无需改动本文件。
+    env_file:
+      - path: .env
+        required: false
     environment:
-      APP_ENV: "${APP_ENV:-prod}"
-      LISTEN_ADDR: ":8080"
       DATABASE_URL: "postgres://${POSTGRES_USER:-umami}:${POSTGRES_PASSWORD:-umami_change_me}@timescaledb:5432/${POSTGRES_DB:-umami}?sslmode=disable"
-      DATABASE_REPLICA_URL: "${DATABASE_REPLICA_URL:-}"
       REDIS_URL: "${REDIS_URL:-redis://redis:6379/0}"
-      REDIS_KEY_PREFIX: "${REDIS_KEY_PREFIX:-umami}"
-      INGEST_WAL_PATH: "/data/lane1.wal"
       INGEST_SALT: "${INGEST_SALT:-replace-with-random-ingest-salt}"
       FIELD_ENCRYPTION_KEY: "${FIELD_ENCRYPTION_KEY:-replace-with-32byte-random-key}"
-      CORS_ALLOWED_ORIGINS: "${CORS_ALLOWED_ORIGINS:-}"
-      TRUSTED_PROXY_CIDRS: "${TRUSTED_PROXY_CIDRS:-}"
-      TRUSTED_CLIENT_IP_HEADER: "${TRUSTED_CLIENT_IP_HEADER:-}"
-      UMAMI_COMPAT_API_ENABLED: "${UMAMI_COMPAT_API_ENABLED:-true}"
       BOOTSTRAP_ADMIN_USERNAME: "${BOOTSTRAP_ADMIN_USERNAME:-admin}"
       BOOTSTRAP_ADMIN_PASSWORD: "${BOOTSTRAP_ADMIN_PASSWORD:-UmamiAdmin2026}"
-      BOOTSTRAP_ADMIN_EMAIL: "${BOOTSTRAP_ADMIN_EMAIL:-}"
-      BOOTSTRAP_DEMO_SEED: "${BOOTSTRAP_DEMO_SEED:-false}"
-      TQQ_SSO_ENABLED: "${TQQ_SSO_ENABLED:-false}"
-      TQQ_SSO_DISPLAY_NAME: "${TQQ_SSO_DISPLAY_NAME:-青桔通行证}"
-      TQQ_SSO_ISSUER: "${TQQ_SSO_ISSUER:-https://accounts.tqq.me}"
-      TQQ_SSO_CLIENT_ID: "${TQQ_SSO_CLIENT_ID:-}"
-      TQQ_SSO_CLIENT_SECRET: "${TQQ_SSO_CLIENT_SECRET:-}"
-      TQQ_SSO_REDIRECT_URI: "${TQQ_SSO_REDIRECT_URI:-}"
-      TQQ_SSO_SCOPES: "${TQQ_SSO_SCOPES:-openid profile email offline_access}"
-      TQQ_SSO_LOCAL_LOGIN_ENABLED: "${TQQ_SSO_LOCAL_LOGIN_ENABLED:-true}"
-      TQQ_SSO_AUTO_PROVISION: "${TQQ_SSO_AUTO_PROVISION:-true}"
-      TQQ_SSO_ADMIN_EMAILS: "${TQQ_SSO_ADMIN_EMAILS:-}"
-      TQQ_SSO_ADMIN_SUBJECTS: "${TQQ_SSO_ADMIN_SUBJECTS:-}"
     ports:
       - "${UMAMI_PORT:-8080}:8080"
     volumes:
@@ -111,6 +95,7 @@ services:
       start_period: 15s
 
   migrate:
+    image: ghcr.io/pearssauce/go-umami:latest
     build:
       context: .
       dockerfile: Dockerfile
@@ -118,9 +103,10 @@ services:
     depends_on:
       timescaledb:
         condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
     environment:
-      SOURCE_DATABASE_URL: "${SOURCE_DATABASE_URL:-}"
-      SOURCE_SQL_FILE: "${SOURCE_SQL_FILE:-}"
       TARGET_DATABASE_URL: "postgres://${POSTGRES_USER:-umami}:${POSTGRES_PASSWORD:-umami_change_me}@timescaledb:5432/${POSTGRES_DB:-umami}?sslmode=disable"
     volumes:
       - umami_data:/data

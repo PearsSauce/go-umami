@@ -1,6 +1,6 @@
 # Umami Go
 
-[English](./README.md) | **简体中文** · [代码仓库](https://cnb.cool/nsuuu/go-umami) · [MIT 许可](./LICENSE)
+[English](./README.md) | **简体中文** · [GitHub](https://github.com/PearsSauce/go-umami) · [CNB](https://cnb.cool/nsuuu/go-umami) · [MIT 许可](./LICENSE)
 
 Umami Go 是面向自托管场景构建的 Umami v3.5.1 全量复刻分析系统，后端采用 **Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB**，前端采用 **Bun + Vite 8 + React 19 + HeroUI v3**。管理控制台 SPA 与零依赖采集脚本（`script.js`，gzip <= 2.2 KB）均内嵌至单个 Go 可执行文件，生产环境零 Bun/Node.js 运行时依赖。
 
@@ -72,17 +72,30 @@ flowchart LR
 ### 方式一：Docker Compose（推荐）
 
 ```bash
-git clone https://cnb.cool/nsuuu/go-umami.git
+git clone https://github.com/PearsSauce/go-umami.git
 cd go-umami
 cp .env.example .env
-# 编辑 .env，替换 POSTGRES_PASSWORD、INGEST_SALT、FIELD_ENCRYPTION_KEY 与 BOOTSTRAP_ADMIN_PASSWORD
-docker compose up -d --build
+# 编辑 .env，替换 5 项必需密钥与初始口令即可
+docker compose up -d
+# 如需从本地源码构建：docker compose up -d --build
 ```
 
 [docker-compose.yml](./docker-compose.yml) 启动的服务包括：
 - `timescaledb`：内置 TimescaleDB 扩展初始化的 PostgreSQL 18 实例
 - `redis`：Redis 7 LRU 共享缓存与分布式限流存储
-- `umami`：多阶段构建的生产运行镜像（Debian bookworm-slim，零 Bun/Node 运行时），监听 `http://localhost:8080`
+- `umami`：双架构（`linux/amd64`、`linux/arm64`）生产镜像 `ghcr.io/pearssauce/go-umami:latest`（Debian bookworm-slim，零 Bun/Node 运行时），监听 `http://localhost:8080`
+
+若已有外部 PostgreSQL 18 实例，只需 5 个必需环境变量即可直接运行容器：
+
+```bash
+docker run -d --name go-umami -p 8080:8080 -v umami_data:/data \
+  -e DATABASE_URL="postgres://umami:password@pg-host:5432/umami?sslmode=disable" \
+  -e INGEST_SALT="replace-with-32byte-random-ingest-salt" \
+  -e FIELD_ENCRYPTION_KEY="replace-with-32byte-random-master-key" \
+  -e BOOTSTRAP_ADMIN_USERNAME="admin" \
+  -e BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
+  ghcr.io/pearssauce/go-umami:latest
+```
 
 健康检查：
 
@@ -149,28 +162,76 @@ BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
 
 ## 环境变量配置
 
-部署期配置通过环境变量加载（完整模板见 [.env.example](./.env.example)，加载逻辑见 [shared/infrastructure/config/config.go](./shared/infrastructure/config/config.go)）。运营期动态策略（注册开关、单站点每分钟采集限流、默认数据保留天数）可在控制台 **系统设置** 中实时修改，15 秒内免重启生效。
+部署期配置通过环境变量加载（解析逻辑见 [shared/infrastructure/config/config.go](./shared/infrastructure/config/config.go)）。运营期动态策略（注册开关、单站点每分钟采集限流、默认数据保留天数、站点名称/Logo/底部文案）可在控制台 **系统设置** 中实时修改，15 秒内免重启生效。
+
+### 必需环境变量
+
+精简模板见 [.env.example](./.env.example)。生产启动仅需以下变量（使用 [docker-compose.yml](./docker-compose.yml) 时，`DATABASE_URL` 会由 `POSTGRES_PASSWORD` 自动拼装）：
+
+| 变量名 | 何时必需 | 说明 |
+| --- | --- | --- |
+| `DATABASE_URL` | 始终必填（直跑镜像/二进制） | 主库 PostgreSQL 18 / TimescaleDB 连接串（Compose 模式下由 `POSTGRES_PASSWORD` 自动生成） |
+| `INGEST_SALT` | `prod` 模式必填 | 隐私会话散列高熵盐值（生产模式拒绝默认值与占位符） |
+| `FIELD_ENCRYPTION_KEY` | `prod` 模式必填 | TOTP 密钥与外部 SSO 凭据加密主密钥（至少 16 位；生产模式拒绝默认值与占位符） |
+| `BOOTSTRAP_ADMIN_USERNAME` | 空库首次启动 | 首任管理员用户名（幂等初始化，不覆盖已有账号） |
+| `BOOTSTRAP_ADMIN_PASSWORD` | 空库首次启动 | 首任管理员初始口令（管理员创建完成后可移除） |
+
+### 可选环境变量（按需启用）
+
+完整可复制清单见 [.env.optional.example](./.env.optional.example)。以下变量均有安全默认值或默认关闭；使用 Docker Compose 时，按需复制对应行到 `.env` 即可自动注入生效。
+
+<details>
+<summary>展开查看全部可选环境变量（按场景分类）</summary>
+
+#### 1. 基础运行与端口
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
-| `LISTEN_ADDR` | `:8080` | HTTP 服务监听地址 |
-| `DATABASE_URL` | *（必填）* | 主库 PostgreSQL 18 / TimescaleDB 连接串 |
-| `DATABASE_REPLICA_URL` | *（空）* | 可选 PostgreSQL 只读副本连接串，用于分流分析读查询 |
-| `REDIS_URL` | *（空）* | 可选 Redis 连接串（`redis://host:6379/0`），留空自动回落本地内存模式 |
-| `REDIS_KEY_PREFIX` | `umami` | Redis 键名前缀 |
-| `INGEST_WAL_PATH` | `./data/lane1.wal` | 泳道 1 事件缓冲本地环形 WAL 文件路径 |
-| `INGEST_SALT` | *（开发默认值）* | 隐私会话散列高熵盐值，生产环境必须替换 |
-| `FIELD_ENCRYPTION_KEY` | *（开发默认值）* | TOTP 密钥与凭据字段加密主密钥，生产环境必须替换 |
-| `CORS_ALLOWED_ORIGINS` | *（空）* | 逗号分隔的跨域允许源（同域单二进制托管时可留空） |
-| `IP_LOCATION_URL` | `https://v1.tqq.me/v1/ipLocation` | 可选 IP 归属地查询接口；设为 `off` 或 `disabled` 可关闭 |
-| `IP_LOCATION_TIMEOUT_MS` | `1200` | IP 归属地 HTTP 查询超时时间（毫秒，`100`..`10000`） |
+| `APP_ENV` | `prod` | 运行模式：`prod`（强校验密钥并禁用演示种子）或 `dev`（本地联调） |
+| `LISTEN_ADDR` | `:8080` | 宿主机直跑二进制时的监听地址（容器内固定 `:8080`） |
+| `INGEST_WAL_PATH` | `./data/lane1.wal` | 泳道 1 事件缓冲本地环形 WAL 文件路径（容器内默认 `/data/lane1.wal`） |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | 是否开启只读 `/api/websites/*` Umami 生态兼容接口 |
-| `BOOTSTRAP_ADMIN_USERNAME` | `admin` | 首任管理员用户名（幂等初始化，不覆盖已有账号） |
-| `BOOTSTRAP_ADMIN_PASSWORD` | *（无）* | 首任管理员初始口令 |
-| `BOOTSTRAP_DEMO_SEED` | `false` | 空库初始化时是否写入演示站点与样本事件 |
+| `UMAMI_PORT` | `8080` | Docker Compose 宿主机端口映射 |
+
+#### 2. 数据库调优与只读副本
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `DATABASE_REPLICA_URL` | *（空）* | 可选 PostgreSQL 只读副本连接串，用于分流分析读查询 |
+| `POSTGRES_USER` / `POSTGRES_DB` / `POSTGRES_PORT` | `umami` / `umami` / `5432` | Docker Compose 中 PostgreSQL 容器参数 |
+| `PG_SHARED_BUFFERS` / `PG_EFFECTIVE_CACHE_SIZE` | `1GB` / `3GB` | Docker Compose 中 PostgreSQL 内存调优参数 |
+
+#### 3. Redis 共享缓存与分布式限流
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `REDIS_URL` | *（空）* | 可选 Redis/DragonflyDB 连接串（`redis://host:6379/0`），留空自动回落本地内存模式 |
+| `REDIS_KEY_PREFIX` | `umami` | Redis 键名前缀 |
+| `REDIS_PORT` / `REDIS_MAXMEMORY` | `6379` / `256mb` | Docker Compose 中 Redis 容器参数 |
+
+#### 4. 反向代理、CDN 真实 IP 与跨域
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `TRUSTED_PROXY_CIDRS` | 环回 + RFC1918 / Docker 网段 | 可信代理网段；公网直连无反代部署请设为 `none` |
+| `TRUSTED_CLIENT_IP_HEADER` | *（空）* | 可信 CDN/WAF 透传真实客户端 IP 请求头（如阿里云 ESA 填 `True-Client-IP`，Cloudflare 填 `CF-Connecting-IP`） |
+| `CORS_ALLOWED_ORIGINS` | *（空）* | 管理端 `/v1/*` 逗号分隔跨域允许源（公开采集 `/api/send` 已默认允许跨站） |
+
+#### 5. IP 地理归属地
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `IP_LOCATION_URL` | `https://v1.tqq.me/v1/ipLocation` | 可选 IP 归属地查询接口；设为 `off` 或 `disabled` 可完全关闭外联 |
+| `IP_LOCATION_TIMEOUT_MS` | `1200` | IP 归属地 HTTP 查询超时时间（毫秒，`100`..`10000`） |
+
+#### 6. OIDC / OAuth 2.0 单点登录（默认关闭）
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `BOOTSTRAP_ADMIN_EMAIL` | *（空）* | 可选首任管理员已验证邮箱，便于首次 SSO 登录按邮箱自动认领本地管理员账号 |
 | `TQQ_SSO_ENABLED` | `false` | 是否启用 OpenID Connect / OAuth 2.0 单点登录（PKCE `S256` + Back-Channel Logout 1.0） |
 | `TQQ_SSO_DISPLAY_NAME` | `青桔通行证` | 登录页与账号绑定界面展示的 SSO 名称 |
-| `TQQ_SSO_ISSUER` | `https://accounts.tqq.me` | OIDC Issuer 基础地址 |
+| `TQQ_SSO_ISSUER` | `https://accounts.tqq.me` | OIDC Issuer 基础地址（兼容任意标准 OIDC 提供方） |
 | `TQQ_SSO_CLIENT_ID` | *（空）* | OIDC Client ID |
 | `TQQ_SSO_CLIENT_SECRET` | *（空）* | 可选 OIDC Client Secret（公开 PKCE 客户端留空即可） |
 | `TQQ_SSO_REDIRECT_URI` | *（空）* | 固定 OIDC 回调地址，须与上游白名单完全一致 |
@@ -179,6 +240,15 @@ BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
 | `TQQ_SSO_AUTO_PROVISION` | `true` | 首次通过 SSO 登录时是否自动创建本地账号 |
 | `TQQ_SSO_ADMIN_EMAILS` | *（空）* | 逗号分隔的已验证邮箱清单，匹配时授予管理员权限 |
 | `TQQ_SSO_ADMIN_SUBJECTS` | *（空）* | 逗号分隔的 OIDC `sub` 清单，匹配时授予管理员权限 |
+
+#### 7. 仅本地开发与离线迁移使用
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `BOOTSTRAP_DEMO_SEED` | `false` | 空库初始化时写入演示站点与样本事件（仅 `APP_ENV=dev` 生效，`prod` 模式下忽略） |
+| `SOURCE_DATABASE_URL` / `SOURCE_SQL_FILE` / `TARGET_DATABASE_URL` | *（空）* | 仅 `umami-migrate` 迁移 CLI 读取，主服务不读取 |
+
+</details>
 
 ---
 
