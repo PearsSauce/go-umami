@@ -15,21 +15,22 @@ import (
 
 const createAPIKey = `-- name: CreateAPIKey :exec
 INSERT INTO iam_api_keys (
-    id, user_id, name, key_prefix, key_hash, scopes, expires_at, created_at
+    id, user_id, name, key_prefix, key_hash, scopes, expires_at, created_at, website_ids
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
 `
 
 type CreateAPIKeyParams struct {
-	ID        uuid.UUID          `json:"id"`
-	UserID    uuid.UUID          `json:"user_id"`
-	Name      string             `json:"name"`
-	KeyPrefix string             `json:"key_prefix"`
-	KeyHash   string             `json:"key_hash"`
-	Scopes    []string           `json:"scopes"`
-	ExpiresAt pgtype.Timestamptz `json:"expires_at"`
-	CreatedAt time.Time          `json:"created_at"`
+	ID         uuid.UUID          `json:"id"`
+	UserID     uuid.UUID          `json:"user_id"`
+	Name       string             `json:"name"`
+	KeyPrefix  string             `json:"key_prefix"`
+	KeyHash    string             `json:"key_hash"`
+	Scopes     []string           `json:"scopes"`
+	ExpiresAt  pgtype.Timestamptz `json:"expires_at"`
+	CreatedAt  time.Time          `json:"created_at"`
+	WebsiteIds []uuid.UUID        `json:"website_ids"`
 }
 
 func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) error {
@@ -42,13 +43,14 @@ func (q *Queries) CreateAPIKey(ctx context.Context, arg CreateAPIKeyParams) erro
 		arg.Scopes,
 		arg.ExpiresAt,
 		arg.CreatedAt,
+		arg.WebsiteIds,
 	)
 	return err
 }
 
 const getActiveAPIKeyByHash = `-- name: GetActiveAPIKeyByHash :one
 SELECT
-    id, user_id, name, key_prefix, key_hash, scopes, expires_at, revoked_at, created_at
+    id, user_id, name, key_prefix, key_hash, scopes, expires_at, revoked_at, created_at, website_ids
 FROM iam_api_keys
 WHERE key_hash = $1
   AND revoked_at IS NULL
@@ -73,13 +75,14 @@ func (q *Queries) GetActiveAPIKeyByHash(ctx context.Context, arg GetActiveAPIKey
 		&i.ExpiresAt,
 		&i.RevokedAt,
 		&i.CreatedAt,
+		&i.WebsiteIds,
 	)
 	return i, err
 }
 
 const listAPIKeysByUser = `-- name: ListAPIKeysByUser :many
 SELECT
-    id, user_id, name, key_prefix, key_hash, scopes, expires_at, revoked_at, created_at
+    id, user_id, name, key_prefix, key_hash, scopes, expires_at, revoked_at, created_at, website_ids
 FROM iam_api_keys
 WHERE user_id = $1
 ORDER BY created_at DESC
@@ -104,6 +107,7 @@ func (q *Queries) ListAPIKeysByUser(ctx context.Context, userID uuid.UUID) ([]Ia
 			&i.ExpiresAt,
 			&i.RevokedAt,
 			&i.CreatedAt,
+			&i.WebsiteIds,
 		); err != nil {
 			return nil, err
 		}

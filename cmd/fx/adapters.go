@@ -2,7 +2,9 @@ package fxapp
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -12,8 +14,11 @@ import (
 	"github.com/labstack/echo/v5"
 	"go.uber.org/fx"
 
+	expquery "umami-go/internal/analytics/experience/application/query"
 	expdomain "umami-go/internal/analytics/experience/domain"
+	overviewquery "umami-go/internal/analytics/overview/application/query"
 	overviewdomain "umami-go/internal/analytics/overview/domain"
+	reportquery "umami-go/internal/analytics/report/application/query"
 	reportdomain "umami-go/internal/analytics/report/domain"
 	rollupdomain "umami-go/internal/analytics/rollup/domain"
 	apikeyquery "umami-go/internal/iam/apikey/application/query"
@@ -26,13 +31,18 @@ import (
 	eventdomain "umami-go/internal/ingest/event/domain"
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
+	mcpdomain "umami-go/internal/platform/mcp/domain"
 	settingscmd "umami-go/internal/platform/settings/application/command"
 	settingsdomain "umami-go/internal/platform/settings/domain"
 	webembeddomain "umami-go/internal/platform/webembed/domain"
 	boarddomain "umami-go/internal/workspace/board/domain"
+	linkquery "umami-go/internal/workspace/link/application/query"
 	linkdomain "umami-go/internal/workspace/link/domain"
+	segmentquery "umami-go/internal/workspace/segment/application/query"
 	segmentdomain "umami-go/internal/workspace/segment/domain"
+	websitequery "umami-go/internal/workspace/website/application/query"
 	websitedomain "umami-go/internal/workspace/website/domain"
+	"umami-go/shared/common/clientinfo"
 	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
@@ -91,12 +101,13 @@ func (a *tokenVerifierAdapter) Verify(ctx context.Context, rawToken string, now 
 			return auth.Principal{}, err
 		}
 		return auth.Principal{
-			ID:        verified.UserID,
-			SessionNo: "apikey:" + verified.KeyID.String(),
-			ClientID:  "apikey",
-			Role:      verified.Role,
-			AuthKind:  "apikey",
-			Scopes:    verified.Scopes,
+			ID:                verified.UserID,
+			SessionNo:         "apikey:" + verified.KeyID.String(),
+			ClientID:          "apikey",
+			Role:              verified.Role,
+			AuthKind:          "apikey",
+			Scopes:            verified.Scopes,
+			AllowedWebsiteIDs: verified.WebsiteIDs,
 		}, nil
 	}
 	claims, err := a.verifier.VerifyActiveToken(ctx, rawToken, now)
@@ -364,6 +375,9 @@ func NewWebsiteAccessAdapter(sites websitedomain.Repository, teams teamdomain.Re
 }
 
 func (a *websiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (overviewdomain.WebsiteScope, error) {
+	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
+		return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
+	}
 	site, err := a.sites.FindByID(ctx, websiteID)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
@@ -382,7 +396,7 @@ func (a *websiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID
 				allowed = true
 			}
 		}
-		if !allowed && !auth.IsAdminInspect(ctx, principalID) {
+		if !allowed && !auth.IsAdminReadInspect(ctx, principalID) {
 			return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
 		}
 	}
@@ -693,6 +707,9 @@ func NewReportWebsiteAccessAdapter(sites websitedomain.Repository, teams teamdom
 }
 
 func (a *reportWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (reportdomain.WebsiteScope, error) {
+	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
+		return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
+	}
 	site, err := a.sites.FindByID(ctx, websiteID)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
@@ -711,7 +728,7 @@ func (a *reportWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, princ
 				allowed = true
 			}
 		}
-		if !allowed && !auth.IsAdminInspect(ctx, principalID) {
+		if !allowed && !auth.IsAdminReadInspect(ctx, principalID) {
 			return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
 		}
 	}
@@ -755,6 +772,9 @@ func NewSegmentWebsitePermissionAdapter(sites websitedomain.Repository, teams te
 }
 
 func (a *segmentWebsitePermissionAdapter) CheckWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (segmentdomain.AccessLevel, error) {
+	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
+		return segmentdomain.AccessNone, nil
+	}
 	site, err := a.sites.FindByID(ctx, websiteID)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
@@ -779,7 +799,7 @@ func (a *segmentWebsitePermissionAdapter) CheckWebsiteAccess(ctx context.Context
 			}
 		}
 	}
-	if auth.IsAdminInspect(ctx, principalID) {
+	if auth.IsAdminReadInspect(ctx, principalID) {
 		return segmentdomain.AccessRead, nil
 	}
 	return segmentdomain.AccessNone, nil
@@ -796,6 +816,9 @@ func NewLinkWebsitePermissionAdapter(sites websitedomain.Repository, teams teamd
 }
 
 func (a *linkWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (linkdomain.AccessLevel, error) {
+	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
+		return linkdomain.AccessNone, nil
+	}
 	site, err := a.sites.FindByID(ctx, websiteID)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
@@ -820,7 +843,7 @@ func (a *linkWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context,
 			}
 		}
 	}
-	if auth.IsAdminInspect(ctx, principalID) {
+	if auth.IsAdminReadInspect(ctx, principalID) {
 		return linkdomain.AccessRead, nil
 	}
 	return linkdomain.AccessNone, nil
@@ -837,6 +860,9 @@ func NewBoardWebsitePermissionAdapter(sites websitedomain.Repository, teams team
 }
 
 func (a *boardWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (boarddomain.AccessLevel, error) {
+	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
+		return boarddomain.AccessNone, nil
+	}
 	site, err := a.sites.FindByID(ctx, websiteID)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
@@ -912,6 +938,9 @@ func (a *experienceWebsiteAccessAdapter) AuthorizeWebsiteWrite(ctx context.Conte
 }
 
 func (a *experienceWebsiteAccessAdapter) authorize(ctx context.Context, principalID, websiteID uuid.UUID, requireWrite bool) (expdomain.WebsiteScope, error) {
+	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
+		return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
+	}
 	site, err := a.sites.FindByID(ctx, websiteID)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
@@ -934,8 +963,8 @@ func (a *experienceWebsiteAccessAdapter) authorize(ctx context.Context, principa
 				}
 			}
 		}
-		// 边界 2A：非成员平台管理员对他人站点错误监控与性能指标仅放行只读巡检，不代改错误状态。
-		if !allowed && (requireWrite || !auth.IsAdminInspect(ctx, principalID)) {
+		// 边界 2A：非成员平台管理员及显式授权 admin:analytics:read 的管理员只读密钥对他人站点仅放行只读巡检，不代改错误状态。
+		if !allowed && (requireWrite || !auth.IsAdminReadInspect(ctx, principalID)) {
 			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
 		}
 	}
@@ -1814,20 +1843,29 @@ func (a *overviewVisibleWebsitesAdapter) ListVisibleWebsites(
 ) ([]overviewdomain.VisibleWebsiteSummary, error) {
 	var out []overviewdomain.VisibleWebsiteSummary
 	err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		teams, err := a.teams.ListTeamsByUser(txCtx, userID)
-		if err != nil {
-			return err
+		var rows []websitedomain.Website
+		var err error
+		if auth.IsAdminAnalyticsKey(ctx, userID) {
+			rows, err = a.sites.ListAll(txCtx, limit, offset)
+		} else {
+			teams, tErr := a.teams.ListTeamsByUser(txCtx, userID)
+			if tErr != nil {
+				return tErr
+			}
+			teamIDs := make([]uuid.UUID, 0, len(teams))
+			for _, t := range teams {
+				teamIDs = append(teamIDs, t.ID)
+			}
+			rows, err = a.sites.ListVisible(txCtx, userID, teamIDs, limit, offset)
 		}
-		teamIDs := make([]uuid.UUID, 0, len(teams))
-		for _, t := range teams {
-			teamIDs = append(teamIDs, t.ID)
-		}
-		rows, err := a.sites.ListVisible(txCtx, userID, teamIDs, limit, offset)
 		if err != nil {
 			return err
 		}
 		out = make([]overviewdomain.VisibleWebsiteSummary, 0, len(rows))
 		for _, s := range rows {
+			if !auth.IsWebsiteAllowed(ctx, userID, s.ID) {
+				continue
+			}
 			out = append(out, overviewdomain.VisibleWebsiteSummary{
 				ID:             s.ID,
 				Name:           s.Name,
@@ -1844,4 +1882,532 @@ func (a *overviewVisibleWebsitesAdapter) ListVisibleWebsites(
 		return nil, err
 	}
 	return out, nil
+}
+
+type mcpAnalyticsReaderAdapter struct {
+	listWebsites   *websitequery.ListWebsites
+	getOverview    *overviewquery.GetOverview
+	getActive      *overviewquery.GetActive
+	getLifetime    *overviewquery.GetLifetime
+	getMetrics     *overviewquery.GetMetrics
+	listEvents     *overviewquery.ListEvents
+	getEventData   *overviewquery.GetEventData
+	listSegments   *segmentquery.ListSegments
+	listLinks      *linkquery.ListLinks
+	getExperience  *expquery.GetExperience
+	runGoals       *reportquery.RunGoals
+	runFunnel      *reportquery.RunFunnel
+	runAttribution *reportquery.RunAttribution
+	runRetention   *reportquery.RunRetention
+	runJourney     *reportquery.RunJourney
+}
+
+// NewMCPAnalyticsReaderAdapter 将工作区与分析域只读用例统一绑定至 platform.mcp 消费方窄口（通则 §1.8）。
+func NewMCPAnalyticsReaderAdapter(
+	listWebsites *websitequery.ListWebsites,
+	getOverview *overviewquery.GetOverview,
+	getActive *overviewquery.GetActive,
+	getLifetime *overviewquery.GetLifetime,
+	getMetrics *overviewquery.GetMetrics,
+	listEvents *overviewquery.ListEvents,
+	getEventData *overviewquery.GetEventData,
+	listSegments *segmentquery.ListSegments,
+	listLinks *linkquery.ListLinks,
+	getExperience *expquery.GetExperience,
+	runGoals *reportquery.RunGoals,
+	runFunnel *reportquery.RunFunnel,
+	runAttribution *reportquery.RunAttribution,
+	runRetention *reportquery.RunRetention,
+	runJourney *reportquery.RunJourney,
+) mcpdomain.AnalyticsReader {
+	return &mcpAnalyticsReaderAdapter{
+		listWebsites:   listWebsites,
+		getOverview:    getOverview,
+		getActive:      getActive,
+		getLifetime:    getLifetime,
+		getMetrics:     getMetrics,
+		listEvents:     listEvents,
+		getEventData:   getEventData,
+		listSegments:   listSegments,
+		listLinks:      listLinks,
+		getExperience:  getExperience,
+		runGoals:       runGoals,
+		runFunnel:      runFunnel,
+		runAttribution: runAttribution,
+		runRetention:   runRetention,
+		runJourney:     runJourney,
+	}
+}
+
+func mapMCPError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, overviewdomain.ErrWebsiteNotFound),
+		errors.Is(err, reportdomain.ErrWebsiteNotFound),
+		errors.Is(err, expdomain.ErrWebsiteNotFound),
+		errors.Is(err, linkdomain.ErrLinkNotFound),
+		errors.Is(err, websitedomain.ErrWebsiteNotFound):
+		return mcpdomain.ErrWebsiteNotFound
+	case errors.Is(err, overviewdomain.ErrWebsiteForbidden),
+		errors.Is(err, reportdomain.ErrWebsiteForbidden),
+		errors.Is(err, expdomain.ErrWebsiteForbidden),
+		errors.Is(err, linkdomain.ErrWebsiteForbidden),
+		errors.Is(err, segmentdomain.ErrWebsiteForbidden),
+		errors.Is(err, websitedomain.ErrWebsiteForbidden):
+		return mcpdomain.ErrWebsiteForbidden
+	case errors.Is(err, overviewdomain.ErrUnsupportedFilter),
+		errors.Is(err, overviewdomain.ErrInvalidTimeRange),
+		errors.Is(err, overviewdomain.ErrInvalidTimezone),
+		errors.Is(err, reportdomain.ErrInvalidTimeRange),
+		errors.Is(err, reportdomain.ErrInvalidTimezone),
+		errors.Is(err, reportdomain.ErrInvalidReportArg),
+		errors.Is(err, expdomain.ErrInvalidIssueStatus),
+		errors.Is(err, linkdomain.ErrInvalidKind):
+		return fmt.Errorf("%w: %w", mcpdomain.ErrInvalidArgument, err)
+	default:
+		return err
+	}
+}
+
+func toOverviewFilters(in []mcpdomain.FilterClause) []overviewdomain.FilterClause {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]overviewdomain.FilterClause, 0, len(in))
+	for _, f := range in {
+		out = append(out, overviewdomain.FilterClause{
+			Column: f.Column,
+			Op:     overviewdomain.OpEq,
+			Value:  f.Value,
+		})
+	}
+	return out
+}
+
+func (a *mcpAnalyticsReaderAdapter) ListVisibleWebsites(ctx context.Context, principalID uuid.UUID, limit, offset int32) ([]mcpdomain.WebsiteInfo, error) {
+	var sites []websitedomain.Website
+	if auth.IsAdminAnalyticsKey(ctx, principalID) {
+		res, err := a.listWebsites.HandleAdminAll(ctx, 500, offset)
+		if err != nil {
+			return nil, mapMCPError(err)
+		}
+		sites = res.Items
+	} else {
+		rows, err := a.listWebsites.Handle(ctx, websitequery.ListWebsitesInput{
+			UserID: principalID,
+			Limit:  limit,
+			Offset: offset,
+		})
+		if err != nil {
+			return nil, mapMCPError(err)
+		}
+		sites = rows
+	}
+	out := make([]mcpdomain.WebsiteInfo, 0, len(sites))
+	for _, s := range sites {
+		if !auth.IsWebsiteAllowed(ctx, principalID, s.ID) {
+			continue
+		}
+		out = append(out, mcpdomain.WebsiteInfo{
+			ID:             s.ID,
+			Name:           s.Name,
+			Domain:         s.Domain,
+			ReportTimezone: s.ReportTimezone,
+			ShareID:        s.ShareID,
+			ResetAt:        s.ResetAt,
+			CreatedAt:      s.CreatedAt,
+		})
+		if limit > 0 && int32(len(out)) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) GetOverview(ctx context.Context, params mcpdomain.OverviewQueryParams) (mcpdomain.OverviewSnapshot, error) {
+	res, err := a.getOverview.Handle(ctx, overviewquery.GetOverviewInput{
+		PrincipalID:       params.PrincipalID,
+		WebsiteID:         params.WebsiteID,
+		ViewerTimezone:    params.ViewerTimezone,
+		Start:             params.Start,
+		End:               params.End,
+		AllTime:           params.AllTime,
+		Filters:           toOverviewFilters(params.Filters),
+		IncludeVisitStats: params.IncludeVisitStats,
+	})
+	if err != nil {
+		return mcpdomain.OverviewSnapshot{}, mapMCPError(err)
+	}
+	series := make([]mcpdomain.TimeSeriesPoint, 0, len(res.Series))
+	for _, pt := range res.Series {
+		series = append(series, mcpdomain.TimeSeriesPoint{
+			Date:      pt.Date,
+			Pageviews: pt.Pageviews,
+			Visitors:  pt.Visitors,
+		})
+	}
+	return mcpdomain.OverviewSnapshot{
+		Stats: mcpdomain.OverviewStats{
+			WebsiteID:            res.Stats.WebsiteID,
+			Timezone:             res.Stats.Timezone,
+			RouteUsed:            string(res.Stats.RouteUsed),
+			Pageviews:            res.Stats.Pageviews,
+			Events:               res.Stats.Events,
+			Visitors:             res.Stats.Visitors,
+			Visits:               res.Stats.Visits,
+			Bounces:              res.Stats.Bounces,
+			TotalDurationSec:     res.Stats.TotalDurationSec,
+			DetailCoverage:       res.Stats.DetailCoverage,
+			SummarySince:         res.Stats.SummarySince,
+			DetailAvailableSince: res.Stats.DetailAvailableSince,
+			ArchivedBefore:       res.Stats.ArchivedBefore,
+			TimezoneFallback:     res.Stats.TimezoneFallback,
+		},
+		Granularity: res.Granularity,
+		Series:      series,
+	}, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) GetActiveVisitors(ctx context.Context, principalID, websiteID uuid.UUID, now time.Time) (uint64, int, error) {
+	res, err := a.getActive.Handle(ctx, principalID, websiteID, now)
+	if err != nil {
+		return 0, 0, mapMCPError(err)
+	}
+	return res.Visitors, res.WindowMinutes, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) GetLifetime(ctx context.Context, principalID, websiteID uuid.UUID) (mcpdomain.LifetimeSnapshot, error) {
+	res, err := a.getLifetime.Handle(ctx, principalID, websiteID)
+	if err != nil {
+		return mcpdomain.LifetimeSnapshot{}, mapMCPError(err)
+	}
+	return mcpdomain.LifetimeSnapshot{
+		WebsiteID:            res.WebsiteID,
+		Timezone:             res.Timezone,
+		FirstDay:             res.FirstDay,
+		ArchivedBefore:       res.ArchivedBefore,
+		DetailAvailableSince: res.DetailAvailableSince,
+		HasArchivedHistory:   res.HasArchivedHistory,
+		Pageviews:            res.Pageviews,
+		Events:               res.Events,
+		Visitors:             res.Visitors,
+		Visits:               res.Visits,
+		Bounces:              res.Bounces,
+		TotalDurationSec:     res.TotalDurationSec,
+	}, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) GetMetrics(ctx context.Context, params mcpdomain.MetricsQueryParams) ([]mcpdomain.MetricRow, error) {
+	rows, err := a.getMetrics.Handle(ctx, overviewquery.GetMetricsInput{
+		PrincipalID: params.PrincipalID,
+		WebsiteID:   params.WebsiteID,
+		Dimension:   params.Dimension,
+		Start:       params.Start,
+		End:         params.End,
+		Filters:     toOverviewFilters(params.Filters),
+		Limit:       params.Limit,
+	})
+	if err != nil {
+		return nil, mapMCPError(err)
+	}
+	out := make([]mcpdomain.MetricRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, mcpdomain.MetricRow{
+			Value:     r.Value,
+			Pageviews: r.Pageviews,
+			Visitors:  r.Visitors,
+			Country:   r.Country,
+			Region:    r.Region,
+		})
+	}
+	return out, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) ListRecentEvents(ctx context.Context, principalID, websiteID uuid.UUID, start, end time.Time, limit int32) (int64, []mcpdomain.RecentEventRow, error) {
+	page, err := a.listEvents.Handle(ctx, overviewquery.ListDetailsInput{
+		PrincipalID: principalID,
+		WebsiteID:   websiteID,
+		Start:       start,
+		End:         end,
+		Limit:       limit,
+		Offset:      0,
+	})
+	if err != nil {
+		return 0, nil, mapMCPError(err)
+	}
+	out := make([]mcpdomain.RecentEventRow, 0, len(page.Items))
+	for _, ev := range page.Items {
+		out = append(out, mcpdomain.RecentEventRow{
+			EventType:      ev.EventType,
+			URLPath:        ev.URLPath,
+			ReferrerDomain: ev.ReferrerDomain,
+			Browser:        ev.Browser,
+			OS:             ev.OS,
+			Device:         ev.Device,
+			Country:        ev.Country,
+			Region:         ev.Region,
+			City:           ev.City,
+			UTMSource:      ev.UTMSource,
+			EventName:      ev.EventName,
+			CreatedAt:      ev.CreatedAt,
+		})
+	}
+	return page.Total, out, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) GetEventData(
+	ctx context.Context,
+	principalID, websiteID uuid.UUID,
+	start, end time.Time,
+	filters []mcpdomain.FilterClause,
+	eventName, propertyKey string,
+	limit int32,
+) (mcpdomain.EventDataSnapshot, error) {
+	res, err := a.getEventData.Handle(ctx, overviewquery.GetEventDataInput{
+		PrincipalID: principalID,
+		WebsiteID:   websiteID,
+		Start:       start,
+		End:         end,
+		Filters:     toOverviewFilters(filters),
+		EventName:   eventName,
+		PropertyKey: propertyKey,
+		Limit:       limit,
+	})
+	if err != nil {
+		return mcpdomain.EventDataSnapshot{}, mapMCPError(err)
+	}
+	props := make([]mcpdomain.EventDataProperty, 0, len(res.Properties))
+	for _, p := range res.Properties {
+		props = append(props, mcpdomain.EventDataProperty{
+			EventName:    p.EventName,
+			PropertyKey:  p.PropertyKey,
+			Total:        p.Total,
+			UniqueValues: p.UniqueValues,
+			Visitors:     p.Visitors,
+		})
+	}
+	items := make([]mcpdomain.EventDataValue, 0, len(res.Items))
+	for _, it := range res.Items {
+		items = append(items, mcpdomain.EventDataValue{
+			EventName:     it.EventName,
+			PropertyKey:   it.PropertyKey,
+			PropertyValue: it.PropertyValue,
+			Total:         it.Total,
+			Visitors:      it.Visitors,
+		})
+	}
+	return mcpdomain.EventDataSnapshot{
+		TotalEvents: res.TotalEvents,
+		Properties:  props,
+		Items:       items,
+	}, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) ListAnnotations(ctx context.Context, principalID, websiteID uuid.UUID, startDate, endDate time.Time) ([]mcpdomain.AnnotationItem, error) {
+	rows, err := a.listSegments.HandleAnnotations(ctx, principalID, websiteID, startDate, endDate)
+	if err != nil {
+		return nil, mapMCPError(err)
+	}
+	out := make([]mcpdomain.AnnotationItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, mcpdomain.AnnotationItem{
+			ID:        r.ID,
+			EventDate: r.EventDate,
+			Title:     r.Title,
+			Note:      r.Note,
+		})
+	}
+	return out, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) ListCampaignLinks(ctx context.Context, principalID, websiteID uuid.UUID, kind string) ([]mcpdomain.CampaignLinkItem, error) {
+	rows, err := a.listLinks.HandleListLinks(ctx, principalID, websiteID, kind)
+	if err != nil {
+		return nil, mapMCPError(err)
+	}
+	out := make([]mcpdomain.CampaignLinkItem, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, mcpdomain.CampaignLinkItem{
+			ID:        r.ID,
+			Kind:      r.Kind,
+			Name:      r.Name,
+			Slug:      r.Slug,
+			TargetURL: r.TargetURL,
+			Enabled:   r.Enabled,
+			HitCount:  r.HitCount,
+			CreatedAt: r.CreatedAt,
+			UpdatedAt: r.UpdatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) ListCampaignLinkHits(ctx context.Context, principalID, websiteID, linkID uuid.UUID, limit int32) ([]mcpdomain.CampaignLinkHitItem, error) {
+	rows, err := a.listLinks.HandleListLinkHits(ctx, principalID, websiteID, linkID, limit)
+	if err != nil {
+		return nil, mapMCPError(err)
+	}
+	out := make([]mcpdomain.CampaignLinkHitItem, 0, len(rows))
+	for _, r := range rows {
+		browser, osName, device := clientinfo.ParseUserAgent(r.UserAgent)
+		out = append(out, mcpdomain.CampaignLinkHitItem{
+			ReferrerDomain: r.ReferrerDomain,
+			Browser:        browser,
+			OS:             osName,
+			Device:         device,
+			CreatedAt:      r.CreatedAt,
+		})
+	}
+	return out, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) ListErrorIssues(ctx context.Context, principalID, websiteID uuid.UUID, status string, start, end time.Time, limit int32) ([]mcpdomain.ErrorIssueSnapshot, error) {
+	rows, err := a.getExperience.HandleListErrorIssues(ctx, principalID, websiteID, status, start, end, limit)
+	if err != nil {
+		return nil, mapMCPError(err)
+	}
+	out := make([]mcpdomain.ErrorIssueSnapshot, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, mcpdomain.ErrorIssueSnapshot{
+			ID:               r.ID,
+			Name:             r.Name,
+			Message:          r.Message,
+			NormalizedStack:  r.NormalizedStack,
+			Status:           r.Status,
+			Occurrences:      r.Occurrences,
+			AffectedSessions: r.AffectedSessions,
+			FirstSeenAt:      r.FirstSeenAt,
+			LastSeenAt:       r.LastSeenAt,
+			LastURLPath:      r.LastURLPath,
+			LastRelease:      r.LastRelease,
+		})
+	}
+	return out, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) GetVitals(ctx context.Context, principalID, websiteID uuid.UUID, urlPath string, start, end time.Time) (mcpdomain.VitalsSnapshot, error) {
+	res, err := a.getExperience.HandleGetVitals(ctx, principalID, websiteID, urlPath, start, end)
+	if err != nil {
+		return mcpdomain.VitalsSnapshot{}, mapMCPError(err)
+	}
+	metrics := make([]mcpdomain.VitalMetricSnapshot, 0, len(res.Metrics))
+	for _, m := range res.Metrics {
+		metrics = append(metrics, mcpdomain.VitalMetricSnapshot{
+			MetricName:            m.MetricName,
+			Samples:               m.Samples,
+			P50:                   m.P50,
+			P75:                   m.P75,
+			P95:                   m.P95,
+			GoodCount:             m.GoodCount,
+			NeedsImprovementCount: m.NeedsImprovementCount,
+			PoorCount:             m.PoorCount,
+			GoodRate:              m.GoodRate,
+			P75Rating:             m.P75Rating,
+		})
+	}
+	paths := make([]mcpdomain.VitalPathSnapshot, 0, len(res.Paths))
+	for _, p := range res.Paths {
+		paths = append(paths, mcpdomain.VitalPathSnapshot{
+			URLPath:  p.URLPath,
+			Samples:  p.Samples,
+			LCPP75:   p.LCPP75,
+			INPP75:   p.INPP75,
+			CLSP75:   p.CLSP75,
+			FCPP75:   p.FCPP75,
+			TTFBP75:  p.TTFBP75,
+			PoorRate: p.PoorRate,
+		})
+	}
+	return mcpdomain.VitalsSnapshot{
+		URLPath:      res.URLPath,
+		TotalSamples: res.TotalSamples,
+		Metrics:      metrics,
+		Paths:        paths,
+	}, nil
+}
+
+func (a *mcpAnalyticsReaderAdapter) RunConversion(ctx context.Context, params mcpdomain.ConversionQueryParams) (mcpdomain.ConversionResult, error) {
+	var raw any
+	var err error
+	switch params.Mode {
+	case "goals":
+		goals := make([]reportdomain.GoalSpec, 0, len(params.Steps))
+		for _, st := range params.Steps {
+			goals = append(goals, reportdomain.GoalSpec{
+				Name:  st.Name,
+				Type:  reportdomain.StepType(st.Type),
+				Value: st.Value,
+			})
+		}
+		raw, err = a.runGoals.Handle(ctx, reportquery.RunGoalsInput{
+			PrincipalID: params.PrincipalID,
+			WebsiteID:   params.WebsiteID,
+			Start:       params.Start,
+			End:         params.End,
+			Goals:       goals,
+		})
+	case "funnel":
+		steps := make([]reportdomain.FunnelStep, 0, len(params.Steps))
+		for _, st := range params.Steps {
+			steps = append(steps, reportdomain.FunnelStep{
+				Type:  reportdomain.StepType(st.Type),
+				Value: st.Value,
+			})
+		}
+		raw, err = a.runFunnel.Handle(ctx, reportquery.RunFunnelInput{
+			PrincipalID:   params.PrincipalID,
+			WebsiteID:     params.WebsiteID,
+			Start:         params.Start,
+			End:           params.End,
+			WindowMinutes: params.WindowMinutes,
+			Steps:         steps,
+		})
+	case "attribution":
+		raw, err = a.runAttribution.Handle(ctx, reportquery.RunAttributionInput{
+			PrincipalID:  params.PrincipalID,
+			WebsiteID:    params.WebsiteID,
+			Start:        params.Start,
+			End:          params.End,
+			Model:        reportdomain.AttributionModel(params.Model),
+			Channel:      reportdomain.AttributionChannel(params.Channel),
+			GoalType:     reportdomain.StepType(params.GoalType),
+			GoalValue:    params.GoalValue,
+			LookbackDays: params.LookbackDays,
+		})
+	case "retention":
+		raw, err = a.runRetention.Handle(ctx, reportquery.RunRetentionInput{
+			PrincipalID:    params.PrincipalID,
+			WebsiteID:      params.WebsiteID,
+			ViewerTimezone: params.ViewerTimezone,
+			Start:          params.Start,
+			End:            params.End,
+			MaxDays:        params.MaxDays,
+		})
+	case "journey":
+		raw, err = a.runJourney.Handle(ctx, reportquery.RunJourneyInput{
+			PrincipalID: params.PrincipalID,
+			WebsiteID:   params.WebsiteID,
+			Start:       params.Start,
+			End:         params.End,
+			Steps:       params.JourneySteps,
+			StartPath:   params.StartPath,
+			EndPath:     params.EndPath,
+			Limit:       params.Limit,
+		})
+	default:
+		return mcpdomain.ConversionResult{}, fmt.Errorf("%w: unsupported conversion mode %q", mcpdomain.ErrInvalidArgument, params.Mode)
+	}
+	if err != nil {
+		return mcpdomain.ConversionResult{}, mapMCPError(err)
+	}
+	encoded, mErr := json.Marshal(raw)
+	if mErr != nil {
+		return mcpdomain.ConversionResult{}, mErr
+	}
+	return mcpdomain.ConversionResult{
+		Mode:    params.Mode,
+		Payload: encoded,
+	}, nil
 }

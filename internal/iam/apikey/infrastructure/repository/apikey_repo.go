@@ -39,15 +39,20 @@ func (r *APIKeyRepo) Create(ctx context.Context, key apikeydomain.APIKey) error 
 	if key.ExpiresAt != nil {
 		exp = pgtype.Timestamptz{Time: key.ExpiresAt.UTC(), Valid: true}
 	}
+	websiteIDs := key.WebsiteIDs
+	if websiteIDs == nil {
+		websiteIDs = []uuid.UUID{}
+	}
 	if err := q.CreateAPIKey(ctx, db.CreateAPIKeyParams{
-		ID:        key.ID,
-		UserID:    key.UserID,
-		Name:      key.Name,
-		KeyPrefix: key.KeyPrefix,
-		KeyHash:   key.KeyHash,
-		Scopes:    key.Scopes,
-		ExpiresAt: exp,
-		CreatedAt: key.CreatedAt,
+		ID:         key.ID,
+		UserID:     key.UserID,
+		Name:       key.Name,
+		KeyPrefix:  key.KeyPrefix,
+		KeyHash:    key.KeyHash,
+		Scopes:     key.Scopes,
+		WebsiteIds: websiteIDs,
+		ExpiresAt:  exp,
+		CreatedAt:  key.CreatedAt,
 	}); err != nil {
 		return fmt.Errorf("insert api key: %w", err)
 	}
@@ -118,14 +123,15 @@ func mapKey(row db.IamApiKey) apikeydomain.APIKey {
 		rev = &t
 	}
 	return apikeydomain.APIKey{
-		ID:        row.ID,
-		UserID:    row.UserID,
-		Name:      row.Name,
-		KeyPrefix: row.KeyPrefix,
-		KeyHash:   row.KeyHash,
-		Scopes:    row.Scopes,
-		ExpiresAt: exp,
-		RevokedAt: rev,
-		CreatedAt: row.CreatedAt,
+		ID:         row.ID,
+		UserID:     row.UserID,
+		Name:       row.Name,
+		KeyPrefix:  row.KeyPrefix,
+		KeyHash:    row.KeyHash,
+		Scopes:     row.Scopes,
+		WebsiteIDs: row.WebsiteIds,
+		ExpiresAt:  exp,
+		RevokedAt:  rev,
+		CreatedAt:  row.CreatedAt,
 	}
 }

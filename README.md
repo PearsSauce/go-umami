@@ -164,6 +164,29 @@ Supported script attributes and client APIs:
   - `GET /api/websites/:website_id/metrics`
   - `GET /api/websites/:website_id/event-data/events`
 
+### AI Agent Operations Analysis (MCP Server)
+
+Umami Go embeds a stateless **Streamable HTTP MCP** endpoint (`POST /mcp`, enabled by default via `MCP_ENABLED=true`) powered by the official Go MCP SDK. It reuses existing read-only `Bearer umk_*` API keys (no database migrations, strict tenant isolation, per-key rate limiting, and external-text prompt-injection sanitization).
+
+Configure any remote-MCP compatible client (Claude, Cursor, Kettu, Dify, Cherry Studio, etc.) with a single entry:
+
+```json
+{
+  "mcpServers": {
+    "go-umami": {
+      "url": "https://analytics.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer umk_your_read_only_api_key"
+      }
+    }
+  }
+}
+```
+
+Included read-only operational capabilities (require `websites:read` and/or `analytics:read` API key scopes; keys can optionally be restricted to specific `website_ids`, and platform administrators may explicitly grant `admin:analytics:read` for cross-tenant read-only analytics inspection):
+- **10 Operational Tools**: `list_websites`, `compare_websites_summary` (multi-site ranking with MoM/WoW growth), `get_operations_brief` (one-call KPIs + deltas + anomaly days + top breakdowns + annotations + experience snapshot), `get_dimension_breakdown`, `get_realtime_traffic`, `get_lifetime_totals`, `get_campaign_links` (short links & pixels), `get_event_data`, `analyze_conversion` (`goals` / `funnel` / `attribution` / `retention` / `journey`), and `get_experience_health` (errors & Core Web Vitals).
+- **3 Operational Prompts**: `ops_weekly_report`, `ops_anomaly_diagnosis`, and `ops_campaign_review`.
+
 ---
 
 ## Configuration
@@ -197,6 +220,8 @@ Full copy-ready reference: [.env.optional.example](./.env.optional.example). All
 | `LISTEN_ADDR` | `:8080` | HTTP listen address for direct binary execution (`:8080` inside container) |
 | `INGEST_WAL_PATH` | `./data/lane1.wal` | Local ring WAL file path (`/data/lane1.wal` inside container) |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | Enable read-only `/api/websites/*` Umami ecosystem compatibility endpoints |
+| `MCP_ENABLED` | `true` | Enable read-only stateless Streamable HTTP MCP endpoint (`POST /mcp`) for AI Agents |
+| `MCP_RATE_LIMIT_PER_MIN` | `60` | Per-API-Key rate limit on `/mcp` (`10`..`600` requests/min) |
 | `UMAMI_PORT` | `8080` | Host port mapping used by Docker Compose |
 
 #### 2. Database Tuning & Read Replica

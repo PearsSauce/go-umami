@@ -31,6 +31,7 @@ var publicProtocolPaths = map[string]bool{
 	"/api/websites/:website_id/pageviews":           true,
 	"/api/websites/:website_id/metrics":             true,
 	"/api/websites/:website_id/event-data/events":   true,
+	"/mcp":                                          true,
 	"/script.js":                                    true,
 	"/q/:slug":                  true,
 	"/p/:slug":                  true,

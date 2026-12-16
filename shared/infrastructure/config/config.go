@@ -39,6 +39,8 @@ type EnvConfig struct {
 	IPLocationURL           string
 	IPLocationTimeout       time.Duration
 	UmamiCompatAPIEnabled   bool
+	MCPEnabled              bool
+	MCPRateLimitPerMin      int
 	BootstrapAdminEmail     string
 	TqqSSOEnabled           bool
 	TqqSSODisplayName       string
@@ -224,6 +226,13 @@ func LoadEnv() EnvConfig {
 		}
 	}
 	compatAPIEnabled, _ := parseEnvBool("UMAMI_COMPAT_API_ENABLED", true)
+	mcpEnabled, _ := parseEnvBool("MCP_ENABLED", true)
+	mcpRateLimitPerMin := 60
+	if rawRL := strings.TrimSpace(os.Getenv("MCP_RATE_LIMIT_PER_MIN")); rawRL != "" {
+		if v, err := strconv.Atoi(rawRL); err == nil && v >= 10 && v <= 600 {
+			mcpRateLimitPerMin = v
+		}
+	}
 	redisKeyPrefix := strings.TrimSpace(os.Getenv("REDIS_KEY_PREFIX"))
 	if redisKeyPrefix == "" {
 		redisKeyPrefix = "umami"
@@ -260,6 +269,8 @@ func LoadEnv() EnvConfig {
 		IPLocationURL:           ipLocationURL,
 		IPLocationTimeout:       ipLocationTimeout,
 		UmamiCompatAPIEnabled:   compatAPIEnabled,
+		MCPEnabled:              mcpEnabled,
+		MCPRateLimitPerMin:      mcpRateLimitPerMin,
 		BootstrapAdminEmail:     strings.ToLower(strings.TrimSpace(os.Getenv("BOOTSTRAP_ADMIN_EMAIL"))),
 		TqqSSOEnabled:           ssoEnabled,
 		TqqSSODisplayName:       ssoDisplayName,

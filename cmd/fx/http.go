@@ -23,6 +23,8 @@ var corsAllowHeaders = []string{
 	"X-Umami-Confirm",
 	"X-Umami-Step-Up",
 	"x-umami-cache",
+	"MCP-Protocol-Version",
+	"Mcp-Session-Id",
 }
 
 // publicIngestCORSPaths 定义无凭据公开采集面路由集合：允许任意被统计站点跨域上报并暴露 x-umami-cache，
@@ -223,7 +225,7 @@ func NewEcho(env config.EnvConfig) *echo.Echo {
 			AllowOrigins:     env.CORSAllowedOrigins,
 			AllowMethods:     []string{http.MethodGet, http.MethodPost, http.MethodPut, http.MethodPatch, http.MethodDelete, http.MethodOptions},
 			AllowHeaders:     corsAllowHeaders,
-			ExposeHeaders:    []string{echo.HeaderXRequestID},
+			ExposeHeaders:    []string{echo.HeaderXRequestID, "Mcp-Session-Id"},
 			AllowCredentials: true,
 		}))
 	}

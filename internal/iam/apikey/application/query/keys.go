@@ -69,10 +69,11 @@ func (q *VerifyAPIKey) Handle(ctx context.Context, rawKey string, now time.Time)
 			return apikeydomain.ErrKeyInvalid
 		}
 		out = apikeydomain.VerifiedKeyPrincipal{
-			KeyID:  key.ID,
-			UserID: key.UserID,
-			Role:   role,
-			Scopes: key.Scopes,
+			KeyID:      key.ID,
+			UserID:     key.UserID,
+			Role:       role,
+			Scopes:     key.Scopes,
+			WebsiteIDs: key.WebsiteIDs,
 		}
 		return nil
 	})

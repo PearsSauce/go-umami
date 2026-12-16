@@ -8,6 +8,7 @@ import (
 
 	websitedomain "umami-go/internal/workspace/website/domain"
 	"umami-go/shared/infrastructure/database"
+	"umami-go/shared/infrastructure/http/auth"
 )
 
 // ListWebsitesInput 为查询站点列表读用例入参。
@@ -64,6 +65,13 @@ func (uc *ListWebsites) Handle(ctx context.Context, in ListWebsitesInput) ([]web
 		if err != nil {
 			return err
 		}
+		filtered := make([]websitedomain.Website, 0, len(sites))
+		for _, s := range sites {
+			if auth.IsWebsiteAllowed(ctx, in.UserID, s.ID) {
+				filtered = append(filtered, s)
+			}
+		}
+		sites = filtered
 		return enrichOwnership(txCtx, uc.dir, sites, false)
 	}); err != nil {
 		return nil, fmt.Errorf("list websites: %w", err)

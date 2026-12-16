@@ -44,6 +44,7 @@ func (h *Handler) RegisterRoutes(e *echo.Echo) {
 type createKeyReq struct {
 	Name          string   `json:"name"`
 	Scopes        []string `json:"scopes"`
+	WebsiteIDs    []string `json:"website_ids,omitempty"`
 	ExpiresInDays int      `json:"expires_in_days"`
 }
 
@@ -80,11 +81,20 @@ func (h *Handler) Create(c *echo.Context) error {
 		t := time.Now().UTC().Add(time.Duration(req.ExpiresInDays) * 24 * time.Hour)
 		expiresAt = &t
 	}
+	websiteIDs := make([]uuid.UUID, 0, len(req.WebsiteIDs))
+	for _, rawID := range req.WebsiteIDs {
+		id, pErr := uuid.Parse(rawID)
+		if pErr != nil || id == uuid.Nil {
+			return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, apikeydomain.ErrInvalidWebsiteIDs))
+		}
+		websiteIDs = append(websiteIDs, id)
+	}
 	issued, err := h.create.Handle(c.Request().Context(), apikeycmd.CreateAPIKeyInput{
-		UserID:    principal.ID,
-		Name:      req.Name,
-		Scopes:    req.Scopes,
-		ExpiresAt: expiresAt,
+		UserID:     principal.ID,
+		Name:       req.Name,
+		Scopes:     req.Scopes,
+		WebsiteIDs: websiteIDs,
+		ExpiresAt:  expiresAt,
 	})
 	if err != nil {
 		return response.FailErr(c, mapError(err))
@@ -114,9 +124,11 @@ func mapError(err error) error {
 	switch {
 	case errors.Is(err, apikeydomain.ErrInvalidKeyName),
 		errors.Is(err, apikeydomain.ErrInvalidScopes),
+		errors.Is(err, apikeydomain.ErrInvalidWebsiteIDs),
 		errors.Is(err, apikeydomain.ErrInvalidExpiry):
 		return apperr.New(apperr.CodeInvalidRequest, err)
-	case errors.Is(err, apikeydomain.ErrAPIKeyForbidden):
+	case errors.Is(err, apikeydomain.ErrAPIKeyForbidden),
+		errors.Is(err, apikeydomain.ErrAdminScopeForbidden):
 		return apperr.New(apperr.CodeForbidden, err)
 	case errors.Is(err, apikeydomain.ErrKeyNotFound):
 		return apperr.New(apperr.CodeNotFound, err)

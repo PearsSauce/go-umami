@@ -164,6 +164,29 @@ BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
   - `GET /api/websites/:website_id/metrics`
   - `GET /api/websites/:website_id/event-data/events`
 
+### AI Agent 运营分析接入（MCP Server）
+
+Umami Go 内置基于官方 Go MCP SDK 的无状态 **Streamable HTTP MCP** 入口（`POST /mcp`，默认由 `MCP_ENABLED=true` 开启），直接复用现有只读 `Bearer umk_*` API 密钥（零数据库改动、严格租户隔离、单 Key 令牌桶限流与外部采集文本防提示词注入清洗）。
+
+在 Claude、Cursor、Kettu、Dify、Cherry Studio 等支持远程 MCP 的客户端中填入 1 段配置即可解锁全部运营分析能力（也可在控制台 **设置 -> API 密钥** 页面一键复制）：
+
+```json
+{
+  "mcpServers": {
+    "go-umami": {
+      "url": "https://analytics.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer umk_你的只读API密钥"
+      }
+    }
+  }
+}
+```
+
+内置只读运营分析能力（常规需 API 密钥勾选 `websites:read` 与 `analytics:read` 权限；支持创建密钥时可选限定指定 `website_ids`，平台管理员亦可显式勾选 `admin:analytics:read` 执行跨租户全平台只读巡检）：
+- **10 个运营分析工具**：`list_websites`、`compare_websites_summary`（多站横向排行与环比增幅）、`get_operations_brief`（单站一键运营体检：环比 KPI、异常波动日、核心维度排行、时间线标注与体验健康度）、`get_dimension_breakdown`、`get_realtime_traffic`、`get_lifetime_totals`、`get_campaign_links`（短链与像素投放表现）、`get_event_data`、`analyze_conversion`（`goals` / `funnel` / `attribution` / `retention` / `journey`）、`get_experience_health`（前端报错与 Core Web Vitals）。
+- **3 个内置运营复盘 Prompts**：`ops_weekly_report`（周期运营复盘）、`ops_anomaly_diagnosis`（异常波动根因诊断）、`ops_campaign_review`（推广活动与渠道 ROI 复盘）。
+
 ---
 
 ## 环境变量配置
@@ -197,6 +220,8 @@ BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
 | `LISTEN_ADDR` | `:8080` | 宿主机直跑二进制时的监听地址（容器内固定 `:8080`） |
 | `INGEST_WAL_PATH` | `./data/lane1.wal` | 泳道 1 事件缓冲本地环形 WAL 文件路径（容器内默认 `/data/lane1.wal`） |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | 是否开启只读 `/api/websites/*` Umami 生态兼容接口 |
+| `MCP_ENABLED` | `true` | 是否开启面向 AI Agent 的只读无状态 MCP 入口（`POST /mcp`） |
+| `MCP_RATE_LIMIT_PER_MIN` | `60` | `/mcp` 端点单 API Key 每分钟请求限流上限（`10`..`600`） |
 | `UMAMI_PORT` | `8080` | Docker Compose 宿主机端口映射 |
 
 #### 2. 数据库调优与只读副本

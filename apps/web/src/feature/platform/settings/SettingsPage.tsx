@@ -65,7 +65,7 @@ export function SettingsPage({
         </Tabs.Panel>
 
         <Tabs.Panel id="apikeys" className="pt-5">
-          <ApiKeyManager token={token} />
+          <ApiKeyManager token={token} userRole={userRole} />
         </Tabs.Panel>
 
         {userRole === "admin" && (

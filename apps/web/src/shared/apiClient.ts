@@ -285,6 +285,7 @@ export interface APIKeyItem {
   name: string;
   key_prefix: string;
   scopes: string[];
+  website_ids?: string[];
   expires_at?: string;
   revoked_at?: string;
   created_at: string;
@@ -1365,7 +1366,7 @@ export function listAPIKeys(token: string): Promise<{ items: APIKeyItem[] }> {
 
 export function createAPIKey(
   token: string,
-  payload: { name: string; scopes: string[]; expires_in_days?: number },
+  payload: { name: string; scopes: string[]; website_ids?: string[]; expires_in_days?: number },
 ): Promise<IssuedAPIKeyResponse> {
   return requestJson<IssuedAPIKeyResponse>(
     "/v1/iam/apikey/me",

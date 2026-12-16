@@ -1,13 +1,13 @@
 -- name: CreateAPIKey :exec
 INSERT INTO iam_api_keys (
-    id, user_id, name, key_prefix, key_hash, scopes, expires_at, created_at
+    id, user_id, name, key_prefix, key_hash, scopes, expires_at, created_at, website_ids
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
 );
 
 -- name: GetActiveAPIKeyByHash :one
 SELECT
-    id, user_id, name, key_prefix, key_hash, scopes, expires_at, revoked_at, created_at
+    id, user_id, name, key_prefix, key_hash, scopes, expires_at, revoked_at, created_at, website_ids
 FROM iam_api_keys
 WHERE key_hash = $1
   AND revoked_at IS NULL
@@ -15,7 +15,7 @@ WHERE key_hash = $1
 
 -- name: ListAPIKeysByUser :many
 SELECT
-    id, user_id, name, key_prefix, key_hash, scopes, expires_at, revoked_at, created_at
+    id, user_id, name, key_prefix, key_hash, scopes, expires_at, revoked_at, created_at, website_ids
 FROM iam_api_keys
 WHERE user_id = $1
 ORDER BY created_at DESC;

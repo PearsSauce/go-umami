@@ -112,7 +112,7 @@ func TestPhase2APIKeyAndSegmentAnnotationEndToEndPG18(t *testing.T) {
 	loginUC := authncmd.NewLogin(txMgr, fxapp.NewUserCredentialAdapter(uRepo), sRepo, sRepo, hasher, signer)
 
 	apikeyhttp.NewHandler(
-		apikeycmd.NewCreateAPIKey(txMgr, kRepo),
+		apikeycmd.NewCreateAPIKey(txMgr, kRepo, fxapp.NewAPIKeyUserStatusAdapter(uRepo)),
 		apikeycmd.NewRevokeAPIKey(txMgr, kRepo),
 		apikeyquery.NewListAPIKeys(txMgr, kRepo),
 		authMW,

@@ -60,4 +60,22 @@ func TestValidateNewKey(t *testing.T) {
 	if err != nil || name != "BI Exporter" || len(scopes) != 2 {
 		t.Fatalf("unexpected valid result: name=%q scopes=%v err=%v", name, scopes, err)
 	}
+
+	// 普通用户禁止签发 admin:analytics:read
+	if _, _, _, err := domain.ValidateNewKeyForRole("user", "ops", []string{domain.ScopeAdminAnalyticsRead}, nil, &validExp, now); err == nil {
+		t.Fatal("expected error when non-admin requests admin:analytics:read")
+	}
+
+	// 平台管理员可签发 admin:analytics:read 且支持去重站点白名单
+	siteA := uuid.New()
+	siteB := uuid.New()
+	_, adminScopes, sites, err := domain.ValidateNewKeyForRole("admin", "Platform AI Ops", []string{domain.ScopeAdminAnalyticsRead, "analytics:read"}, []uuid.UUID{siteA, siteA, siteB}, &validExp, now)
+	if err != nil || len(adminScopes) != 2 || len(sites) != 2 {
+		t.Fatalf("unexpected admin key validation result: scopes=%v sites=%v err=%v", adminScopes, sites, err)
+	}
+
+	// 拒绝全零站点 UUID
+	if _, _, _, err := domain.ValidateNewKeyForRole("user", "bad site", []string{"analytics:read"}, []uuid.UUID{uuid.Nil}, &validExp, now); err == nil {
+		t.Fatal("expected error for nil website UUID")
+	}
 }

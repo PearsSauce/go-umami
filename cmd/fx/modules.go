@@ -23,6 +23,7 @@ import (
 	ingesttelemetry "umami-go/internal/ingest/telemetry"
 	ingestvitals "umami-go/internal/ingest/vitals"
 	platformhealth "umami-go/internal/platform/health"
+	platformmcp "umami-go/internal/platform/mcp"
 	platformsettings "umami-go/internal/platform/settings"
 	platformwebembed "umami-go/internal/platform/webembed"
 	workspaceboard "umami-go/internal/workspace/board"
@@ -76,6 +77,7 @@ var AllModules = fx.Options(
 		NewShareSiteAccessAdapter,
 		NewWebembedShareReaderAdapter,
 		NewWebembedSiteBrandReaderAdapter,
+		NewMCPAnalyticsReaderAdapter,
 		NewSettingsStepUpVerifierAdapter,
 		NewRetentionPurgerAdapter,
 	),
@@ -104,9 +106,10 @@ var AllModules = fx.Options(
 	analyticsreport.Module,
 	analyticsexperience.Module,
 
-	// 5. platform 域：运行配置、健康探针与单二进制前端/脚本宿主（SPA 回退必须排在业务 API 之后）。
+	// 5. platform 域：运行配置、健康探针、只读 MCP 宿主与单二进制前端/脚本宿主（SPA 回退必须排在业务 API 与 /mcp 之后）。
 	platformsettings.Module,
 	platformhealth.Module,
+	platformmcp.Module,
 	platformwebembed.Module,
 
 	// 6. 启动期按 AllModules 顺序执行内嵌迁移并按需引导首任管理员，随后暴露 HTTP 服务。

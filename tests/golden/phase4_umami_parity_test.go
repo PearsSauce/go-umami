@@ -235,7 +235,7 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 	jwtTok := tokRes.AccessToken
 
 	// 签发两把 API Key：一把同时含 websites:read + analytics:read，一把仅含 websites:read 验证权限隔离。
-	issueKeyUC := apikeycmd.NewCreateAPIKey(txMgr, kRepo)
+	issueKeyUC := apikeycmd.NewCreateAPIKey(txMgr, kRepo, fxapp.NewAPIKeyUserStatusAdapter(uRepo))
 	fullKeyRes, err := issueKeyUC.Handle(ctx, apikeycmd.CreateAPIKeyInput{
 		UserID: ownerID,
 		Name:   "compat-full",

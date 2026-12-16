@@ -165,7 +165,7 @@ func (h *Handler) Create(c *echo.Context) error {
 	if !ok {
 		return response.FailErr(c, apperr.New(apperr.CodeUnauthorized, nil))
 	}
-	if principal.Role == "view-only" || !principal.HasScope("websites:write") {
+	if principal.Role == "view-only" || !principal.HasScope("websites:write") || len(principal.AllowedWebsiteIDs) > 0 {
 		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	var req createWebsiteReq
@@ -197,6 +197,9 @@ func (h *Handler) Update(c *echo.Context) error {
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
 	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
 	var req updateWebsiteReq
 	if err := c.Bind(&req); err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
@@ -226,6 +229,9 @@ func (h *Handler) Delete(c *echo.Context) error {
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
 	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
 	if err := h.remove.Handle(c.Request().Context(), websitecmd.DeleteWebsiteInput{
 		UserID:    principal.ID,
 		WebsiteID: siteID,
@@ -250,6 +256,9 @@ func (h *Handler) Reset(c *echo.Context) error {
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
 	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
 	site, err := h.reset.Handle(c.Request().Context(), websitecmd.ResetWebsiteInput{
 		UserID:    principal.ID,
 		WebsiteID: siteID,
@@ -271,6 +280,9 @@ func (h *Handler) UpdateShare(c *echo.Context) error {
 	siteID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	var req updateShareReq
 	if err := c.Bind(&req); err != nil {
@@ -298,6 +310,9 @@ func (h *Handler) AssignTeam(c *echo.Context) error {
 	siteID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	var req assignTeamReq
 	if err := c.Bind(&req); err != nil {
@@ -345,6 +360,9 @@ func (h *Handler) AdminUpdate(c *echo.Context) error {
 	siteID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	var req updateWebsiteReq
 	if err := c.Bind(&req); err != nil {
@@ -405,6 +423,9 @@ func (h *Handler) AdminUpdateShare(c *echo.Context) error {
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
 	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
 	var req updateShareReq
 	if err := c.Bind(&req); err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidBody, err))
@@ -437,6 +458,9 @@ func (h *Handler) AdminReset(c *echo.Context) error {
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
 	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
+	}
 	site, err := h.reset.Handle(c.Request().Context(), websitecmd.ResetWebsiteInput{
 		UserID:    principal.ID,
 		WebsiteID: siteID,
@@ -460,6 +484,9 @@ func (h *Handler) AdminDelete(c *echo.Context) error {
 	siteID, err := uuid.Parse(c.Param("id"))
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
+	}
+	if !principal.AllowsWebsite(siteID) {
+		return response.FailErr(c, apperr.New(apperr.CodeForbidden, nil))
 	}
 	if err := h.remove.Handle(c.Request().Context(), websitecmd.DeleteWebsiteInput{
 		UserID:    principal.ID,
