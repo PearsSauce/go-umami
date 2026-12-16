@@ -1,6 +1,6 @@
 # Umami Go
 
-**English** | [简体中文](./README.zh-CN.md) · [GitHub](https://github.com/PearsSauce/go-umami) · [CNB](https://cnb.cool/nsuuu/go-umami) · [MIT License](./LICENSE)
+**English** | [简体中文](./README.zh-CN.md) · [GitHub](https://github.com/PearsSauce/go-umami) · [CNB (China Mirror)](https://cnb.cool/nsuuu/go-umami) · [MIT License](./LICENSE)
 
 Umami Go is a self-hosted web analytics platform engineered as a full-featured reimplementation of Umami v3.5.1 using **Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB** on the backend and **Bun + Vite 8 + React 19 + HeroUI v3** on the frontend. Both the management SPA and the zero-dependency tracking script (`script.js`, gzip <= 2.2 KB) are embedded into a single Go binary, requiring zero Bun or Node.js runtime in production.
 
@@ -72,7 +72,11 @@ The backend enforces strict layered boundaries (`internal/<domain>/<seat>/{domai
 ### Option 1: Docker Compose (Recommended)
 
 ```bash
+# GitHub
 git clone https://github.com/PearsSauce/go-umami.git
+# China Mirror (CNB)
+# git clone https://cnb.cool/nsuuu/go-umami.git
+
 cd go-umami
 cp .env.example .env
 # Edit .env to replace the 5 required secrets and credentials
@@ -83,9 +87,11 @@ docker compose up -d
 Services started by [docker-compose.yml](./docker-compose.yml):
 - `timescaledb`: PostgreSQL 18 with TimescaleDB extension initialized automatically
 - `redis`: Redis 7 LRU cache and distributed rate-limit store
-- `umami`: Multi-arch (`linux/amd64`, `linux/arm64`) production image `ghcr.io/pearssauce/go-umami:latest` (Debian bookworm-slim, zero Bun/Node runtime) listening on `http://localhost:8080`
+- `umami`: Production image (Debian bookworm-slim, zero Bun/Node runtime) listening on `http://localhost:8080`:
+  - GitHub Container Registry (`linux/amd64`, `linux/arm64`): `ghcr.io/pearssauce/go-umami:latest`
+  - CNB China Mirror Registry (recommended in Mainland China): `docker.cnb.cool/nsuuu/go-umami:latest`
 
-If you already run PostgreSQL 18 externally, you can start the container directly with only the 5 required variables:
+If you already run PostgreSQL 18 externally, you can start the container directly with only the 5 required variables (replace the image with `docker.cnb.cool/nsuuu/go-umami:latest` for Mainland China acceleration):
 
 ```bash
 docker run -d --name go-umami -p 8080:8080 -v umami_data:/data \
@@ -332,7 +338,7 @@ docker compose --profile migrate run --rm migrate \
 
 ## License
 
-This project ([nsuuu/go-umami](https://cnb.cool/nsuuu/go-umami)) is licensed under the [MIT License](./LICENSE).
+This project ([GitHub: PearsSauce/go-umami](https://github.com/PearsSauce/go-umami) · [CNB China Mirror: nsuuu/go-umami](https://cnb.cool/nsuuu/go-umami)) is licensed under the [MIT License](./LICENSE).
 
 - Product capabilities and API compatibility are modeled after [Umami](https://github.com/umami-software/umami) (MIT License).
 - Third-party dependencies retain their respective licenses. Note that `@heroui-pro/react` in `apps/web` is a commercial component package governed by the HeroUI Pro license and requires a valid HeroUI Pro subscription to install.

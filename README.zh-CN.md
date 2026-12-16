@@ -1,6 +1,6 @@
 # Umami Go
 
-[English](./README.md) | **简体中文** · [GitHub](https://github.com/PearsSauce/go-umami) · [CNB](https://cnb.cool/nsuuu/go-umami) · [MIT 许可](./LICENSE)
+[English](./README.md) | **简体中文** · [GitHub](https://github.com/PearsSauce/go-umami) · [CNB 国内仓库](https://cnb.cool/nsuuu/go-umami) · [MIT 许可](./LICENSE)
 
 Umami Go 是面向自托管场景构建的 Umami v3.5.1 全量复刻分析系统，后端采用 **Go 1.27 + Echo v5 + PostgreSQL 18 / TimescaleDB**，前端采用 **Bun + Vite 8 + React 19 + HeroUI v3**。管理控制台 SPA 与零依赖采集脚本（`script.js`，gzip <= 2.2 KB）均内嵌至单个 Go 可执行文件，生产环境零 Bun/Node.js 运行时依赖。
 
@@ -72,7 +72,11 @@ flowchart LR
 ### 方式一：Docker Compose（推荐）
 
 ```bash
+# GitHub
 git clone https://github.com/PearsSauce/go-umami.git
+# 国内镜像仓库（CNB）
+# git clone https://cnb.cool/nsuuu/go-umami.git
+
 cd go-umami
 cp .env.example .env
 # 编辑 .env，替换 5 项必需密钥与初始口令即可
@@ -83,9 +87,11 @@ docker compose up -d
 [docker-compose.yml](./docker-compose.yml) 启动的服务包括：
 - `timescaledb`：内置 TimescaleDB 扩展初始化的 PostgreSQL 18 实例
 - `redis`：Redis 7 LRU 共享缓存与分布式限流存储
-- `umami`：双架构（`linux/amd64`、`linux/arm64`）生产镜像 `ghcr.io/pearssauce/go-umami:latest`（Debian bookworm-slim，零 Bun/Node 运行时），监听 `http://localhost:8080`
+- `umami`：生产镜像（Debian bookworm-slim，零 Bun/Node 运行时），监听 `http://localhost:8080`：
+  - GitHub 容器仓库（`linux/amd64`、`linux/arm64`）：`ghcr.io/pearssauce/go-umami:latest`
+  - CNB 国内镜像仓库（国内服务器推荐）：`docker.cnb.cool/nsuuu/go-umami:latest`
 
-若已有外部 PostgreSQL 18 实例，只需 5 个必需环境变量即可直接运行容器：
+若已有外部 PostgreSQL 18 实例，只需 5 个必需环境变量即可直接运行容器（国内环境可将镜像替换为 `docker.cnb.cool/nsuuu/go-umami:latest` 加速拉取）：
 
 ```bash
 docker run -d --name go-umami -p 8080:8080 -v umami_data:/data \
@@ -332,7 +338,7 @@ docker compose --profile migrate run --rm migrate \
 
 ## 开源许可
 
-本项目（[nsuuu/go-umami](https://cnb.cool/nsuuu/go-umami)）基于 [MIT License](./LICENSE) 协议开源。
+本项目（[GitHub: PearsSauce/go-umami](https://github.com/PearsSauce/go-umami) · [CNB 国内仓库: nsuuu/go-umami](https://cnb.cool/nsuuu/go-umami)）基于 [MIT License](./LICENSE) 协议开源。
 
 - 功能设计与兼容接口对标 [Umami](https://github.com/umami-software/umami)（MIT 许可）。
 - 各第三方依赖遵循其各自原有许可协议。其中 `apps/web` 中引用的 `@heroui-pro/react` 属于商业组件包，受 HeroUI Pro 商业许可约束，安装需具备有效的 HeroUI Pro 授权。
