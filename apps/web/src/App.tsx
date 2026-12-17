@@ -248,13 +248,17 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const favicon = siteSettings.site_favicon_url?.trim();
-    if (!favicon) return;
+    const favicon = siteSettings.site_favicon_url?.trim() || "/favicon.ico";
     let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
     if (!link) {
       link = document.createElement("link");
       link.rel = "icon";
       document.head.appendChild(link);
+    }
+    if (favicon.toLowerCase().endsWith(".ico")) {
+      link.type = "image/x-icon";
+    } else {
+      link.removeAttribute("type");
     }
     link.href = favicon;
   }, [siteSettings.site_favicon_url]);

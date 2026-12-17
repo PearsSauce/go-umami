@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import type { PublicSiteSettings } from "./apiClient";
 import { UmamiLogoIcon } from "./icons";
 
+export const DEFAULT_BRAND_LOGO_URL = "/logo.png";
+export const DEFAULT_BRAND_FAVICON_URL = "/favicon.ico";
+
 export interface BrandLogoProps {
   logoUrl?: string;
   siteName?: string;
@@ -11,20 +14,32 @@ export interface BrandLogoProps {
 }
 
 export function BrandLogo({ logoUrl, siteName = "Umami", className = "h-6 w-6" }: BrandLogoProps) {
-  const [failed, setFailed] = useState(false);
+  const [customFailed, setCustomFailed] = useState(false);
+  const [defaultFailed, setDefaultFailed] = useState(false);
 
   useEffect(() => {
-    setFailed(false);
+    setCustomFailed(false);
   }, [logoUrl]);
 
   const trimmed = logoUrl?.trim() ?? "";
-  if (trimmed && !failed) {
+  const useCustom = Boolean(trimmed) && !customFailed;
+  if (useCustom) {
     return (
       <img
         src={trimmed}
         alt={siteName}
         className={`${className} shrink-0 rounded-md object-contain`}
-        onError={() => setFailed(true)}
+        onError={() => setCustomFailed(true)}
+      />
+    );
+  }
+  if (!defaultFailed) {
+    return (
+      <img
+        src={DEFAULT_BRAND_LOGO_URL}
+        alt={siteName}
+        className={`${className} shrink-0 object-contain`}
+        onError={() => setDefaultFailed(true)}
       />
     );
   }

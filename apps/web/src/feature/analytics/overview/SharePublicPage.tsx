@@ -224,7 +224,7 @@ export function SharePublicPage({
         <Navbar.Header className="mx-auto w-full max-w-[1280px] px-5 sm:px-8">
           <Navbar.Brand>
             <Link href="/" className="flex items-center gap-2.5 text-foreground no-underline">
-              <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
+              <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-6 w-6" />
               <span className="text-[16px] font-semibold tracking-tight">{siteName}</span>
             </Link>
           </Navbar.Brand>

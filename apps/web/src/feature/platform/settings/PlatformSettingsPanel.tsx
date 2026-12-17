@@ -231,7 +231,7 @@ export function PlatformSettingsPanel({
             <BrandLogo
               logoUrl={settings.site_logo_url}
               siteName={settings.site_name || "Umami"}
-              className="h-9 w-9"
+              className="h-10 w-10"
             />
             <div className="min-w-0">
               <div className="truncate text-sm font-semibold text-foreground">

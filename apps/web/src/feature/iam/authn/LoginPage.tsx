@@ -177,7 +177,7 @@ export function LoginPage({
 
       <main className="mx-auto flex w-full max-w-[420px] flex-1 flex-col justify-center gap-5 py-3 sm:my-auto sm:flex-none sm:gap-6 sm:py-8">
         <div className="flex items-center gap-3.5 text-left sm:flex-col sm:items-center sm:gap-3 sm:text-center">
-          <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-10 w-10 sm:h-11 sm:w-11" />
+          <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-12 w-12 sm:h-14 sm:w-14" />
           <div className="flex min-w-0 flex-col gap-0.5 sm:gap-1">
             <h1 className="truncate text-xl font-semibold tracking-tight text-foreground sm:text-2xl">{siteName}</h1>
             <p className="text-xs text-muted sm:text-sm">

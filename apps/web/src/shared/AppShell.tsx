@@ -214,7 +214,7 @@ function AppShellInner({
             aria-label="返回网站列表"
             className={`h-9 min-w-0 text-foreground ${expanded ? "max-w-[180px] gap-2 px-1.5" : "w-9 justify-center p-0"}`}
           >
-            <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
+            <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-6 w-6" />
             <span data-sidebar="label" className="truncate text-[16px] font-semibold tracking-tight">
               {siteName}
             </span>
@@ -538,7 +538,7 @@ function AppShellInner({
               </Navbar.Content>
               <Navbar.Spacer />
               <Navbar.Brand className="min-w-0 gap-2 font-semibold tracking-tight">
-                <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-5 w-5" />
+                <BrandLogo logoUrl={siteSettings.site_logo_url} siteName={siteName} className="h-6 w-6" />
                 <span className="truncate">{siteName}</span>
               </Navbar.Brand>
               <Navbar.Spacer />
