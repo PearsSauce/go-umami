@@ -1,1 +1,0 @@
-import{La as e,Ma as t,Pa as n,ba as r,ti as i,ui as a,xa as o}from"./index-fkcks5Yx.js";var s=e(n(),1),c=s.forwardRef(({children:e,...n},c)=>{c=r(c);let{pressProps:l}=i({...n,ref:c}),{focusableProps:u}=a(n,c),d=s.Children.only(e);(0,s.useEffect)(()=>{},[c,n.isDisabled]);let f=d.props.ref;return s.cloneElement(d,{...o(l,u,d.props),ref:t(f,c)})});export{c as t};

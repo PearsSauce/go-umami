@@ -107,36 +107,25 @@ func (uc *GetOverview) Handle(ctx context.Context, in GetOverviewInput) (overvie
 		}
 	}
 
-	route, err := overviewdomain.RouteExactUVQuery(overviewdomain.ExactUVQuerySpec{
+	// 3. 统一精确 UV 路由、边界对齐、维表/小时表完整覆盖校验与归档保护（与公开分享共用唯一领域判据）。
+	decision, err := overviewdomain.ResolveOverviewRoute(overviewdomain.OverviewRouteInput{
 		SiteReportTimezone: scope.ReportTimezone,
 		ViewerTimezone:     viewerTZ,
 		Start:              effectiveStart,
 		End:                effectiveEnd,
+		Filters:            in.Filters,
 		SessionDimCount:    sessDims,
 		EventEqualDimCount: eventEqDims,
 		HasFuzzyOrRegex:    hasFuzzyOrNeg,
+		Bounds:             bounds,
+		Coverage:           coverage,
 	})
 	if err != nil {
 		return overviewdomain.OverviewResult{}, err
 	}
-
-	// 3. 边界对齐精校：位图层仅在边界与桶严格对齐且维度受支持时启用，否则透明回落 Hypercore 保证误差 = 0。
-	route, singleDim := refineRouteForBounds(route, scope.ReportTimezone, effectiveStart, effectiveEnd, in.Filters)
-
-	// 4. 归档保护路由：当无筛选查询触及已清理明细的历史区间时，禁止回落已清空的原表或已超期的小时表，
-	//    自动改走主时区日精确位图 + 永久基线并显式标记 timezone_fallback（若查看者时区异于主时区）。
-	timezoneFallback := false
-	if len(in.Filters) == 0 && coverage.DetailCoverage != "full" {
-		hourlyMissing := route == overviewdomain.RouteUTCHourlySplice &&
-			(bounds.EarliestHourlyAt == nil || effectiveStart.UTC().Before(bounds.EarliestHourlyAt.UTC()))
-		if route == overviewdomain.RouteHypercoreExact || hourlyMissing {
-			route = overviewdomain.RouteSiteTZBitmap
-			singleDim = nil
-			if viewerTZ != scope.ReportTimezone {
-				timezoneFallback = true
-			}
-		}
-	}
+	route := decision.Route
+	singleDim := decision.SingleDim
+	timezoneFallback := decision.TimezoneFallback
 
 	var out overviewdomain.OverviewResult
 	switch route {
@@ -206,45 +195,4 @@ func applyCoverageMetadata(stats *overviewdomain.OverviewStats, cov overviewdoma
 	stats.SummarySince = cov.SummarySince
 	stats.DetailAvailableSince = cov.DetailAvailableSince
 	stats.ArchivedBefore = cov.ArchivedBefore
-}
-
-func refineRouteForBounds(
-	route overviewdomain.QueryRoute,
-	siteTZ string,
-	start, end time.Time,
-	filters []overviewdomain.FilterClause,
-) (overviewdomain.QueryRoute, *overviewdomain.FilterClause) {
-	if route == overviewdomain.RouteHypercoreExact {
-		return route, nil
-	}
-	if !isWholeUTCHour(start) || !isWholeUTCHour(end) {
-		return overviewdomain.RouteHypercoreExact, nil
-	}
-
-	if len(filters) == 0 {
-		if route == overviewdomain.RouteSiteTZBitmap {
-			loc, err := time.LoadLocation(siteTZ)
-			if err == nil && isMidnightInLoc(start, loc) && isMidnightInLoc(end, loc) {
-				return overviewdomain.RouteSiteTZBitmap, nil
-			}
-			return overviewdomain.RouteUTCHourlySplice, nil
-		}
-		return overviewdomain.RouteUTCHourlySplice, nil
-	}
-
-	if len(filters) == 1 && filters[0].Op == overviewdomain.OpEq && end.Sub(start) <= 90*24*time.Hour {
-		f := filters[0]
-		return overviewdomain.RouteUTCHourlySplice, &f
-	}
-	return overviewdomain.RouteHypercoreExact, nil
-}
-
-func isWholeUTCHour(t time.Time) bool {
-	u := t.UTC()
-	return u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0
-}
-
-func isMidnightInLoc(t time.Time, loc *time.Location) bool {
-	l := t.In(loc)
-	return l.Hour() == 0 && l.Minute() == 0 && l.Second() == 0 && l.Nanosecond() == 0
 }

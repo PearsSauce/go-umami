@@ -20,6 +20,7 @@ const (
 )
 
 type walEntry struct {
+	seq   uint64
 	event eventdomain.NormalizedEvent
 	bytes int64
 }
@@ -28,13 +29,16 @@ type walEntry struct {
 // 帧格式为 [uint32 len][uint32 crc32][json payload]；当未消费队列清空时自动截断文件回零，
 // 重启时按 CRC 校验逐帧重放恢复未落库事件，超容量上限返回 ErrWALFull 防打爆宿主机磁盘。
 type RingWAL struct {
-	mu          sync.Mutex
-	file        *os.File
-	path        string
-	maxBytes    int64
-	usedBytes int64
-	queue     []walEntry
-	inFlight  int
+	mu         sync.Mutex
+	file       *os.File
+	path       string
+	maxBytes   int64
+	usedBytes  int64
+	queue      []walEntry
+	headSeq    uint64
+	nextSeq    uint64
+	inFlight   int
+	compacting bool
 }
 
 // Open 打开或创建本地环形 WAL 文件，并恢复上次退出时尚未消费的合法帧。
@@ -94,7 +98,8 @@ func (w *RingWAL) recover() error {
 			break
 		}
 		frameBytes := int64(frameHeaderSize) + int64(payloadLen)
-		w.queue = append(w.queue, walEntry{event: ev, bytes: frameBytes})
+		w.queue = append(w.queue, walEntry{seq: w.nextSeq, event: ev, bytes: frameBytes})
+		w.nextSeq++
 		w.usedBytes += frameBytes
 		validOffset += frameBytes
 	}
@@ -131,6 +136,9 @@ func (w *RingWAL) Append(events ...eventdomain.NormalizedEvent) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
+	if w.file == nil {
+		return fmt.Errorf("wal closed")
+	}
 	if w.usedBytes+addBytes > w.maxBytes {
 		return eventdomain.ErrWALFull
 	}
@@ -139,7 +147,8 @@ func (w *RingWAL) Append(events ...eventdomain.NormalizedEvent) error {
 		if _, err := w.file.Write(frame); err != nil {
 			return fmt.Errorf("write wal frame: %w", err)
 		}
-		w.queue = append(w.queue, walEntry{event: events[i], bytes: int64(len(frame))})
+		w.queue = append(w.queue, walEntry{seq: w.nextSeq, event: events[i], bytes: int64(len(frame))})
+		w.nextSeq++
 		w.usedBytes += int64(len(frame))
 	}
 	return nil
@@ -171,8 +180,8 @@ func (w *RingWAL) DequeueBatch(max int) ([]eventdomain.NormalizedEvent, func() e
 	acked := false
 	ack := func() error {
 		w.mu.Lock()
-		defer w.mu.Unlock()
 		if acked {
+			w.mu.Unlock()
 			return nil
 		}
 		acked = true
@@ -181,12 +190,32 @@ func (w *RingWAL) DequeueBatch(max int) ([]eventdomain.NormalizedEvent, func() e
 			freed += w.queue[i].bytes
 		}
 		w.queue = append([]walEntry(nil), w.queue[n:]...)
+		w.headSeq += uint64(n)
 		w.usedBytes -= freed
 		if w.usedBytes < 0 {
 			w.usedBytes = 0
 		}
 		w.inFlight = 0
-		return w.compactLocked()
+		if len(w.queue) == 0 {
+			err := w.truncateDrainedLocked()
+			w.mu.Unlock()
+			return err
+		}
+		if w.compacting || w.file == nil {
+			w.mu.Unlock()
+			return nil
+		}
+		info, statErr := w.file.Stat()
+		if statErr != nil || info.Size() <= w.maxBytes/2 {
+			w.mu.Unlock()
+			return nil
+		}
+		snapshot := append([]walEntry(nil), w.queue...)
+		snapEndSeq := w.nextSeq
+		w.compacting = true
+		w.mu.Unlock()
+
+		return w.compactUnlocked(snapshot, snapEndSeq)
 	}
 
 	return out, ack, nil
@@ -199,57 +228,114 @@ func (w *RingWAL) ReleaseInFlight() {
 	w.mu.Unlock()
 }
 
-func (w *RingWAL) compactLocked() error {
-	if len(w.queue) == 0 {
-		if err := w.file.Truncate(0); err != nil {
-			return fmt.Errorf("truncate drained wal: %w", err)
-		}
-		if _, err := w.file.Seek(0, io.SeekStart); err != nil {
-			return fmt.Errorf("rewind drained wal: %w", err)
-		}
+func (w *RingWAL) truncateDrainedLocked() error {
+	if w.file == nil {
 		w.usedBytes = 0
 		return nil
 	}
-	// 当文件大小显著大于剩余未消费字节时，重写精简文件避免磁盘无限增长。
-	info, err := w.file.Stat()
-	if err != nil || info.Size() <= w.maxBytes/2 {
-		return nil
+	if err := w.file.Truncate(0); err != nil {
+		return fmt.Errorf("truncate drained wal: %w", err)
 	}
+	if _, err := w.file.Seek(0, io.SeekStart); err != nil {
+		return fmt.Errorf("rewind drained wal: %w", err)
+	}
+	w.usedBytes = 0
+	return nil
+}
+
+// compactUnlocked 在锁外完成快照帧编码、写盘与 fsync，仅在尾部增量补写与原子切换句柄时短持互斥锁，
+// 防止大队列压缩阻塞高吞吐 /api/send 热路径。
+func (w *RingWAL) compactUnlocked(snapshot []walEntry, snapEndSeq uint64) error {
+	defer func() {
+		w.mu.Lock()
+		w.compacting = false
+		w.mu.Unlock()
+	}()
+
 	tmpPath := w.path + ".compact"
 	tmp, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
 		return fmt.Errorf("open compact wal: %w", err)
 	}
-	var newUsed int64
-	for i := range w.queue {
-		payload, mErr := json.Marshal(w.queue[i].event)
+	cleanupTmp := func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}
+
+	encodedSizes := make(map[uint64]int64, len(snapshot))
+	for i := range snapshot {
+		frame, mErr := encodeFrame(snapshot[i].event)
 		if mErr != nil {
-			_ = tmp.Close()
+			cleanupTmp()
 			return mErr
 		}
-		frame := make([]byte, frameHeaderSize+len(payload))
-		binary.BigEndian.PutUint32(frame[:4], uint32(len(payload)))
-		binary.BigEndian.PutUint32(frame[4:8], crc32.ChecksumIEEE(payload))
-		copy(frame[frameHeaderSize:], payload)
 		if _, wErr := tmp.Write(frame); wErr != nil {
-			_ = tmp.Close()
+			cleanupTmp()
 			return wErr
 		}
-		w.queue[i].bytes = int64(len(frame))
-		newUsed += int64(len(frame))
+		encodedSizes[snapshot[i].seq] = int64(len(frame))
 	}
 	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
+		cleanupTmp()
 		return err
 	}
-	_ = w.file.Close()
+
+	w.mu.Lock()
+	defer w.mu.Unlock()
+
+	if w.file == nil {
+		cleanupTmp()
+		return nil
+	}
+	if len(w.queue) == 0 {
+		cleanupTmp()
+		return w.truncateDrainedLocked()
+	}
+
+	// 将压缩窗口内并发 Append 进来的增量帧补写到新文件尾部，保证零丢帧。
+	var newUsed int64
+	for i := range w.queue {
+		if w.queue[i].seq >= snapEndSeq {
+			frame, mErr := encodeFrame(w.queue[i].event)
+			if mErr != nil {
+				cleanupTmp()
+				return mErr
+			}
+			if _, wErr := tmp.Write(frame); wErr != nil {
+				cleanupTmp()
+				return wErr
+			}
+			w.queue[i].bytes = int64(len(frame))
+		} else if sz, ok := encodedSizes[w.queue[i].seq]; ok {
+			w.queue[i].bytes = sz
+		}
+		newUsed += w.queue[i].bytes
+	}
+	if err := tmp.Sync(); err != nil {
+		cleanupTmp()
+		return err
+	}
 	if err := os.Rename(tmpPath, w.path); err != nil {
-		_ = tmp.Close()
+		cleanupTmp()
 		return err
 	}
+	oldFile := w.file
 	w.file = tmp
 	w.usedBytes = newUsed
+	_ = oldFile.Close()
 	return nil
+}
+
+func encodeFrame(ev eventdomain.NormalizedEvent) ([]byte, error) {
+	payload, err := json.Marshal(ev)
+	if err != nil {
+		return nil, fmt.Errorf("marshal wal event: %w", err)
+	}
+	frame := make([]byte, frameHeaderSize+len(payload))
+	binary.BigEndian.PutUint32(frame[:4], uint32(len(payload)))
+	binary.BigEndian.PutUint32(frame[4:8], crc32.ChecksumIEEE(payload))
+	copy(frame[frameHeaderSize:], payload)
+	return frame, nil
 }
 
 func (w *RingWAL) PendingCount() int {

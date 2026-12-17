@@ -29,6 +29,17 @@ INSERT INTO ingest_batch_watermark (
 )
 RETURNING batch_id;
 
+-- name: UpdateBatchWatermarkStats :exec
+UPDATE ingest_batch_watermark
+SET event_count = $2,
+    min_created_at = $3,
+    max_created_at = $4
+WHERE batch_id = $1;
+
+-- name: DeleteBatchWatermarkByID :exec
+DELETE FROM ingest_batch_watermark
+WHERE batch_id = $1;
+
 -- name: ClaimSafeWatermarks :many
 -- 仅认领 commit_xid 严格小于当前事务快照最小活跃事务号的已提交批次，消除并发事务未提交导致的跳批（规范 §8.4）。
 SELECT

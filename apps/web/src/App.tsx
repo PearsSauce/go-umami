@@ -19,9 +19,9 @@ import {
   type WebsiteItem,
 } from "./shared/apiClient";
 import type { AppRoute, WebsiteSubTab } from "./shared/AppShell";
-import { buildDateWindow, type CustomDateRange, type DateRangePreset } from "./shared/dateRange";
 import { ErrorBoundary } from "./shared/ErrorBoundary";
 import { PageViewSkeleton } from "./shared/PageSkeletons";
+import { useAnalyticsContext } from "./shared/useAnalyticsContext";
 import {
   getSystemPrefersDark,
   loadStoredThemeMode,
@@ -80,6 +80,15 @@ const UsersPage = lazy(() =>
 );
 const SettingsPage = lazy(() =>
   import("./feature/platform/settings/SettingsPage").then((m) => ({ default: m.SettingsPage })),
+);
+const ProfilePasswordCard = lazy(() =>
+  import("./feature/iam/user/ProfilePasswordCard").then((m) => ({ default: m.ProfilePasswordCard })),
+);
+const SecurityCenter = lazy(() =>
+  import("./feature/iam/security/SecurityCenter").then((m) => ({ default: m.SecurityCenter })),
+);
+const ApiKeyManager = lazy(() =>
+  import("./feature/iam/apikey/ApiKeyManager").then((m) => ({ default: m.ApiKeyManager })),
 );
 
 const SESSION_STORAGE_KEY = "umami_auth_session";
@@ -220,12 +229,31 @@ export function App() {
   const [adminWebsitesTotal, setAdminWebsitesTotal] = useState<number>(0);
   const [websitesLoaded, setWebsitesLoaded] = useState<boolean>(false);
   const [activeSiteId, setActiveSiteId] = useState<string>("");
-  const [datePreset, setDatePreset] = useState<DateRangePreset>("7d");
-  const [customDateRange, setCustomDateRange] = useState<CustomDateRange | null>(null);
-  const [timezone, setTimezone] = useState<string>("Asia/Shanghai");
   const [siteSettings, setSiteSettings] = useState<PublicSiteSettings>(DEFAULT_PUBLIC_SITE_SETTINGS);
+  const [publicSettingsLoaded, setPublicSettingsLoaded] = useState<boolean>(false);
   const sessionRef = useRef<StoredSession | null>(session);
   sessionRef.current = session;
+
+  const activeWebsite = useMemo(() => {
+    const targetId = route.section === "websites" && route.websiteId ? route.websiteId : activeSiteId;
+    if (!targetId) return websites[0] ?? adminWebsites[0];
+    return websites.find((w) => w.ID === targetId) ?? adminWebsites.find((w) => w.ID === targetId);
+  }, [route, activeSiteId, websites, adminWebsites]);
+
+  const {
+    datePreset,
+    setDatePreset,
+    customDateRange,
+    setCustomDateRange,
+    timezone,
+    setTimezone,
+    windowBounds,
+    buildUrlWithContext,
+  } = useAnalyticsContext({
+    siteTimezone: activeWebsite?.ReportTimezone,
+    systemDefaultTimezone: publicSettingsLoaded ? siteSettings.default_timezone : undefined,
+    enabled: !shareSlug,
+  });
 
   useEffect(() => {
     let cancelled = false;
@@ -234,12 +262,13 @@ export function App() {
         const pub = await fetchPublicSiteSettings();
         if (!cancelled) {
           setSiteSettings(pub);
-          if (pub.default_timezone) {
-            setTimezone((prev) => prev || pub.default_timezone);
-          }
+          setPublicSettingsLoaded(true);
         }
       } catch {
         // 读取公开站点品牌失败时回落默认配置，不阻断页面加载。
+        if (!cancelled) {
+          setPublicSettingsLoaded(true);
+        }
       }
     })();
     return () => {
@@ -263,11 +292,6 @@ export function App() {
     link.href = favicon;
   }, [siteSettings.site_favicon_url]);
 
-  const windowBounds = useMemo(
-    () => buildDateWindow(datePreset, timezone, new Date(), customDateRange),
-    [datePreset, timezone, customDateRange],
-  );
-
   useEffect(() => {
     setSystemDark(getSystemPrefersDark());
     return subscribeSystemTheme(setSystemDark);
@@ -289,16 +313,19 @@ export function App() {
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
 
-  const navigate = useCallback((next: AppRoute) => {
-    setRoute(next);
-    if (next.websiteId) {
-      setActiveSiteId(next.websiteId);
-    }
-    const targetPath = routeToPath(next);
-    if (window.location.pathname !== targetPath) {
-      window.history.pushState({}, "", targetPath);
-    }
-  }, []);
+  const navigate = useCallback(
+    (next: AppRoute) => {
+      setRoute(next);
+      if (next.websiteId) {
+        setActiveSiteId(next.websiteId);
+      }
+      const targetPath = routeToPath(next);
+      if (window.location.pathname !== targetPath) {
+        window.history.pushState({}, "", buildUrlWithContext(targetPath));
+      }
+    },
+    [buildUrlWithContext],
+  );
 
   const clearSession = useCallback(() => {
     setActiveAccessToken(null);
@@ -433,7 +460,6 @@ export function App() {
           if (prev && pool.some((w) => w.ID === prev)) return prev;
           return pool[0].ID;
         });
-        setTimezone((prev) => prev || pool[0].ReportTimezone || "Asia/Shanghai");
       }
     } catch (err) {
       if (
@@ -789,9 +815,19 @@ export function App() {
           return (
             <SettingsPage
               token={session.token}
-              username={session.username}
               userRole={session.role}
-              onProfileChanged={refreshProfileAndWebsites}
+              profileSlot={
+                <ProfilePasswordCard
+                  token={session.token}
+                  username={session.username}
+                  role={session.role}
+                  onProfileChanged={refreshProfileAndWebsites}
+                />
+              }
+              renderSecuritySlot={(onStepUpIssued) => (
+                <SecurityCenter token={session.token} username={session.username} onStepUpIssued={onStepUpIssued} />
+              )}
+              apiKeysSlot={<ApiKeyManager token={session.token} userRole={session.role} />}
               onSiteSettingsSaved={setSiteSettings}
             />
           );

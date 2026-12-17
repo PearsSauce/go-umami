@@ -11,6 +11,7 @@ import (
 	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	rollupdomain "umami-go/internal/analytics/rollup/domain"
 	"umami-go/internal/analytics/rollup/infrastructure/repository/db"
@@ -206,6 +207,7 @@ func (r *RollupRepo) MergeDimHourly(ctx context.Context, websiteID uuid.UUID, de
 	for _, d := range deltas {
 		merged := d.Bitmap.Clone()
 		pv := d.Pageviews
+		ev := d.Events
 		prev, err := q.GetDimHourlyForUpdate(ctx, db.GetDimHourlyForUpdateParams{
 			WebsiteID: websiteID,
 			UtcHour:   d.Key.UTCHour.UTC(),
@@ -222,6 +224,7 @@ func (r *RollupRepo) MergeDimHourly(ctx context.Context, websiteID uuid.UUID, de
 			}
 			merged.Or(prevBM)
 			pv += prev.Pageviews
+			ev += prev.Events
 		}
 		raw, encErr := encodeBitmap(merged)
 		if encErr != nil {
@@ -234,6 +237,7 @@ func (r *RollupRepo) MergeDimHourly(ctx context.Context, websiteID uuid.UUID, de
 			DimValue:  d.Key.DimValue,
 			UvBm:      raw,
 			Pageviews: pv,
+			Events:    ev,
 		}); err != nil {
 			return fmt.Errorf("upsert dim_uv_hourly: %w", err)
 		}
@@ -586,7 +590,24 @@ func (r *RollupRepo) ListDailyRowsMissingVisitStats(ctx context.Context, maxLoca
 	return out, nil
 }
 
-// ApplyDailyVisitStatsBackfill 幂等回填单日访次/跳出/停留秒数（仅当 visits=0 且有流量时生效）。
+// GetEarliestPendingBackfillDay 查询仍未完成访次统计回填的最早自然日，供留存清理设置前置删除闸门。
+func (r *RollupRepo) GetEarliestPendingBackfillDay(ctx context.Context, maxLocalDay time.Time) (*time.Time, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	day, err := q.GetEarliestPendingBackfillDay(ctx, maxLocalDay)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("get earliest pending backfill day: %w", err)
+	}
+	d := day.UTC()
+	return &d, nil
+}
+
+// ApplyDailyVisitStatsBackfill 幂等回填单日访次/跳出/停留秒数（仅当尚未回填且 visits=0 有流量时生效）。
 func (r *RollupRepo) ApplyDailyVisitStatsBackfill(
 	ctx context.Context,
 	websiteID uuid.UUID,
@@ -605,6 +626,43 @@ func (r *RollupRepo) ApplyDailyVisitStatsBackfill(
 		Bounces:          bounces,
 		TotalDurationSec: durationSec,
 		UpdatedAt:        now.UTC(),
+	})
+}
+
+// MarkDailyVisitStatsBackfilled 将无原始明细可回填的历史孤行标记为已确认回填，避免阻断后续留存清理闸门。
+func (r *RollupRepo) MarkDailyVisitStatsBackfilled(ctx context.Context, websiteID uuid.UUID, localDay time.Time, now time.Time) (int64, error) {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return q.MarkSiteTZDailyVisitBackfilled(ctx, db.MarkSiteTZDailyVisitBackfilledParams{
+		WebsiteID: websiteID,
+		LocalDay:  localDay,
+		UpdatedAt: now.UTC(),
+	})
+}
+
+// AdvanceDimCompleteSince 在删除超期维表行前推进维表完整覆盖起始水位，防止半删小时桶被误路由。
+func (r *RollupRepo) AdvanceDimCompleteSince(ctx context.Context, cutoffHour, now time.Time) error {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	return q.AdvanceDimCompleteSince(ctx, db.AdvanceDimCompleteSinceParams{
+		DimCompleteSince: pgtype.Timestamptz{Time: cutoffHour.UTC().Truncate(time.Hour), Valid: true},
+		UpdatedAt:        now.UTC(),
+	})
+}
+
+// AdvanceHourlyCompleteSince 在删除超期全站小时位图前推进小时表完整覆盖起始水位。
+func (r *RollupRepo) AdvanceHourlyCompleteSince(ctx context.Context, cutoffHour, now time.Time) error {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	return q.AdvanceHourlyCompleteSince(ctx, db.AdvanceHourlyCompleteSinceParams{
+		HourlyCompleteSince: pgtype.Timestamptz{Time: cutoffHour.UTC().Truncate(time.Hour), Valid: true},
+		UpdatedAt:           now.UTC(),
 	})
 }
 

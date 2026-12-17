@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/labstack/echo/v5"
@@ -64,6 +65,7 @@ var AllModules = fx.Options(
 		NewBoardWebsitePermissionAdapter,
 		NewAuthMiddleware,
 		NewCachedWebsiteLookupAdapter,
+		NewWebsiteLifecycleAdapter,
 		NewEventRateLimitAdapter,
 		NewTelemetryWebsiteLookupAdapter,
 		NewVitalsWebsiteLookupAdapter,
@@ -123,19 +125,36 @@ type dbPools struct {
 	replica *pgxpool.Pool
 }
 
-// NewPools 初始化主库与可选只读副本连接池，并绑定优雅关闭钩子。
+// NewPools 初始化主库与可选只读副本连接池（显式设置上下限与生命周期），并绑定优雅关闭钩子。
 func NewPools(lc fx.Lifecycle, env config.EnvConfig) (*dbPools, error) {
 	if env.DatabaseURL == "" {
 		return nil, fmt.Errorf("DATABASE_URL is required")
 	}
 	ctx := context.Background()
-	primary, err := pgxpool.New(ctx, env.DatabaseURL)
+	primaryCfg, err := buildPoolConfig(env.DatabaseURL, env.DBMaxConns, env.DBMinConns, env)
+	if err != nil {
+		return nil, fmt.Errorf("parse primary database config: %w", err)
+	}
+	primary, err := pgxpool.NewWithConfig(ctx, primaryCfg)
 	if err != nil {
 		return nil, fmt.Errorf("connect primary database: %w", err)
 	}
 	var replica *pgxpool.Pool
 	if env.DatabaseReplicaURL != "" {
-		replica, err = pgxpool.New(ctx, env.DatabaseReplicaURL)
+		repMax := env.DBReplicaMaxConns
+		if repMax <= 0 {
+			repMax = 15
+		}
+		repMin := env.DBMinConns
+		if repMin > repMax {
+			repMin = repMax
+		}
+		replicaCfg, err := buildPoolConfig(env.DatabaseReplicaURL, repMax, repMin, env)
+		if err != nil {
+			primary.Close()
+			return nil, fmt.Errorf("parse replica database config: %w", err)
+		}
+		replica, err = pgxpool.NewWithConfig(ctx, replicaCfg)
 		if err != nil {
 			primary.Close()
 			return nil, fmt.Errorf("connect replica database: %w", err)
@@ -153,6 +172,40 @@ func NewPools(lc fx.Lifecycle, env config.EnvConfig) (*dbPools, error) {
 	return &dbPools{primary: primary, replica: replica}, nil
 }
 
+func buildPoolConfig(dsn string, maxConns, minConns int32, env config.EnvConfig) (*pgxpool.Config, error) {
+	cfg, err := pgxpool.ParseConfig(dsn)
+	if err != nil {
+		return nil, err
+	}
+	if maxConns <= 0 {
+		maxConns = 25
+	}
+	if minConns < 0 {
+		minConns = 2
+	}
+	if minConns > maxConns {
+		minConns = maxConns
+	}
+	cfg.MaxConns = maxConns
+	cfg.MinConns = minConns
+	if env.DBConnMaxLifetime > 0 {
+		cfg.MaxConnLifetime = env.DBConnMaxLifetime
+	} else {
+		cfg.MaxConnLifetime = 30 * time.Minute
+	}
+	if env.DBConnMaxIdleTime > 0 {
+		cfg.MaxConnIdleTime = env.DBConnMaxIdleTime
+	} else {
+		cfg.MaxConnIdleTime = 5 * time.Minute
+	}
+	if env.DBHealthCheckPeriod > 0 {
+		cfg.HealthCheckPeriod = env.DBHealthCheckPeriod
+	} else {
+		cfg.HealthCheckPeriod = 30 * time.Second
+	}
+	return cfg, nil
+}
+
 func NewTransactionManager(pools *dbPools) database.TransactionManager {
 	return database.NewPoolManager(pools.primary, pools.replica)
 }
@@ -161,11 +214,32 @@ func NewReplicaTransactionManager(pools *dbPools) database.ReplicaTransactionMan
 	return database.NewPoolManager(pools.primary, pools.replica)
 }
 
-// RegisterHTTPServerLifecycle 使用 Echo v5 标准 http.Server 启动与优雅停机。
+// RegisterHTTPServerLifecycle 使用 Echo v5 标准 http.Server 启动与优雅停机，并显式设置连接超时防慢连接耗尽资源。
 func RegisterHTTPServerLifecycle(lc fx.Lifecycle, e *echo.Echo, env config.EnvConfig) {
+	readHeaderTimeout := env.HTTPReadHeaderTimeout
+	if readHeaderTimeout <= 0 {
+		readHeaderTimeout = 10 * time.Second
+	}
+	readTimeout := env.HTTPReadTimeout
+	if readTimeout <= 0 {
+		readTimeout = 30 * time.Second
+	}
+	writeTimeout := env.HTTPWriteTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = 60 * time.Second
+	}
+	idleTimeout := env.HTTPIdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = 120 * time.Second
+	}
 	srv := &http.Server{
-		Addr:    env.ListenAddr,
-		Handler: e,
+		Addr:              env.ListenAddr,
+		Handler:           e,
+		ReadHeaderTimeout: readHeaderTimeout,
+		ReadTimeout:       readTimeout,
+		WriteTimeout:      writeTimeout,
+		IdleTimeout:       idleTimeout,
+		MaxHeaderBytes:    1 << 20,
 	}
 	lc.Append(fx.Hook{
 		OnStart: func(context.Context) error {

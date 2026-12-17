@@ -857,6 +857,141 @@ paths:
       responses:
         "200":
           description: 分层清理执行结果报告
+  /v1/platform/settings/public:
+    get:
+      operationId: getPublicSiteSettings
+      summary: 读取脱敏公开站点品牌、页脚合规信息与默认时区配置（无凭据匿名访问）
+      responses:
+        "200":
+          description: 公开站点配置
+  /v1/workspace/website/admin:
+    get:
+      operationId: listAdminWebsites
+      summary: 管理员分页查看全局所有站点及所属用户/团队摘要
+      responses:
+        "200":
+          description: 全局站点分页列表
+  /v1/workspace/website/admin/{id}:
+    patch:
+      operationId: adminUpdateWebsite
+      summary: 管理员更新任意站点名称、域名或主报表时区
+      responses:
+        "200":
+          description: 更新后的站点
+    delete:
+      operationId: adminDeleteWebsite
+      summary: 管理员软删除任意站点并清空公开分享标识
+      responses:
+        "200":
+          description: 已软删除
+  /v1/workspace/website/admin/{id}/reset:
+    post:
+      operationId: adminResetWebsite
+      summary: 管理员清空任意站点全部事件、汇总、遥测与性能指标并写入 reset_at
+      responses:
+        "200":
+          description: 重置后的站点
+  /v1/workspace/website/admin/{id}/share:
+    patch:
+      operationId: adminUpdateWebsiteShare
+      summary: 管理员开启或关闭任意站点公开分享链接
+      responses:
+        "200":
+          description: 更新后的站点
+  /v1/workspace/website/admin/{id}/transfer:
+    patch:
+      operationId: adminTransferWebsiteOwnership
+      summary: 管理员转移任意站点归属至目标用户或团队
+      responses:
+        "200":
+          description: 转移后的站点
+  /v1/iam/team/me/{team_id}:
+    delete:
+      operationId: deleteMyTeam
+      summary: 团队所有者解散自己拥有的团队（解除站点绑定并清理成员关系）
+      responses:
+        "200":
+          description: 已解散
+  /v1/iam/team/me/{team_id}/websites:
+    get:
+      operationId: listMyTeamWebsites
+      summary: 团队成员查看归属该团队的站点列表
+      responses:
+        "200":
+          description: 团队站点列表
+  /v1/iam/team/admin:
+    get:
+      operationId: listAdminTeams
+      summary: 管理员分页查看全局所有团队及成员/站点统计
+      responses:
+        "200":
+          description: 全局团队分页列表
+  /v1/iam/team/admin/{team_id}:
+    delete:
+      operationId: adminDeleteTeam
+      summary: 管理员解散任意团队并解除其站点绑定
+      responses:
+        "200":
+          description: 已解散
+  /v1/iam/team/admin/{team_id}/members:
+    get:
+      operationId: adminListTeamMembers
+      summary: 管理员查看任意团队的成员与角色列表
+      responses:
+        "200":
+          description: 团队成员列表
+    post:
+      operationId: adminAddTeamMember
+      summary: 管理员向任意团队添加成员并指定团队角色
+      responses:
+        "201":
+          description: 成员添加成功
+  /v1/iam/team/admin/{team_id}/members/{user_id}:
+    patch:
+      operationId: adminUpdateTeamMemberRole
+      summary: 管理员变更任意团队成员的团队角色
+      responses:
+        "200":
+          description: 角色更新成功
+    delete:
+      operationId: adminRemoveTeamMember
+      summary: 管理员移出任意团队成员
+      responses:
+        "200":
+          description: 移出成功
+  /v1/iam/team/admin/{team_id}/websites:
+    get:
+      operationId: adminListTeamWebsites
+      summary: 管理员查看归属任意团队的站点列表
+      responses:
+        "200":
+          description: 团队站点列表
+  /v1/iam/team/admin/{team_id}/access-code:
+    post:
+      operationId: adminRotateTeamAccessCode
+      summary: 管理员轮换任意团队的加入邀请码
+      responses:
+        "200":
+          description: 新邀请码
+  /mcp:
+    get:
+      operationId: mcpStreamableGet
+      summary: 只读 MCP Streamable HTTP 服务端事件流入口（受 Bearer 鉴权与限流保护）
+      responses:
+        "200":
+          description: MCP 事件流
+    post:
+      operationId: mcpStreamablePost
+      summary: 只读 MCP JSON-RPC 2.0 工具调用入口（10 项站点运营分析只读工具）
+      responses:
+        "200":
+          description: JSON-RPC 响应
+    delete:
+      operationId: mcpStreamableDelete
+      summary: 关闭并清理指定 Mcp-Session-Id 会话上下文
+      responses:
+        "204":
+          description: 会话已清理
 components:
   schemas:
     OverviewStats:

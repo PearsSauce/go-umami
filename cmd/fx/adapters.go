@@ -27,6 +27,7 @@ import (
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
 	secdomain "umami-go/internal/iam/security/domain"
 	teamdomain "umami-go/internal/iam/team/domain"
+	usercmd "umami-go/internal/iam/user/application/command"
 	userdomain "umami-go/internal/iam/user/domain"
 	eventdomain "umami-go/internal/ingest/event/domain"
 	teledomain "umami-go/internal/ingest/telemetry/domain"
@@ -350,59 +351,74 @@ type websiteTimezoneAdapter struct {
 	sites websitedomain.Repository
 }
 
-// NewWebsiteTimezoneAdapter 将 workspace.website 绑定至 analytics.rollup 时区窄口。
+// NewWebsiteTimezoneAdapter 将 workspace.website 绑定至 analytics.rollup 时区与生命周期窄口。
 func NewWebsiteTimezoneAdapter(sites websitedomain.Repository) rollupdomain.WebsiteTimezoneReader {
 	return &websiteTimezoneAdapter{sites: sites}
 }
 
-func (a *websiteTimezoneAdapter) GetReportTimezone(ctx context.Context, websiteID uuid.UUID) (string, error) {
-	site, err := a.sites.FindByID(ctx, websiteID)
+func (a *websiteTimezoneAdapter) GetWebsiteRollupMeta(ctx context.Context, websiteID uuid.UUID) (rollupdomain.WebsiteRollupMeta, error) {
+	lc, err := a.sites.FindLifecycleByID(ctx, websiteID)
 	if err != nil {
-		return "", err
+		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
+			return rollupdomain.WebsiteRollupMeta{Active: false}, nil
+		}
+		return rollupdomain.WebsiteRollupMeta{}, err
 	}
-	return site.ReportTimezone, nil
+	return rollupdomain.WebsiteRollupMeta{
+		ReportTimezone: lc.ReportTimezone,
+		Active:         lc.IsActive(),
+		ResetAt:        lc.ResetAt,
+	}, nil
+}
+
+type websiteLifecycleAdapter struct {
+	sites websitedomain.Repository
+}
+
+// NewWebsiteLifecycleAdapter 将 workspace.website 生命周期状态绑定至 ingest.event 批刷过滤窄口。
+func NewWebsiteLifecycleAdapter(sites websitedomain.Repository) eventdomain.WebsiteLifecycleReader {
+	return &websiteLifecycleAdapter{sites: sites}
+}
+
+func (a *websiteLifecycleAdapter) ListLifecyclesByIDs(ctx context.Context, websiteIDs []uuid.UUID) (map[uuid.UUID]eventdomain.WebsiteLifecycleState, error) {
+	rows, err := a.sites.ListLifecyclesByIDs(ctx, websiteIDs)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]eventdomain.WebsiteLifecycleState, len(rows))
+	for id, lc := range rows {
+		out[id] = eventdomain.WebsiteLifecycleState{
+			Active:  lc.IsActive(),
+			ResetAt: lc.ResetAt,
+		}
+	}
+	return out, nil
 }
 
 type websiteAccessAdapter struct {
-	sites websitedomain.Repository
-	teams teamdomain.Repository
+	sites    websitedomain.Repository
+	teamPerm websitedomain.TeamPermissionReader
 }
 
-// NewWebsiteAccessAdapter 将 workspace.website 与 iam.team 绑定至 analytics.overview 多租户鉴权窄口。
-// 站点创建者及所属团队的任意合法角色（含 team-view-only）均可读取分析报表，非成员一律拒绝。
+// NewWebsiteAccessAdapter 将 workspace.website 统一鉴权服务绑定至 analytics.overview 多租户鉴权窄口。
 func NewWebsiteAccessAdapter(sites websitedomain.Repository, teams teamdomain.Repository) overviewdomain.WebsiteAccessReader {
-	return &websiteAccessAdapter{sites: sites, teams: teams}
+	return &websiteAccessAdapter{sites: sites, teamPerm: NewWebsiteTeamPermissionAdapter(teams)}
 }
 
 func (a *websiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (overviewdomain.WebsiteScope, error) {
-	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
-		return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
-	}
-	site, err := a.sites.FindByID(ctx, websiteID)
+	grant, err := websitequery.AuthorizeWebsiteAccess(ctx, a.sites, a.teamPerm, principalID, websiteID, websitequery.AdminInspectReadAllowed)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
 			return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteNotFound
 		}
 		return overviewdomain.WebsiteScope{}, err
 	}
-	if site.UserID != principalID {
-		allowed := false
-		if site.TeamID != nil {
-			member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-			if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-				return overviewdomain.WebsiteScope{}, mErr
-			}
-			if mErr == nil && teamdomain.CanReadWebsite(member.Role) {
-				allowed = true
-			}
-		}
-		if !allowed && !auth.IsAdminReadInspect(ctx, principalID) {
-			return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
-		}
+	if grant.Level == websitequery.WebsiteAccessNone {
+		return overviewdomain.WebsiteScope{}, overviewdomain.ErrWebsiteForbidden
 	}
 	return overviewdomain.WebsiteScope{
-		WebsiteID:      site.ID,
-		ReportTimezone: site.ReportTimezone,
+		WebsiteID:      grant.Website.ID,
+		ReportTimezone: grant.Website.ReportTimezone,
 	}, nil
 }
 
@@ -697,44 +713,29 @@ func (a *webembedSiteBrandReaderAdapter) CurrentSiteBrand() webembeddomain.SiteB
 }
 
 type reportWebsiteAccessAdapter struct {
-	sites websitedomain.Repository
-	teams teamdomain.Repository
+	sites    websitedomain.Repository
+	teamPerm websitedomain.TeamPermissionReader
 }
 
-// NewReportWebsiteAccessAdapter 将 workspace.website 与 iam.team 绑定至 analytics.report 多租户鉴权窄口。
+// NewReportWebsiteAccessAdapter 将 workspace.website 统一鉴权服务绑定至 analytics.report 多租户鉴权窄口。
 func NewReportWebsiteAccessAdapter(sites websitedomain.Repository, teams teamdomain.Repository) reportdomain.WebsiteAccessReader {
-	return &reportWebsiteAccessAdapter{sites: sites, teams: teams}
+	return &reportWebsiteAccessAdapter{sites: sites, teamPerm: NewWebsiteTeamPermissionAdapter(teams)}
 }
 
 func (a *reportWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (reportdomain.WebsiteScope, error) {
-	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
-		return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
-	}
-	site, err := a.sites.FindByID(ctx, websiteID)
+	grant, err := websitequery.AuthorizeWebsiteAccess(ctx, a.sites, a.teamPerm, principalID, websiteID, websitequery.AdminInspectReadAllowed)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
 			return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteNotFound
 		}
 		return reportdomain.WebsiteScope{}, err
 	}
-	if site.UserID != principalID {
-		allowed := false
-		if site.TeamID != nil {
-			member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-			if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-				return reportdomain.WebsiteScope{}, mErr
-			}
-			if mErr == nil && teamdomain.CanReadWebsite(member.Role) {
-				allowed = true
-			}
-		}
-		if !allowed && !auth.IsAdminReadInspect(ctx, principalID) {
-			return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
-		}
+	if grant.Level == websitequery.WebsiteAccessNone {
+		return reportdomain.WebsiteScope{}, reportdomain.ErrWebsiteForbidden
 	}
 	return reportdomain.WebsiteScope{
-		WebsiteID:      site.ID,
-		ReportTimezone: site.ReportTimezone,
+		WebsiteID:      grant.Website.ID,
+		ReportTimezone: grant.Website.ReportTimezone,
 	}, nil
 }
 
@@ -762,135 +763,87 @@ func (a *apiKeyUserStatusAdapter) GetActiveUserRole(ctx context.Context, userID 
 }
 
 type segmentWebsitePermissionAdapter struct {
-	sites websitedomain.Repository
-	teams teamdomain.Repository
+	sites    websitedomain.Repository
+	teamPerm websitedomain.TeamPermissionReader
 }
 
-// NewSegmentWebsitePermissionAdapter 将 workspace.website 与 iam.team 绑定至 workspace.segment 多租户权限窄口。
+// NewSegmentWebsitePermissionAdapter 将 workspace.website 统一鉴权服务绑定至 workspace.segment 多租户权限窄口。
 func NewSegmentWebsitePermissionAdapter(sites websitedomain.Repository, teams teamdomain.Repository) segmentdomain.WebsitePermissionReader {
-	return &segmentWebsitePermissionAdapter{sites: sites, teams: teams}
+	return &segmentWebsitePermissionAdapter{sites: sites, teamPerm: NewWebsiteTeamPermissionAdapter(teams)}
 }
 
 func (a *segmentWebsitePermissionAdapter) CheckWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (segmentdomain.AccessLevel, error) {
-	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
-		return segmentdomain.AccessNone, nil
-	}
-	site, err := a.sites.FindByID(ctx, websiteID)
+	grant, err := websitequery.AuthorizeWebsiteAccess(ctx, a.sites, a.teamPerm, principalID, websiteID, websitequery.AdminInspectReadAllowed)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
 			return segmentdomain.AccessNone, nil
 		}
 		return segmentdomain.AccessNone, err
 	}
-	if site.UserID == principalID {
+	switch grant.Level {
+	case websitequery.WebsiteAccessWrite:
 		return segmentdomain.AccessWrite, nil
-	}
-	if site.TeamID != nil {
-		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-		if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-			return segmentdomain.AccessNone, mErr
-		}
-		if mErr == nil {
-			if teamdomain.CanWriteWebsite(member.Role) {
-				return segmentdomain.AccessWrite, nil
-			}
-			if teamdomain.CanReadWebsite(member.Role) {
-				return segmentdomain.AccessRead, nil
-			}
-		}
-	}
-	if auth.IsAdminReadInspect(ctx, principalID) {
+	case websitequery.WebsiteAccessRead:
 		return segmentdomain.AccessRead, nil
+	default:
+		return segmentdomain.AccessNone, nil
 	}
-	return segmentdomain.AccessNone, nil
 }
 
 type linkWebsitePermissionAdapter struct {
-	sites websitedomain.Repository
-	teams teamdomain.Repository
+	sites    websitedomain.Repository
+	teamPerm websitedomain.TeamPermissionReader
 }
 
-// NewLinkWebsitePermissionAdapter 将 workspace.website 与 iam.team 绑定至 workspace.link 站点读写权限窄口。
+// NewLinkWebsitePermissionAdapter 将 workspace.website 统一鉴权服务绑定至 workspace.link 站点读写权限窄口。
 func NewLinkWebsitePermissionAdapter(sites websitedomain.Repository, teams teamdomain.Repository) linkdomain.WebsitePermissionReader {
-	return &linkWebsitePermissionAdapter{sites: sites, teams: teams}
+	return &linkWebsitePermissionAdapter{sites: sites, teamPerm: NewWebsiteTeamPermissionAdapter(teams)}
 }
 
 func (a *linkWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (linkdomain.AccessLevel, error) {
-	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
-		return linkdomain.AccessNone, nil
-	}
-	site, err := a.sites.FindByID(ctx, websiteID)
+	grant, err := websitequery.AuthorizeWebsiteAccess(ctx, a.sites, a.teamPerm, principalID, websiteID, websitequery.AdminInspectReadAllowed)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
 			return linkdomain.AccessNone, linkdomain.ErrWebsiteNotFound
 		}
 		return linkdomain.AccessNone, err
 	}
-	if site.UserID == principalID {
+	switch grant.Level {
+	case websitequery.WebsiteAccessWrite:
 		return linkdomain.AccessWrite, nil
-	}
-	if site.TeamID != nil {
-		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-		if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-			return linkdomain.AccessNone, mErr
-		}
-		if mErr == nil {
-			if teamdomain.CanWriteWebsite(member.Role) {
-				return linkdomain.AccessWrite, nil
-			}
-			if teamdomain.CanReadWebsite(member.Role) {
-				return linkdomain.AccessRead, nil
-			}
-		}
-	}
-	if auth.IsAdminReadInspect(ctx, principalID) {
+	case websitequery.WebsiteAccessRead:
 		return linkdomain.AccessRead, nil
+	default:
+		return linkdomain.AccessNone, nil
 	}
-	return linkdomain.AccessNone, nil
 }
 
 type boardWebsitePermissionAdapter struct {
-	sites websitedomain.Repository
-	teams teamdomain.Repository
+	sites    websitedomain.Repository
+	teamPerm websitedomain.TeamPermissionReader
 }
 
-// NewBoardWebsitePermissionAdapter 将 workspace.website 与 iam.team 绑定至 workspace.board 站点读写权限窄口。
+// NewBoardWebsitePermissionAdapter 将 workspace.website 统一鉴权服务绑定至 workspace.board 站点读写权限窄口。
 func NewBoardWebsitePermissionAdapter(sites websitedomain.Repository, teams teamdomain.Repository) boarddomain.WebsitePermissionReader {
-	return &boardWebsitePermissionAdapter{sites: sites, teams: teams}
+	return &boardWebsitePermissionAdapter{sites: sites, teamPerm: NewWebsiteTeamPermissionAdapter(teams)}
 }
 
 func (a *boardWebsitePermissionAdapter) ResolveWebsiteAccess(ctx context.Context, principalID, websiteID uuid.UUID) (boarddomain.AccessLevel, error) {
-	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
-		return boarddomain.AccessNone, nil
-	}
-	site, err := a.sites.FindByID(ctx, websiteID)
+	grant, err := websitequery.AuthorizeWebsiteAccess(ctx, a.sites, a.teamPerm, principalID, websiteID, websitequery.AdminInspectInteractiveOnly)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
 			return boarddomain.AccessNone, boarddomain.ErrWebsiteNotFound
 		}
 		return boarddomain.AccessNone, err
 	}
-	if site.UserID == principalID {
+	switch grant.Level {
+	case websitequery.WebsiteAccessWrite:
 		return boarddomain.AccessWrite, nil
-	}
-	if site.TeamID != nil {
-		member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-		if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-			return boarddomain.AccessNone, mErr
-		}
-		if mErr == nil {
-			if teamdomain.CanWriteWebsite(member.Role) {
-				return boarddomain.AccessWrite, nil
-			}
-			if teamdomain.CanReadWebsite(member.Role) {
-				return boarddomain.AccessRead, nil
-			}
-		}
-	}
-	if auth.IsAdminInspect(ctx, principalID) {
+	case websitequery.WebsiteAccessRead:
 		return boarddomain.AccessRead, nil
+	default:
+		return boarddomain.AccessNone, nil
 	}
-	return boarddomain.AccessNone, nil
 }
 
 type telemetryWebsiteLookupAdapter struct {
@@ -920,13 +873,13 @@ func (a *vitalsWebsiteLookupAdapter) ExistsActive(ctx context.Context, websiteID
 }
 
 type experienceWebsiteAccessAdapter struct {
-	sites websitedomain.Repository
-	teams teamdomain.Repository
+	sites    websitedomain.Repository
+	teamPerm websitedomain.TeamPermissionReader
 }
 
-// NewExperienceWebsiteAccessAdapter 将 workspace.website 与 iam.team 绑定至 analytics.experience 多租户鉴权窄口。
+// NewExperienceWebsiteAccessAdapter 将 workspace.website 统一鉴权服务绑定至 analytics.experience 多租户鉴权窄口。
 func NewExperienceWebsiteAccessAdapter(sites websitedomain.Repository, teams teamdomain.Repository) expdomain.WebsiteAccessReader {
-	return &experienceWebsiteAccessAdapter{sites: sites, teams: teams}
+	return &experienceWebsiteAccessAdapter{sites: sites, teamPerm: NewWebsiteTeamPermissionAdapter(teams)}
 }
 
 func (a *experienceWebsiteAccessAdapter) AuthorizeWebsite(ctx context.Context, principalID, websiteID uuid.UUID) (expdomain.WebsiteScope, error) {
@@ -938,39 +891,19 @@ func (a *experienceWebsiteAccessAdapter) AuthorizeWebsiteWrite(ctx context.Conte
 }
 
 func (a *experienceWebsiteAccessAdapter) authorize(ctx context.Context, principalID, websiteID uuid.UUID, requireWrite bool) (expdomain.WebsiteScope, error) {
-	if !auth.IsWebsiteAllowed(ctx, principalID, websiteID) {
-		return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
-	}
-	site, err := a.sites.FindByID(ctx, websiteID)
+	grant, err := websitequery.AuthorizeWebsiteAccess(ctx, a.sites, a.teamPerm, principalID, websiteID, websitequery.AdminInspectReadAllowed)
 	if err != nil {
 		if errors.Is(err, websitedomain.ErrWebsiteNotFound) {
 			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteNotFound
 		}
 		return expdomain.WebsiteScope{}, err
 	}
-	if site.UserID != principalID {
-		allowed := false
-		if site.TeamID != nil {
-			member, mErr := a.teams.FindMember(ctx, *site.TeamID, principalID)
-			if mErr != nil && !errors.Is(mErr, teamdomain.ErrMemberNotFound) {
-				return expdomain.WebsiteScope{}, mErr
-			}
-			if mErr == nil {
-				if requireWrite {
-					allowed = teamdomain.CanWriteWebsite(member.Role)
-				} else {
-					allowed = teamdomain.CanReadWebsite(member.Role)
-				}
-			}
-		}
-		// 边界 2A：非成员平台管理员及显式授权 admin:analytics:read 的管理员只读密钥对他人站点仅放行只读巡检，不代改错误状态。
-		if !allowed && (requireWrite || !auth.IsAdminReadInspect(ctx, principalID)) {
-			return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
-		}
+	if grant.Level == websitequery.WebsiteAccessNone || (requireWrite && grant.Level != websitequery.WebsiteAccessWrite) {
+		return expdomain.WebsiteScope{}, expdomain.ErrWebsiteForbidden
 	}
 	return expdomain.WebsiteScope{
-		WebsiteID:      site.ID,
-		ReportTimezone: site.ReportTimezone,
+		WebsiteID:      grant.Website.ID,
+		ReportTimezone: grant.Website.ReportTimezone,
 	}, nil
 }
 
@@ -1106,12 +1039,12 @@ func (a *authnUserRegistrarAdapter) CreateStandardUser(ctx context.Context, id u
 }
 
 type oidcUserProvisionerAdapter struct {
-	users userdomain.Repository
+	uc *usercmd.ProvisionOIDCUser
 }
 
-// NewOIDCUserProvisionerAdapter 将 iam.user 仓储绑定至 iam.authn 的 OIDC 自动建号与账号绑定窄口。
+// NewOIDCUserProvisionerAdapter 将 iam.user 的 OIDC 建号用例绑定至 iam.authn 窄口。
 func NewOIDCUserProvisionerAdapter(users userdomain.Repository) authndomain.OIDCUserProvisioner {
-	return &oidcUserProvisionerAdapter{users: users}
+	return &oidcUserProvisionerAdapter{uc: usercmd.NewProvisionOIDCUser(users)}
 }
 
 func (a *oidcUserProvisionerAdapter) ResolveOrProvisionOIDCUser(
@@ -1120,202 +1053,34 @@ func (a *oidcUserProvisionerAdapter) ResolveOrProvisionOIDCUser(
 	policy authndomain.OIDCProvisionPolicy,
 	now time.Time,
 ) (authndomain.OIDCProvisionResult, error) {
-	ident, err := a.users.FindIdentityBySubject(ctx, profile.Provider, profile.Issuer, profile.Subject)
-	if err == nil {
-		if uErr := a.users.UpdateIdentityProfile(
-			ctx,
-			profile.Provider,
-			profile.Issuer,
-			profile.Subject,
-			profile.Email,
-			profile.EmailVerified,
-			profile.DisplayName,
-			profile.AvatarURL,
-			now,
-		); uErr != nil {
-			return authndomain.OIDCProvisionResult{}, uErr
-		}
-		if pErr := a.users.UpdateUserProfile(
-			ctx,
-			ident.UserID,
-			profile.DisplayName,
-			profile.Email,
-			profile.EmailVerified,
-			profile.AvatarURL,
-			now,
-		); pErr != nil {
-			return authndomain.OIDCProvisionResult{}, pErr
-		}
-		u, fErr := a.users.FindByID(ctx, ident.UserID)
-		if fErr != nil {
-			return authndomain.OIDCProvisionResult{}, fErr
-		}
-		if policy.PromoteToAdmin && u.Role != userdomain.RoleAdmin {
-			if rErr := a.users.UpdateUserRole(ctx, u.ID, userdomain.RoleAdmin, now); rErr != nil {
-				return authndomain.OIDCProvisionResult{}, rErr
-			}
-			u.Role = userdomain.RoleAdmin
-		}
-		return authndomain.OIDCProvisionResult{
-			UserID:   u.ID,
-			Username: u.Username,
-			Role:     u.Role,
-			Disabled: u.Disabled,
-		}, nil
-	}
-	if !errors.Is(err, userdomain.ErrIdentityNotFound) {
-		return authndomain.OIDCProvisionResult{}, err
-	}
-
-	// 已验证邮箱自动认领：仅当上游明确返回 email_verified=true、本地恰好存在唯一同邮箱账号且尚未绑定同提供方外部主体时，
-	// 自动完成绑定并同步昵称/头像，避免已存在的 admin 或历史账号重复建号，同时杜绝未验证邮箱劫持风险。
-	if profile.EmailVerified && strings.TrimSpace(profile.Email) != "" {
-		matches, emailErr := a.users.FindByEmail(ctx, strings.TrimSpace(profile.Email))
-		if emailErr != nil {
-			return authndomain.OIDCProvisionResult{}, emailErr
-		}
-		if len(matches) == 1 {
-			candidate := matches[0]
-			existingIdents, idListErr := a.users.ListIdentitiesByUserID(ctx, candidate.ID)
-			if idListErr != nil {
-				return authndomain.OIDCProvisionResult{}, idListErr
-			}
-			alreadyLinkedSameProvider := false
-			for _, ex := range existingIdents {
-				if ex.Provider == profile.Provider {
-					alreadyLinkedSameProvider = true
-					break
-				}
-			}
-			if !alreadyLinkedSameProvider {
-				identID, idErr := userdomain.NewUserID()
-				if idErr != nil {
-					return authndomain.OIDCProvisionResult{}, idErr
-				}
-				if cErr := a.users.CreateIdentity(ctx, userdomain.UserIdentity{
-					ID:            identID,
-					UserID:        candidate.ID,
-					Provider:      profile.Provider,
-					Issuer:        profile.Issuer,
-					Subject:       profile.Subject,
-					Email:         profile.Email,
-					EmailVerified: profile.EmailVerified,
-					DisplayName:   profile.DisplayName,
-					AvatarURL:     profile.AvatarURL,
-					CreatedAt:     now,
-					UpdatedAt:     now,
-				}); cErr != nil {
-					if errors.Is(cErr, userdomain.ErrIdentityAlreadyLinked) {
-						return authndomain.OIDCProvisionResult{}, authndomain.ErrOIDCIdentityConflict
-					}
-					return authndomain.OIDCProvisionResult{}, cErr
-				}
-				if pErr := a.users.UpdateUserProfile(
-					ctx,
-					candidate.ID,
-					profile.DisplayName,
-					profile.Email,
-					profile.EmailVerified,
-					profile.AvatarURL,
-					now,
-				); pErr != nil {
-					return authndomain.OIDCProvisionResult{}, pErr
-				}
-				if policy.PromoteToAdmin && candidate.Role != userdomain.RoleAdmin {
-					if rErr := a.users.UpdateUserRole(ctx, candidate.ID, userdomain.RoleAdmin, now); rErr != nil {
-						return authndomain.OIDCProvisionResult{}, rErr
-					}
-					candidate.Role = userdomain.RoleAdmin
-				}
-				return authndomain.OIDCProvisionResult{
-					UserID:   candidate.ID,
-					Username: candidate.Username,
-					Role:     candidate.Role,
-					Disabled: candidate.Disabled,
-				}, nil
-			}
-		}
-	}
-
-	if !policy.AllowAutoProvision {
-		return authndomain.OIDCProvisionResult{}, authndomain.ErrOIDCAutoProvisionOff
-	}
-
-	// 预先探查候选用户名唯一性，避免在 PostgreSQL 事务内触发唯一键异常导致整个事务进入 aborted 状态。
-	candidates := userdomain.SanitizeOIDCUsernameCandidates(profile.PreferredUsername, profile.Email, profile.Subject)
-	chosenUsername := ""
-	for _, cand := range candidates {
-		_, findErr := a.users.FindByUsername(ctx, cand)
-		if errors.Is(findErr, userdomain.ErrUserNotFound) {
-			chosenUsername = cand
-			break
-		}
-		if findErr != nil {
-			return authndomain.OIDCProvisionResult{}, findErr
-		}
-	}
-	if chosenUsername == "" {
-		uidSuffix, idErr := userdomain.NewUserID()
-		if idErr != nil {
-			return authndomain.OIDCProvisionResult{}, idErr
-		}
-		chosenUsername = "sso_" + strings.ReplaceAll(uidSuffix.String(), "-", "")[:16]
-	}
-
-	userID, err := userdomain.NewUserID()
+	res, err := a.uc.HandleTx(ctx, usercmd.OIDCExternalProfile{
+		Provider:          profile.Provider,
+		Issuer:            profile.Issuer,
+		Subject:           profile.Subject,
+		PreferredUsername: profile.PreferredUsername,
+		DisplayName:       profile.DisplayName,
+		Email:             profile.Email,
+		EmailVerified:     profile.EmailVerified,
+		AvatarURL:         profile.AvatarURL,
+	}, usercmd.OIDCProvisionPolicy{
+		AllowAutoProvision: policy.AllowAutoProvision,
+		DefaultRole:        policy.DefaultRole,
+		PromoteToAdmin:     policy.PromoteToAdmin,
+	}, now)
 	if err != nil {
-		return authndomain.OIDCProvisionResult{}, err
-	}
-	identID, err := userdomain.NewUserID()
-	if err != nil {
-		return authndomain.OIDCProvisionResult{}, err
-	}
-	role := userdomain.RoleUser
-	if policy.DefaultRole == userdomain.RoleViewOnly {
-		role = userdomain.RoleViewOnly
-	}
-	if policy.PromoteToAdmin {
-		role = userdomain.RoleAdmin
-	}
-
-	if err := a.users.Create(ctx, userdomain.User{
-		ID:            userID,
-		Username:      chosenUsername,
-		PasswordHash:  "",
-		Role:          role,
-		Disabled:      false,
-		DisplayName:   profile.DisplayName,
-		Email:         profile.Email,
-		EmailVerified: profile.EmailVerified,
-		AvatarURL:     profile.AvatarURL,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-	}); err != nil {
-		return authndomain.OIDCProvisionResult{}, err
-	}
-	if err := a.users.CreateIdentity(ctx, userdomain.UserIdentity{
-		ID:            identID,
-		UserID:        userID,
-		Provider:      profile.Provider,
-		Issuer:        profile.Issuer,
-		Subject:       profile.Subject,
-		Email:         profile.Email,
-		EmailVerified: profile.EmailVerified,
-		DisplayName:   profile.DisplayName,
-		AvatarURL:     profile.AvatarURL,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-	}); err != nil {
-		if errors.Is(err, userdomain.ErrIdentityAlreadyLinked) {
+		if errors.Is(err, usercmd.ErrOIDCAutoProvisionOff) {
+			return authndomain.OIDCProvisionResult{}, authndomain.ErrOIDCAutoProvisionOff
+		}
+		if errors.Is(err, usercmd.ErrOIDCIdentityConflict) {
 			return authndomain.OIDCProvisionResult{}, authndomain.ErrOIDCIdentityConflict
 		}
 		return authndomain.OIDCProvisionResult{}, err
 	}
 	return authndomain.OIDCProvisionResult{
-		UserID:   userID,
-		Username: chosenUsername,
-		Role:     role,
-		Disabled: false,
+		UserID:   res.UserID,
+		Username: res.Username,
+		Role:     res.Role,
+		Disabled: res.Disabled,
 	}, nil
 }
 
@@ -1325,79 +1090,20 @@ func (a *oidcUserProvisionerAdapter) LinkOIDCIdentity(
 	profile authndomain.OIDCExternalProfile,
 	now time.Time,
 ) error {
-	existing, err := a.users.FindIdentityBySubject(ctx, profile.Provider, profile.Issuer, profile.Subject)
-	if err == nil {
-		if existing.UserID != userID {
-			return authndomain.ErrOIDCIdentityConflict
-		}
-		if err := a.users.UpdateIdentityProfile(
-			ctx,
-			profile.Provider,
-			profile.Issuer,
-			profile.Subject,
-			profile.Email,
-			profile.EmailVerified,
-			profile.DisplayName,
-			profile.AvatarURL,
-			now,
-		); err != nil {
-			return err
-		}
-		return a.users.UpdateUserProfile(
-			ctx,
-			userID,
-			profile.DisplayName,
-			profile.Email,
-			profile.EmailVerified,
-			profile.AvatarURL,
-			now,
-		)
+	err := a.uc.LinkIdentityTx(ctx, userID, usercmd.OIDCExternalProfile{
+		Provider:          profile.Provider,
+		Issuer:            profile.Issuer,
+		Subject:           profile.Subject,
+		PreferredUsername: profile.PreferredUsername,
+		DisplayName:       profile.DisplayName,
+		Email:             profile.Email,
+		EmailVerified:     profile.EmailVerified,
+		AvatarURL:         profile.AvatarURL,
+	}, now)
+	if errors.Is(err, usercmd.ErrOIDCIdentityConflict) {
+		return authndomain.ErrOIDCIdentityConflict
 	}
-	if !errors.Is(err, userdomain.ErrIdentityNotFound) {
-		return err
-	}
-
-	ownIdents, err := a.users.ListIdentitiesByUserID(ctx, userID)
-	if err != nil {
-		return err
-	}
-	for _, ident := range ownIdents {
-		if ident.Provider == profile.Provider && ident.Issuer == profile.Issuer && ident.Subject != profile.Subject {
-			return authndomain.ErrOIDCIdentityConflict
-		}
-	}
-
-	identID, err := userdomain.NewUserID()
-	if err != nil {
-		return err
-	}
-	if err := a.users.CreateIdentity(ctx, userdomain.UserIdentity{
-		ID:            identID,
-		UserID:        userID,
-		Provider:      profile.Provider,
-		Issuer:        profile.Issuer,
-		Subject:       profile.Subject,
-		Email:         profile.Email,
-		EmailVerified: profile.EmailVerified,
-		DisplayName:   profile.DisplayName,
-		AvatarURL:     profile.AvatarURL,
-		CreatedAt:     now,
-		UpdatedAt:     now,
-	}); err != nil {
-		if errors.Is(err, userdomain.ErrIdentityAlreadyLinked) {
-			return authndomain.ErrOIDCIdentityConflict
-		}
-		return err
-	}
-	return a.users.UpdateUserProfile(
-		ctx,
-		userID,
-		profile.DisplayName,
-		profile.Email,
-		profile.EmailVerified,
-		profile.AvatarURL,
-		now,
-	)
+	return err
 }
 
 type authnRegistrationPolicyAdapter struct {
@@ -1493,16 +1199,86 @@ func (a *websiteDataPurgerAdapter) PurgeWebsiteDataTx(txCtx context.Context, web
 	return nil
 }
 
-type retentionPurgerAdapter struct {
-	txMgr   database.TransactionManager
-	events  eventdomain.EventPurger
-	tele    teledomain.TelemetryPurger
-	vitals  vitalsdomain.VitalsPurger
+type rollupRetentionPortAdapter struct {
 	rollups rollupdomain.RollupPurger
 }
 
-// NewRetentionPurgerAdapter 将各数据拥有座的过期清理契约绑定至 platform.settings 数据保留期 GC 窄口。
-// 每个数据座使用独立短事务清理，避免长事务阻塞写入与锁表。
+func (a *rollupRetentionPortAdapter) PurgeExpiredDimHourlyBatch(ctx context.Context, dimCutoff time.Time, batchLimit int32) (int64, error) {
+	return a.rollups.PurgeExpiredDimHourlyBatch(ctx, dimCutoff, batchLimit)
+}
+
+func (a *rollupRetentionPortAdapter) PurgeExpiredVisitSummaryBatch(ctx context.Context, detailCutoff time.Time, batchLimit int32) (int64, error) {
+	return a.rollups.PurgeExpiredVisitSummaryBatch(ctx, detailCutoff, batchLimit)
+}
+
+func (a *rollupRetentionPortAdapter) PurgeExpiredUTCHourly(ctx context.Context, hourlyCutoff time.Time) (int64, error) {
+	return a.rollups.PurgeExpiredUTCHourly(ctx, hourlyCutoff)
+}
+
+func (a *rollupRetentionPortAdapter) ListWebsitesWithExpiredSiteTZDaily(ctx context.Context, safeSummaryLocalDay time.Time) ([]uuid.UUID, error) {
+	return a.rollups.ListWebsitesWithExpiredSiteTZDaily(ctx, safeSummaryLocalDay)
+}
+
+func (a *rollupRetentionPortAdapter) FoldExpiredSiteTZDailyForSite(ctx context.Context, websiteID uuid.UUID, safeSummaryLocalDay time.Time, now time.Time) (int64, error) {
+	return a.rollups.FoldExpiredSiteTZDailyForSite(ctx, websiteID, safeSummaryLocalDay, now)
+}
+
+func (a *rollupRetentionPortAdapter) PreviewRollupRetention(
+	ctx context.Context,
+	dimCutoff, detailCutoff time.Time,
+	hourlyCutoff, safeSummaryLocalDay *time.Time,
+) (settingsdomain.RetentionRollupPreview, error) {
+	rc, err := a.rollups.PreviewRollupRetention(ctx, dimCutoff, detailCutoff, hourlyCutoff, safeSummaryLocalDay)
+	if err != nil {
+		return settingsdomain.RetentionRollupPreview{}, err
+	}
+	return settingsdomain.RetentionRollupPreview{
+		DimRowsToDelete:    rc.DimRowsToDelete,
+		VisitRowsToDelete:  rc.VisitRowsToDelete,
+		HourlyRowsToDelete: rc.HourlyRowsToDelete,
+		DailyRowsToFold:    rc.DailyRowsToFold,
+		DailyRowsPreserved: rc.DailyRowsPreserved,
+		ArchiveSitesCount:  rc.ArchiveSitesCount,
+	}, nil
+}
+
+func (a *rollupRetentionPortAdapter) ListDailyRowsMissingVisitStats(ctx context.Context, maxLocalDay time.Time, limit int32) ([]settingsdomain.RetentionMissingDailyRow, error) {
+	rows, err := a.rollups.ListDailyRowsMissingVisitStats(ctx, maxLocalDay, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]settingsdomain.RetentionMissingDailyRow, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, settingsdomain.RetentionMissingDailyRow{
+			WebsiteID:      r.WebsiteID,
+			ReportTimezone: r.ReportTimezone,
+			LocalDay:       r.LocalDay,
+		})
+	}
+	return out, nil
+}
+
+func (a *rollupRetentionPortAdapter) GetEarliestPendingBackfillDay(ctx context.Context, maxLocalDay time.Time) (*time.Time, error) {
+	return a.rollups.GetEarliestPendingBackfillDay(ctx, maxLocalDay)
+}
+
+func (a *rollupRetentionPortAdapter) ApplyDailyVisitStatsBackfill(ctx context.Context, websiteID uuid.UUID, localDay time.Time, visits, bounces, durationSec int64, now time.Time) (int64, error) {
+	return a.rollups.ApplyDailyVisitStatsBackfill(ctx, websiteID, localDay, visits, bounces, durationSec, now)
+}
+
+func (a *rollupRetentionPortAdapter) MarkDailyVisitStatsBackfilled(ctx context.Context, websiteID uuid.UUID, localDay time.Time, now time.Time) (int64, error) {
+	return a.rollups.MarkDailyVisitStatsBackfilled(ctx, websiteID, localDay, now)
+}
+
+func (a *rollupRetentionPortAdapter) AdvanceDimCompleteSince(ctx context.Context, cutoffHour, now time.Time) error {
+	return a.rollups.AdvanceDimCompleteSince(ctx, cutoffHour, now)
+}
+
+func (a *rollupRetentionPortAdapter) AdvanceHourlyCompleteSince(ctx context.Context, cutoffHour, now time.Time) error {
+	return a.rollups.AdvanceHourlyCompleteSince(ctx, cutoffHour, now)
+}
+
+// NewRetentionPurgerAdapter 将各数据拥有座的清理窄口绑定至 platform.settings 留存 GC 应用用例。
 func NewRetentionPurgerAdapter(
 	txMgr database.TransactionManager,
 	events eventdomain.EventPurger,
@@ -1510,315 +1286,20 @@ func NewRetentionPurgerAdapter(
 	vitals vitalsdomain.VitalsPurger,
 	rollups rollupdomain.RollupPurger,
 ) settingsdomain.RetentionPurger {
-	return &retentionPurgerAdapter{
-		txMgr:   txMgr,
-		events:  events,
-		tele:    tele,
-		vitals:  vitals,
-		rollups: rollups,
-	}
+	return settingscmd.NewRetentionGCService(
+		txMgr,
+		events,
+		tele,
+		vitals,
+		&rollupRetentionPortAdapter{rollups: rollups},
+	)
 }
 
-const (
-	retentionEventBatchSize   int32 = 5000
-	retentionRollupBatchSize  int32 = 10000
-	retentionMaxBatchesPerRun       = 20
-	retentionBackfillLimit    int32 = 500
-)
-
-func (a *retentionPurgerAdapter) resolveEffectiveCutoffs(
-	ctx context.Context,
-	policy settingsdomain.RetentionPolicy,
-) (detailCutoff, dimCutoff time.Time, hourlyCutoff, summaryDay *time.Time, watermarkCapped bool, err error) {
-	detailCutoff = policy.DetailCutoff.UTC()
-	dimCutoff = policy.DimCutoff.UTC()
-	if policy.HourlyCutoff != nil {
-		h := policy.HourlyCutoff.UTC()
-		hourlyCutoff = &h
+// WithRetentionBackfillLimit 允许集成测试覆盖单轮回填日行上限，以验证回填未完成时的删除水位闸门。
+func WithRetentionBackfillLimit(p settingsdomain.RetentionPurger, limit int32) {
+	if svc, ok := p.(*settingscmd.RetentionGCService); ok && limit > 0 {
+		svc.WithBackfillLimit(limit)
 	}
-	if policy.SummaryLocalDayCutoff != nil {
-		s := policy.SummaryLocalDayCutoff.UTC()
-		summaryDay = &s
-	}
-
-	var minUnprocessed *time.Time
-	if err = database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		var qErr error
-		minUnprocessed, qErr = a.events.GetMinUnprocessedWatermarkCreatedAt(txCtx)
-		return qErr
-	}); err != nil {
-		return detailCutoff, dimCutoff, hourlyCutoff, summaryDay, false, err
-	}
-
-	// 汇总水位护栏：禁止清理尚未汇总进日/小时位图的原始事件，防止漏计总 PV/UV。
-	if minUnprocessed != nil {
-		guard := minUnprocessed.UTC()
-		if guard.Before(detailCutoff) {
-			detailCutoff = guard
-			watermarkCapped = true
-		}
-		if guard.Before(dimCutoff) {
-			dimCutoff = guard
-			watermarkCapped = true
-		}
-		if hourlyCutoff != nil && guard.Before(*hourlyCutoff) {
-			g := guard
-			hourlyCutoff = &g
-			watermarkCapped = true
-		}
-		if summaryDay != nil {
-			safeGuardDay := time.Date(guard.Year(), guard.Month(), guard.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
-			if safeGuardDay.Before(*summaryDay) {
-				summaryDay = &safeGuardDay
-				watermarkCapped = true
-			}
-		}
-	}
-	return detailCutoff, dimCutoff, hourlyCutoff, summaryDay, watermarkCapped, nil
-}
-
-func (a *retentionPurgerAdapter) PreviewRetentionPurge(ctx context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCPreview, error) {
-	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, err := a.resolveEffectiveCutoffs(ctx, policy)
-	if err != nil {
-		return settingsdomain.RetentionGCPreview{}, err
-	}
-	out := settingsdomain.RetentionGCPreview{
-		DetailRetentionDays:     policy.DetailRetentionDays,
-		DimRetentionDays:        policy.DimRetentionDays,
-		HourlyRetentionDays:     policy.HourlyRetentionDays,
-		SummaryRetentionDays:    policy.SummaryRetentionDays,
-		DetailCutoff:            policy.DetailCutoff.UTC(),
-		EffectiveDetailCutoff:   detailCutoff,
-		DimCutoff:               dimCutoff,
-		HourlyCutoff:            hourlyCutoff,
-		SummaryLocalDayCutoff:   summaryDay,
-		UnprocessedWatermarkCap: capped,
-	}
-
-	if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		evCnt, seqCnt, qErr := a.events.PreviewExpiredEvents(txCtx, detailCutoff, policy.SessionSaltCutoff)
-		if qErr != nil {
-			return qErr
-		}
-		out.EventsToDelete = evCnt
-		out.SessionSeqToDelete = seqCnt
-		return nil
-	}); err != nil {
-		return out, err
-	}
-
-	if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		rc, qErr := a.rollups.PreviewRollupRetention(txCtx, dimCutoff, detailCutoff, hourlyCutoff, summaryDay)
-		if qErr != nil {
-			return qErr
-		}
-		out.DimRowsToDelete = rc.DimRowsToDelete
-		out.VisitRowsToDelete = rc.VisitRowsToDelete
-		out.HourlyRowsToDelete = rc.HourlyRowsToDelete
-		out.DailyRowsToFold = rc.DailyRowsToFold
-		out.DailyRowsPreserved = rc.DailyRowsPreserved
-		out.ArchiveSitesCount = rc.ArchiveSitesCount
-		return nil
-	}); err != nil {
-		return out, err
-	}
-
-	if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		tCnt, qErr := a.tele.CountExpiredTelemetry(txCtx, detailCutoff)
-		if qErr != nil {
-			return qErr
-		}
-		out.TelemetryToDelete = tCnt
-		vCnt, qErr := a.vitals.CountExpiredVitals(txCtx, detailCutoff)
-		if qErr != nil {
-			return qErr
-		}
-		out.VitalsToDelete = vCnt
-		return nil
-	}); err != nil {
-		return out, err
-	}
-
-	return out, nil
-}
-
-func (a *retentionPurgerAdapter) RunRetentionPurge(ctx context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCReport, error) {
-	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, err := a.resolveEffectiveCutoffs(ctx, policy)
-	if err != nil {
-		return settingsdomain.RetentionGCReport{Cutoff: policy.DetailCutoff.UTC()}, err
-	}
-	rep := settingsdomain.RetentionGCReport{
-		Cutoff:                  policy.DetailCutoff.UTC(),
-		EffectiveDetailCutoff:   detailCutoff,
-		UnprocessedWatermarkCap: capped,
-	}
-
-	// 1. 清理明细前先对缺失访次统计的存量历史日行做无损回填，避免清理原始事件后 6 项核心指标缺失。
-	backfillMaxDay := time.Date(detailCutoff.Year(), detailCutoff.Month(), detailCutoff.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
-	var missingRows []rollupdomain.MissingDailyVisitRow
-	if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		var qErr error
-		missingRows, qErr = a.rollups.ListDailyRowsMissingVisitStats(txCtx, backfillMaxDay, retentionBackfillLimit)
-		return qErr
-	}); err != nil {
-		return rep, err
-	}
-	for _, row := range missingRows {
-		loc, locErr := time.LoadLocation(row.ReportTimezone)
-		if locErr != nil {
-			loc = time.UTC
-		}
-		dayStart := time.Date(row.LocalDay.Year(), row.LocalDay.Month(), row.LocalDay.Day(), 0, 0, 0, 0, loc).UTC()
-		dayEnd := time.Date(row.LocalDay.Year(), row.LocalDay.Month(), row.LocalDay.Day()+1, 0, 0, 0, 0, loc).UTC()
-		var visits, bounces, durSec int64
-		if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
-			var cErr error
-			visits, bounces, durSec, cErr = a.events.ComputeDailyVisitStatsForWindow(txCtx, row.WebsiteID, dayStart, dayEnd)
-			return cErr
-		}); err != nil {
-			return rep, err
-		}
-		if visits <= 0 {
-			continue
-		}
-		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-			updated, uErr := a.rollups.ApplyDailyVisitStatsBackfill(txCtx, row.WebsiteID, row.LocalDay, visits, bounces, durSec, policy.Now)
-			if uErr != nil {
-				return uErr
-			}
-			rep.BackfilledDailyRows += updated
-			return nil
-		}); err != nil {
-			return rep, err
-		}
-	}
-
-	// 2. 分批独立短事务清理超期原始事件，规避单事务删除数十万行导致的锁表与 WAL 突刺。
-	for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
-		var n int64
-		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-			var dErr error
-			n, dErr = a.events.PurgeExpiredWebsiteEventsBatch(txCtx, detailCutoff, retentionEventBatchSize)
-			return dErr
-		}); err != nil {
-			return rep, err
-		}
-		rep.EventsDeleted += n
-		if n < int64(retentionEventBatchSize) {
-			break
-		}
-		if batch == retentionMaxBatchesPerRun-1 {
-			rep.HasMore = true
-		}
-	}
-
-	// 3. 清理已汇总的旧批次水位与超期月盐会话映射（严禁触碰 ingest_site_seq_counter）。
-	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		wmDel, seqDel, dErr := a.events.PurgeExpiredWatermarksAndSessionSeq(txCtx, detailCutoff, policy.SessionSaltCutoff)
-		if dErr != nil {
-			return dErr
-		}
-		rep.WatermarksDeleted = wmDel
-		rep.SessionSeqDeleted = seqDel
-		return nil
-	}); err != nil {
-		return rep, err
-	}
-
-	// 4. 按 90 天热窗口短事务分批清理维度小时位图，按明细窗口清理访次摘要。
-	for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
-		var n int64
-		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-			var dErr error
-			n, dErr = a.rollups.PurgeExpiredDimHourlyBatch(txCtx, dimCutoff, retentionRollupBatchSize)
-			return dErr
-		}); err != nil {
-			return rep, err
-		}
-		rep.DimRowsDeleted += n
-		if n < int64(retentionRollupBatchSize) {
-			break
-		}
-		if batch == retentionMaxBatchesPerRun-1 {
-			rep.HasMore = true
-		}
-	}
-
-	for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
-		var n int64
-		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-			var dErr error
-			n, dErr = a.rollups.PurgeExpiredVisitSummaryBatch(txCtx, detailCutoff, retentionRollupBatchSize)
-			return dErr
-		}); err != nil {
-			return rep, err
-		}
-		rep.VisitRowsDeleted += n
-		if n < int64(retentionRollupBatchSize) {
-			break
-		}
-		if batch == retentionMaxBatchesPerRun-1 {
-			rep.HasMore = true
-		}
-	}
-
-	// 5. 按需清理超期 UTC 小时位图（hourly_summary_retention_days > 0 时生效）。
-	if hourlyCutoff != nil {
-		if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-			n, dErr := a.rollups.PurgeExpiredUTCHourly(txCtx, *hourlyCutoff)
-			if dErr != nil {
-				return dErr
-			}
-			rep.HourlyRowsDeleted = n
-			return nil
-		}); err != nil {
-			return rep, err
-		}
-	}
-
-	// 6. 当配置了日汇总保留上限时，按站点独立短事务先原子折叠进永久总计基线再删日行，确保总 PV/精确总 UV 永不丢失。
-	if summaryDay != nil {
-		var siteIDs []uuid.UUID
-		if err := database.RunReadTx(ctx, a.txMgr, func(txCtx context.Context) error {
-			var lErr error
-			siteIDs, lErr = a.rollups.ListWebsitesWithExpiredSiteTZDaily(txCtx, *summaryDay)
-			return lErr
-		}); err != nil {
-			return rep, err
-		}
-		for _, siteID := range siteIDs {
-			if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-				folded, fErr := a.rollups.FoldExpiredSiteTZDailyForSite(txCtx, siteID, *summaryDay, policy.Now)
-				if fErr != nil {
-					return fErr
-				}
-				rep.DailyRowsFolded += folded
-				return nil
-			}); err != nil {
-				return rep, err
-			}
-		}
-	}
-	rep.RollupsDeleted = rep.DimRowsDeleted + rep.VisitRowsDeleted + rep.HourlyRowsDeleted + rep.DailyRowsFolded
-
-	// 7. 清理超期错误监控样本与 Core Web Vitals。
-	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		n, dErr := a.tele.PurgeExpiredTelemetry(txCtx, detailCutoff)
-		rep.TelemetryRows = n
-		return dErr
-	}); err != nil {
-		return rep, err
-	}
-
-	if err := database.RunTx(ctx, a.txMgr, func(txCtx context.Context) error {
-		n, dErr := a.vitals.PurgeExpiredVitals(txCtx, detailCutoff)
-		rep.VitalsRows = n
-		return dErr
-	}); err != nil {
-		return rep, err
-	}
-
-	return rep, nil
 }
 
 type overviewVisibleWebsitesAdapter struct {

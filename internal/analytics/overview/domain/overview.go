@@ -72,13 +72,16 @@ type SiteLifetimeTotals struct {
 	TotalDurationSec     int64      `json:"total_duration_sec"`
 }
 
-// SiteDataBounds 描述站点各数据层的最早时间水位，供覆盖范围判定与归档保护路由使用。
+// SiteDataBounds 描述站点各数据层的最早时间水位与显式完整覆盖边界，供覆盖范围判定与归档保护路由使用。
 type SiteDataBounds struct {
-	ArchiveFirstDay   *time.Time
-	ArchivedBeforeDay *time.Time
-	EarliestDailyDay  *time.Time
-	EarliestEventAt   *time.Time
-	EarliestHourlyAt  *time.Time
+	ArchiveFirstDay        *time.Time
+	ArchivedBeforeDay      *time.Time
+	EarliestDailyDay       *time.Time
+	EarliestEventAt        *time.Time
+	EarliestHourlyAt       *time.Time
+	DimCompleteSince       *time.Time
+	DimEventsCompleteSince *time.Time
+	HourlyCompleteSince    *time.Time
 }
 
 // SiteDataCoverage 描述当前查询窗相对于明细保留水位的覆盖状态。

@@ -3,6 +3,7 @@ package command
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -75,19 +76,34 @@ func (uc *AdvanceWatermarks) Handle(ctx context.Context, maxBatches int32) (Adva
 		}
 
 		for siteID, batchIDs := range bySite {
-			reportTZ, err := uc.siteTZs.GetReportTimezone(txCtx, siteID)
+			meta, err := uc.siteTZs.GetWebsiteRollupMeta(txCtx, siteID)
 			if err != nil {
-				return fmt.Errorf("load site timezone %s: %w", siteID, err)
+				return fmt.Errorf("load site rollup meta %s: %w", siteID, err)
+			}
+			// 站点已软删除或不存在时跳过汇总但仍标记其批次已消费，防止单站删除拖垮同轮其他正常站点的位图推进。
+			if !meta.Active {
+				slog.Warn("skip rollup for inactive website", "website_id", siteID, "batches", len(batchIDs))
+				continue
 			}
 			events, err := uc.batches.ListEventsByBatchIDs(txCtx, siteID, batchIDs)
 			if err != nil {
 				return fmt.Errorf("load events for site %s: %w", siteID, err)
 			}
+			if meta.ResetAt != nil {
+				cutoff := meta.ResetAt.UTC()
+				filtered := events[:0]
+				for _, ev := range events {
+					if !ev.CreatedAt.UTC().Before(cutoff) {
+						filtered = append(filtered, ev)
+					}
+				}
+				events = filtered
+			}
 			if len(events) == 0 {
 				continue
 			}
 
-			agg, err := rollupdomain.AggregateEvents(reportTZ, events)
+			agg, err := rollupdomain.AggregateEvents(meta.ReportTimezone, events)
 			if err != nil {
 				return fmt.Errorf("aggregate events for site %s: %w", siteID, err)
 			}

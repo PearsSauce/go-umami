@@ -175,3 +175,89 @@ func TestEvaluateDataCoverageBoundaries(t *testing.T) {
 		t.Fatalf("expected summary_only when no raw events remain, got %+v", covNoRaw)
 	}
 }
+
+func TestResolveOverviewRouteCompleteCoverageGuardrails(t *testing.T) {
+	dimSince := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
+	dimEventsSince := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
+	hourlySince := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	oldStart := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
+	oldEnd := oldStart.Add(7 * 24 * time.Hour)
+	decOld, err := ResolveOverviewRoute(OverviewRouteInput{
+		SiteReportTimezone: "UTC",
+		ViewerTimezone:     "UTC",
+		Start:              oldStart,
+		End:                oldEnd,
+		Filters:            []FilterClause{{Column: "country", Op: OpEq, Value: "US"}},
+		SessionDimCount:    1,
+		Bounds:             SiteDataBounds{DimCompleteSince: &dimSince},
+		Coverage:           SiteDataCoverage{DetailCoverage: "full"},
+	})
+	if err != nil {
+		t.Fatalf("resolve old window: %v", err)
+	}
+	if decOld.Route != RouteHypercoreExact || decOld.SingleDim != nil {
+		t.Fatalf("expected Hypercore fallback before dim_complete_since, got %+v", decOld)
+	}
+
+	preEvStart := time.Date(2026, 9, 15, 0, 0, 0, 0, time.UTC)
+	preEvEnd := preEvStart.Add(24 * time.Hour)
+	decPreEv, err := ResolveOverviewRoute(OverviewRouteInput{
+		SiteReportTimezone: "UTC",
+		ViewerTimezone:     "UTC",
+		Start:              preEvStart,
+		End:                preEvEnd,
+		Filters:            []FilterClause{{Column: "event_name", Op: OpEq, Value: "signup"}},
+		EventEqualDimCount: 1,
+		Bounds: SiteDataBounds{
+			DimCompleteSince:       &dimSince,
+			DimEventsCompleteSince: &dimEventsSince,
+		},
+		Coverage: SiteDataCoverage{DetailCoverage: "full"},
+	})
+	if err != nil {
+		t.Fatalf("resolve pre-events window: %v", err)
+	}
+	if decPreEv.Route != RouteHypercoreExact {
+		t.Fatalf("expected Hypercore fallback before dim_events_complete_since, got %+v", decPreEv)
+	}
+
+	freshStart := time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC)
+	freshEnd := freshStart.Add(48 * time.Hour)
+	decFresh, err := ResolveOverviewRoute(OverviewRouteInput{
+		SiteReportTimezone: "UTC",
+		ViewerTimezone:     "UTC",
+		Start:              freshStart,
+		End:                freshEnd,
+		Filters:            []FilterClause{{Column: "event_name", Op: OpEq, Value: "signup"}},
+		EventEqualDimCount: 1,
+		Bounds: SiteDataBounds{
+			DimCompleteSince:       &dimSince,
+			DimEventsCompleteSince: &dimEventsSince,
+		},
+		Coverage: SiteDataCoverage{DetailCoverage: "full"},
+	})
+	if err != nil {
+		t.Fatalf("resolve fresh window: %v", err)
+	}
+	if decFresh.Route != RouteUTCHourlySplice || decFresh.SingleDim == nil || decFresh.SingleDim.Column != "event_name" {
+		t.Fatalf("expected UTCHourlySplice with singleDim=event_name, got %+v", decFresh)
+	}
+
+	archStart := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
+	archEnd := archStart.Add(7 * 24 * time.Hour)
+	decArch, err := ResolveOverviewRoute(OverviewRouteInput{
+		SiteReportTimezone: "Asia/Shanghai",
+		ViewerTimezone:     "America/New_York",
+		Start:              archStart,
+		End:                archEnd,
+		Bounds:             SiteDataBounds{HourlyCompleteSince: &hourlySince},
+		Coverage:           SiteDataCoverage{DetailCoverage: "summary_only", HasArchivedHistory: true},
+	})
+	if err != nil {
+		t.Fatalf("resolve archived window: %v", err)
+	}
+	if decArch.Route != RouteSiteTZBitmap || !decArch.TimezoneFallback {
+		t.Fatalf("expected RouteSiteTZBitmap with TimezoneFallback=true, got %+v", decArch)
+	}
+}

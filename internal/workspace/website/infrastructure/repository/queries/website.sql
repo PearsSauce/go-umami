@@ -11,6 +11,18 @@ SELECT
 FROM workspace_websites
 WHERE id = $1 AND deleted_at IS NULL;
 
+-- name: GetWebsiteLifecycleByID :one
+SELECT
+    id, report_timezone, reset_at, deleted_at
+FROM workspace_websites
+WHERE id = $1;
+
+-- name: ListWebsiteLifecyclesByIDs :many
+SELECT
+    id, report_timezone, reset_at, deleted_at
+FROM workspace_websites
+WHERE id = ANY($1::uuid[]);
+
 -- name: GetWebsiteByShareID :one
 SELECT
     id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at

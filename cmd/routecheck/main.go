@@ -1,17 +1,32 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 
 	sechttp "umami-go/internal/iam/security/interfaces/http"
 	teamdomain "umami-go/internal/iam/team/domain"
 )
+
+// nonAPIShellPaths 标识不纳入 OpenAPI 业务契约双向校验的纯静态与前端 SPA 壳层路由。
+var nonAPIShellPaths = map[string]bool{
+	"/":               true,
+	"/assets/*":       true,
+	"/*":              true,
+	"/script.js":      true,
+	"/share/:slug":    true,
+	"/share/:slug/*":  true,
+}
+
+var reEchoPathParam = regexp.MustCompile(`:([a-zA-Z0-9_]+)`)
 
 // publicProtocolPaths 为显式豁免控制台 /v1/<域>/<座> 前缀与权限码的公开采集与探针路径（规范 §7.1）。
 var publicProtocolPaths = map[string]bool{
@@ -61,7 +76,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "routecheck failed:\n%v\n", err)
 		os.Exit(1)
 	}
-	fmt.Println("routecheck: OK (route prefixes, surface isolation, permission catalog, and auth throttle coverage verified)")
+	fmt.Println("routecheck: OK (route prefixes, surface isolation, permission catalog, auth throttle coverage, and OpenAPI bidirectional parity verified)")
 }
 
 func selfTest() error {
@@ -85,6 +100,12 @@ func selfTest() error {
 	}
 	if !sechttp.IsAuthSurfacePath("/v1/iam/authn/me/login") {
 		return fmt.Errorf("authSurfacePrefixes missing /v1/iam/authn/me/login")
+	}
+	if err := compareOpenAPIRoutes(
+		[]routeRecord{{method: "GET", path: "/v1/workspace/website/admin"}},
+		map[string]bool{"POST /v1/workspace/website/admin": true},
+	); err == nil {
+		return fmt.Errorf("expected OpenAPI bidirectional drift to fail")
 	}
 	return nil
 }
@@ -118,7 +139,98 @@ func run(root string) error {
 	if len(routes) == 0 {
 		return fmt.Errorf("scanner blind: zero HTTP routes discovered")
 	}
-	return validateRoutes(routes)
+	if err := validateRoutes(routes); err != nil {
+		return err
+	}
+	specRoutes, err := parseOpenAPIRoutes(filepath.Join(root, "api", "openapi", "openapi.yaml"))
+	if err != nil {
+		return err
+	}
+	if len(specRoutes) == 0 {
+		return fmt.Errorf("scanner blind: zero paths discovered in api/openapi/openapi.yaml")
+	}
+	return compareOpenAPIRoutes(routes, specRoutes)
+}
+
+func parseOpenAPIRoutes(specPath string) (map[string]bool, error) {
+	f, err := os.Open(specPath)
+	if err != nil {
+		return nil, fmt.Errorf("open openapi spec %s: %w", specPath, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	out := map[string]bool{}
+	inPaths := false
+	currentPath := ""
+	scanner := bufio.NewScanner(f)
+	for scanner.Scan() {
+		line := scanner.Text()
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if !strings.HasPrefix(line, " ") {
+			inPaths = trimmed == "paths:"
+			currentPath = ""
+			continue
+		}
+		if !inPaths {
+			continue
+		}
+		if strings.HasPrefix(line, "  /") && strings.HasSuffix(trimmed, ":") && !strings.HasPrefix(line, "    ") {
+			currentPath = strings.TrimSuffix(trimmed, ":")
+			continue
+		}
+		if currentPath != "" && strings.HasPrefix(line, "    ") && !strings.HasPrefix(line, "      ") && strings.HasSuffix(trimmed, ":") {
+			method := strings.ToUpper(strings.TrimSuffix(trimmed, ":"))
+			switch method {
+			case "GET", "POST", "PUT", "PATCH", "DELETE":
+				out[method+" "+currentPath] = true
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scan openapi spec: %w", err)
+	}
+	return out, nil
+}
+
+func compareOpenAPIRoutes(codeRoutes []routeRecord, specRoutes map[string]bool) error {
+	codeSet := map[string]bool{}
+	for _, r := range codeRoutes {
+		if nonAPIShellPaths[r.path] {
+			continue
+		}
+		normPath := reEchoPathParam.ReplaceAllString(r.path, `{$1}`)
+		codeSet[r.method+" "+normPath] = true
+	}
+
+	var missingInSpec []string
+	for key := range codeSet {
+		if !specRoutes[key] {
+			missingInSpec = append(missingInSpec, key)
+		}
+	}
+	var staleInSpec []string
+	for key := range specRoutes {
+		if !codeSet[key] {
+			staleInSpec = append(staleInSpec, key)
+		}
+	}
+	sort.Strings(missingInSpec)
+	sort.Strings(staleInSpec)
+
+	var errs []string
+	for _, k := range missingInSpec {
+		errs = append(errs, fmt.Sprintf("openapi drift: route %s registered in code but missing in api/openapi/openapi.yaml", k))
+	}
+	for _, k := range staleInSpec {
+		errs = append(errs, fmt.Sprintf("openapi drift: route %s declared in api/openapi/openapi.yaml but not registered in code", k))
+	}
+	if len(errs) > 0 {
+		return fmt.Errorf("%s", strings.Join(errs, "\n"))
+	}
+	return nil
 }
 
 func extractRoutes(path string) ([]routeRecord, error) {

@@ -236,6 +236,32 @@ func (q *Queries) GetWebsiteByShareID(ctx context.Context, shareID pgtype.Text) 
 	return i, err
 }
 
+const getWebsiteLifecycleByID = `-- name: GetWebsiteLifecycleByID :one
+SELECT
+    id, report_timezone, reset_at, deleted_at
+FROM workspace_websites
+WHERE id = $1
+`
+
+type GetWebsiteLifecycleByIDRow struct {
+	ID             uuid.UUID          `json:"id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
+}
+
+func (q *Queries) GetWebsiteLifecycleByID(ctx context.Context, id uuid.UUID) (GetWebsiteLifecycleByIDRow, error) {
+	row := q.db.QueryRow(ctx, getWebsiteLifecycleByID, id)
+	var i GetWebsiteLifecycleByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.ReportTimezone,
+		&i.ResetAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const listAllWebsites = `-- name: ListAllWebsites :many
 SELECT
     id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
@@ -349,6 +375,45 @@ func (q *Queries) ListVisibleWebsites(ctx context.Context, arg ListVisibleWebsit
 			&i.ResetAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listWebsiteLifecyclesByIDs = `-- name: ListWebsiteLifecyclesByIDs :many
+SELECT
+    id, report_timezone, reset_at, deleted_at
+FROM workspace_websites
+WHERE id = ANY($1::uuid[])
+`
+
+type ListWebsiteLifecyclesByIDsRow struct {
+	ID             uuid.UUID          `json:"id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
+}
+
+func (q *Queries) ListWebsiteLifecyclesByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]ListWebsiteLifecyclesByIDsRow, error) {
+	rows, err := q.db.Query(ctx, listWebsiteLifecyclesByIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListWebsiteLifecyclesByIDsRow{}
+	for rows.Next() {
+		var i ListWebsiteLifecyclesByIDsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReportTimezone,
+			&i.ResetAt,
+			&i.DeletedAt,
 		); err != nil {
 			return nil, err
 		}

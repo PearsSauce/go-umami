@@ -1,26 +1,25 @@
 import { Tabs } from "@heroui/react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import type { PublicSiteSettings, StepUpTicketResponse, SystemRole } from "../../../shared/apiClient";
 import { FORM_READING_MAX_WIDTH_CLASS } from "../../../shared/layoutWidth";
-import { ApiKeyManager } from "../../iam/apikey/ApiKeyManager";
-import { SecurityCenter } from "../../iam/security/SecurityCenter";
-import { ProfilePasswordCard } from "../../iam/user/ProfilePasswordCard";
 import { PlatformSettingsPanel } from "./PlatformSettingsPanel";
 
 export interface SettingsPageProps {
   token: string;
-  username: string;
   userRole: SystemRole;
-  onProfileChanged?: () => void | Promise<void>;
+  profileSlot: ReactNode;
+  renderSecuritySlot: (onStepUpIssued: (ticket: StepUpTicketResponse) => void) => ReactNode;
+  apiKeysSlot: ReactNode;
   onSiteSettingsSaved?: (next: PublicSiteSettings) => void;
 }
 
 export function SettingsPage({
   token,
-  username,
   userRole,
-  onProfileChanged,
+  profileSlot,
+  renderSecuritySlot,
+  apiKeysSlot,
   onSiteSettingsSaved,
 }: SettingsPageProps) {
   const [latestStepUp, setLatestStepUp] = useState<StepUpTicketResponse | null>(null);
@@ -54,18 +53,13 @@ export function SettingsPage({
 
         <Tabs.Panel id="security" className="pt-5">
           <div className="flex flex-col gap-5">
-            <ProfilePasswordCard
-              token={token}
-              username={username}
-              role={userRole}
-              onProfileChanged={onProfileChanged}
-            />
-            <SecurityCenter token={token} username={username} onStepUpIssued={setLatestStepUp} />
+            {profileSlot}
+            {renderSecuritySlot(setLatestStepUp)}
           </div>
         </Tabs.Panel>
 
         <Tabs.Panel id="apikeys" className="pt-5">
-          <ApiKeyManager token={token} userRole={userRole} />
+          {apiKeysSlot}
         </Tabs.Panel>
 
         {userRole === "admin" && (

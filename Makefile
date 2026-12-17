@@ -20,6 +20,9 @@ sql-scan:
 	@if grep -rnE 'SELECT[[:space:]]+\*' internal/ shared/ --include='*.go' --include='*.sql' | grep -v '_test\.go'; then \
 		echo "SQL_SCAN_FAIL: 检测到禁止的 SELECT * 查询"; exit 1; \
 	fi
+	@if grep -rnE 'fmt\.Sprintf\([^)]*(SELECT|INSERT|UPDATE|DELETE)[[:space:]]' internal/ shared/ --include='*.go' | grep -v '_test\.go'; then \
+		echo "SQL_SCAN_FAIL: 检测到禁止的 fmt.Sprintf SQL 拼接"; exit 1; \
+	fi
 	@echo "sql-scan: OK"
 
 sqlc-gen:
@@ -27,7 +30,7 @@ sqlc-gen:
 
 sqlc-check:
 	$(SQLC) generate
-	git diff --exit-code -- 'internal/*/infrastructure/repository/db' 'internal/*/*/infrastructure/repository/db' || true
+	git diff --exit-code -- 'internal/*/infrastructure/repository/db' 'internal/*/*/infrastructure/repository/db'
 
 ddlcheck:
 	go run ./cmd/ddlcheck
@@ -52,6 +55,8 @@ frontend-check:
 	bun run --cwd packages/tracker build
 	bun run --cwd packages/tracker check:size
 	bun run --cwd packages/tracker test
+	bun run --cwd apps/web typecheck
+	bun run --cwd apps/web lint
 	bun run --cwd apps/web build
 	bun run --cwd apps/web test
 

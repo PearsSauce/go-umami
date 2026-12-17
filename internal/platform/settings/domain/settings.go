@@ -531,6 +531,7 @@ type RetentionGCPreview struct {
 	HourlyCutoff            *time.Time `json:"hourly_cutoff,omitempty"`
 	SummaryLocalDayCutoff   *time.Time `json:"summary_local_day_cutoff,omitempty"`
 	UnprocessedWatermarkCap bool       `json:"unprocessed_watermark_cap"`
+	BackfillWatermarkCap    bool       `json:"backfill_watermark_cap"`
 	EventsToDelete          int64      `json:"events_to_delete"`
 	SessionSeqToDelete      int64      `json:"session_seq_to_delete"`
 	DimRowsToDelete         int64      `json:"dim_rows_to_delete"`
@@ -548,6 +549,7 @@ type RetentionGCReport struct {
 	Cutoff                  time.Time `json:"cutoff"`
 	EffectiveDetailCutoff   time.Time `json:"effective_detail_cutoff"`
 	UnprocessedWatermarkCap bool      `json:"unprocessed_watermark_cap"`
+	BackfillWatermarkCap    bool      `json:"backfill_watermark_cap"`
 	BackfilledDailyRows     int64     `json:"backfilled_daily_rows"`
 	EventsDeleted           int64     `json:"events_deleted"`
 	WatermarksDeleted       int64     `json:"watermarks_deleted"`

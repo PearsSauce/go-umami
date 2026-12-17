@@ -16,6 +16,7 @@ import (
 	eventworker "umami-go/internal/ingest/event/interfaces/worker"
 	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/config"
+	"umami-go/shared/infrastructure/database"
 )
 
 // Module 暴露 ingest.event 座唯一装配出口（规范 §2.3）。
@@ -35,7 +36,13 @@ var Module = fx.Module("ingest.event",
 			})
 			return w, nil
 		},
-		eventcmd.NewFlushEvents,
+		func(
+			txMgr database.TransactionManager,
+			repo eventdomain.EventRepository,
+			lifecycles eventdomain.WebsiteLifecycleReader,
+		) *eventcmd.FlushEvents {
+			return eventcmd.NewFlushEvents(txMgr, repo).WithWebsiteLifecycleReader(lifecycles)
+		},
 		func(buf eventdomain.EventBuffer, flushUC *eventcmd.FlushEvents) *eventworker.Flusher {
 			return eventworker.NewFlusher(buf, flushUC, 1000, 500*time.Millisecond)
 		},

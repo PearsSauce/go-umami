@@ -162,32 +162,24 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 			timezoneFallback = true
 		}
 	} else {
-		route, err = overviewdomain.RouteExactUVQuery(overviewdomain.ExactUVQuerySpec{
+		decision, decErr := overviewdomain.ResolveOverviewRoute(overviewdomain.OverviewRouteInput{
 			SiteReportTimezone: scope.ReportTimezone,
 			ViewerTimezone:     viewerTZ,
 			Start:              effectiveStart,
 			End:                effectiveEnd,
+			Filters:            filters,
 			SessionDimCount:    sessDims,
 			EventEqualDimCount: eventEqDims,
 			HasFuzzyOrRegex:    hasFuzzyOrNeg,
+			Bounds:             bounds,
+			Coverage:           coverage,
 		})
-		if err != nil {
-			return overviewdomain.SharedOverviewResult{}, err
+		if decErr != nil {
+			return overviewdomain.SharedOverviewResult{}, decErr
 		}
-		var singleDim *overviewdomain.FilterClause
-		route, singleDim = refineRouteForBounds(route, scope.ReportTimezone, effectiveStart, effectiveEnd, filters)
-
-		if len(filters) == 0 && coverage.DetailCoverage != "full" {
-			hourlyMissing := route == overviewdomain.RouteUTCHourlySplice &&
-				(bounds.EarliestHourlyAt == nil || effectiveStart.UTC().Before(bounds.EarliestHourlyAt.UTC()))
-			if route == overviewdomain.RouteHypercoreExact || hourlyMissing {
-				route = overviewdomain.RouteSiteTZBitmap
-				singleDim = nil
-				if viewerTZ != scope.ReportTimezone {
-					timezoneFallback = true
-				}
-			}
-		}
+		route = decision.Route
+		singleDim := decision.SingleDim
+		timezoneFallback = decision.TimezoneFallback
 
 		switch route {
 		case overviewdomain.RouteSiteTZBitmap:

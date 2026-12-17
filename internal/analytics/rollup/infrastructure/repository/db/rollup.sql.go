@@ -10,7 +10,50 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const advanceDimCompleteSince = `-- name: AdvanceDimCompleteSince :exec
+INSERT INTO analytics_rollup_coverage (id, dim_complete_since, updated_at)
+VALUES (1, $1, $2)
+ON CONFLICT (id) DO UPDATE
+SET dim_complete_since = GREATEST(
+        COALESCE(analytics_rollup_coverage.dim_complete_since, EXCLUDED.dim_complete_since),
+        EXCLUDED.dim_complete_since
+    ),
+    updated_at = EXCLUDED.updated_at
+`
+
+type AdvanceDimCompleteSinceParams struct {
+	DimCompleteSince pgtype.Timestamptz `json:"dim_complete_since"`
+	UpdatedAt        time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) AdvanceDimCompleteSince(ctx context.Context, arg AdvanceDimCompleteSinceParams) error {
+	_, err := q.db.Exec(ctx, advanceDimCompleteSince, arg.DimCompleteSince, arg.UpdatedAt)
+	return err
+}
+
+const advanceHourlyCompleteSince = `-- name: AdvanceHourlyCompleteSince :exec
+INSERT INTO analytics_rollup_coverage (id, hourly_complete_since, updated_at)
+VALUES (1, $1, $2)
+ON CONFLICT (id) DO UPDATE
+SET hourly_complete_since = GREATEST(
+        COALESCE(analytics_rollup_coverage.hourly_complete_since, EXCLUDED.hourly_complete_since),
+        EXCLUDED.hourly_complete_since
+    ),
+    updated_at = EXCLUDED.updated_at
+`
+
+type AdvanceHourlyCompleteSinceParams struct {
+	HourlyCompleteSince pgtype.Timestamptz `json:"hourly_complete_since"`
+	UpdatedAt           time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) AdvanceHourlyCompleteSince(ctx context.Context, arg AdvanceHourlyCompleteSinceParams) error {
+	_, err := q.db.Exec(ctx, advanceHourlyCompleteSince, arg.HourlyCompleteSince, arg.UpdatedAt)
+	return err
+}
 
 const countAllSiteTZDaily = `-- name: CountAllSiteTZDaily :one
 SELECT COUNT(*)::bigint
@@ -235,7 +278,7 @@ func (q *Queries) DeleteVisitSummaryBySite(ctx context.Context, websiteID uuid.U
 
 const getDimHourlyForUpdate = `-- name: GetDimHourlyForUpdate :one
 SELECT
-    uv_bm, pageviews
+    uv_bm, pageviews, events
 FROM analytics_dim_uv_hourly
 WHERE website_id = $1
   AND utc_hour = $2
@@ -254,6 +297,7 @@ type GetDimHourlyForUpdateParams struct {
 type GetDimHourlyForUpdateRow struct {
 	UvBm      []byte `json:"uv_bm"`
 	Pageviews int64  `json:"pageviews"`
+	Events    int64  `json:"events"`
 }
 
 func (q *Queries) GetDimHourlyForUpdate(ctx context.Context, arg GetDimHourlyForUpdateParams) (GetDimHourlyForUpdateRow, error) {
@@ -264,8 +308,27 @@ func (q *Queries) GetDimHourlyForUpdate(ctx context.Context, arg GetDimHourlyFor
 		arg.DimValue,
 	)
 	var i GetDimHourlyForUpdateRow
-	err := row.Scan(&i.UvBm, &i.Pageviews)
+	err := row.Scan(&i.UvBm, &i.Pageviews, &i.Events)
 	return i, err
+}
+
+const getEarliestPendingBackfillDay = `-- name: GetEarliestPendingBackfillDay :one
+SELECT
+    local_day
+FROM analytics_site_tz_uv_daily
+WHERE NOT visit_stats_backfilled
+  AND visits = 0
+  AND (pageviews > 0 OR events > 0)
+  AND local_day <= $1
+ORDER BY local_day ASC
+LIMIT 1
+`
+
+func (q *Queries) GetEarliestPendingBackfillDay(ctx context.Context, localDay time.Time) (time.Time, error) {
+	row := q.db.QueryRow(ctx, getEarliestPendingBackfillDay, localDay)
+	var local_day time.Time
+	err := row.Scan(&local_day)
+	return local_day, err
 }
 
 const getSiteArchiveTotalsForUpdate = `-- name: GetSiteArchiveTotalsForUpdate :one
@@ -309,10 +372,11 @@ const listDailyRowsMissingVisitStats = `-- name: ListDailyRowsMissingVisitStats 
 SELECT
     website_id, report_timezone, local_day
 FROM analytics_site_tz_uv_daily
-WHERE visits = 0
+WHERE NOT visit_stats_backfilled
+  AND visits = 0
   AND (pageviews > 0 OR events > 0)
   AND local_day <= $1
-ORDER BY website_id ASC, local_day ASC
+ORDER BY local_day ASC, website_id ASC
 LIMIT $2
 `
 
@@ -586,14 +650,39 @@ func (q *Queries) ListWebsitesWithExpiredSiteTZDaily(ctx context.Context, localD
 	return items, nil
 }
 
+const markSiteTZDailyVisitBackfilled = `-- name: MarkSiteTZDailyVisitBackfilled :execrows
+UPDATE analytics_site_tz_uv_daily
+SET visit_stats_backfilled = TRUE,
+    updated_at = $3
+WHERE website_id = $1
+  AND local_day = $2
+  AND NOT visit_stats_backfilled
+`
+
+type MarkSiteTZDailyVisitBackfilledParams struct {
+	WebsiteID uuid.UUID `json:"website_id"`
+	LocalDay  time.Time `json:"local_day"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+func (q *Queries) MarkSiteTZDailyVisitBackfilled(ctx context.Context, arg MarkSiteTZDailyVisitBackfilledParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSiteTZDailyVisitBackfilled, arg.WebsiteID, arg.LocalDay, arg.UpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateSiteTZDailyVisitStats = `-- name: UpdateSiteTZDailyVisitStats :execrows
 UPDATE analytics_site_tz_uv_daily
 SET visits = $3,
     bounces = $4,
     total_duration_sec = $5,
+    visit_stats_backfilled = TRUE,
     updated_at = $6
 WHERE website_id = $1
   AND local_day = $2
+  AND NOT visit_stats_backfilled
   AND visits = 0
   AND (pageviews > 0 OR events > 0)
 `
@@ -624,13 +713,14 @@ func (q *Queries) UpdateSiteTZDailyVisitStats(ctx context.Context, arg UpdateSit
 
 const upsertDimHourly = `-- name: UpsertDimHourly :exec
 INSERT INTO analytics_dim_uv_hourly (
-    website_id, utc_hour, dim_type, dim_value, uv_bm, pageviews
+    website_id, utc_hour, dim_type, dim_value, uv_bm, pageviews, events
 ) VALUES (
-    $1, $2, $3, $4, $5, $6
+    $1, $2, $3, $4, $5, $6, $7
 )
 ON CONFLICT (website_id, utc_hour, dim_type, dim_value) DO UPDATE
 SET uv_bm = EXCLUDED.uv_bm,
-    pageviews = EXCLUDED.pageviews
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events
 `
 
 type UpsertDimHourlyParams struct {
@@ -640,6 +730,7 @@ type UpsertDimHourlyParams struct {
 	DimValue  string    `json:"dim_value"`
 	UvBm      []byte    `json:"uv_bm"`
 	Pageviews int64     `json:"pageviews"`
+	Events    int64     `json:"events"`
 }
 
 func (q *Queries) UpsertDimHourly(ctx context.Context, arg UpsertDimHourlyParams) error {
@@ -650,6 +741,7 @@ func (q *Queries) UpsertDimHourly(ctx context.Context, arg UpsertDimHourlyParams
 		arg.DimValue,
 		arg.UvBm,
 		arg.Pageviews,
+		arg.Events,
 	)
 	return err
 }
@@ -703,9 +795,9 @@ func (q *Queries) UpsertSiteArchiveTotals(ctx context.Context, arg UpsertSiteArc
 
 const upsertSiteTZDaily = `-- name: UpsertSiteTZDaily :exec
 INSERT INTO analytics_site_tz_uv_daily (
-    website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, updated_at
+    website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, visit_stats_backfilled, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE, $10
 )
 ON CONFLICT (website_id, local_day) DO UPDATE
 SET report_timezone = EXCLUDED.report_timezone,
@@ -715,6 +807,7 @@ SET report_timezone = EXCLUDED.report_timezone,
     visits = EXCLUDED.visits,
     bounces = EXCLUDED.bounces,
     total_duration_sec = EXCLUDED.total_duration_sec,
+    visit_stats_backfilled = TRUE,
     updated_at = EXCLUDED.updated_at
 `
 

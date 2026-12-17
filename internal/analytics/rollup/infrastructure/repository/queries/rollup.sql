@@ -8,9 +8,9 @@ FOR UPDATE;
 
 -- name: UpsertSiteTZDaily :exec
 INSERT INTO analytics_site_tz_uv_daily (
-    website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, updated_at
+    website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, visit_stats_backfilled, updated_at
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, TRUE, $10
 )
 ON CONFLICT (website_id, local_day) DO UPDATE
 SET report_timezone = EXCLUDED.report_timezone,
@@ -20,6 +20,7 @@ SET report_timezone = EXCLUDED.report_timezone,
     visits = EXCLUDED.visits,
     bounces = EXCLUDED.bounces,
     total_duration_sec = EXCLUDED.total_duration_sec,
+    visit_stats_backfilled = TRUE,
     updated_at = EXCLUDED.updated_at;
 
 -- name: ListUTCHourlyForUpdate :many
@@ -44,7 +45,7 @@ SET uv_bm = EXCLUDED.uv_bm,
 
 -- name: GetDimHourlyForUpdate :one
 SELECT
-    uv_bm, pageviews
+    uv_bm, pageviews, events
 FROM analytics_dim_uv_hourly
 WHERE website_id = $1
   AND utc_hour = $2
@@ -54,13 +55,14 @@ FOR UPDATE;
 
 -- name: UpsertDimHourly :exec
 INSERT INTO analytics_dim_uv_hourly (
-    website_id, utc_hour, dim_type, dim_value, uv_bm, pageviews
+    website_id, utc_hour, dim_type, dim_value, uv_bm, pageviews, events
 ) VALUES (
-    $1, $2, $3, $4, $5, $6
+    $1, $2, $3, $4, $5, $6, $7
 )
 ON CONFLICT (website_id, utc_hour, dim_type, dim_value) DO UPDATE
 SET uv_bm = EXCLUDED.uv_bm,
-    pageviews = EXCLUDED.pageviews;
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events;
 
 -- name: ListVisitSummariesForUpdate :many
 SELECT
@@ -214,19 +216,61 @@ FROM analytics_site_archive_totals;
 SELECT
     website_id, report_timezone, local_day
 FROM analytics_site_tz_uv_daily
-WHERE visits = 0
+WHERE NOT visit_stats_backfilled
+  AND visits = 0
   AND (pageviews > 0 OR events > 0)
   AND local_day <= $1
-ORDER BY website_id ASC, local_day ASC
+ORDER BY local_day ASC, website_id ASC
 LIMIT $2;
+
+-- name: GetEarliestPendingBackfillDay :one
+SELECT
+    local_day
+FROM analytics_site_tz_uv_daily
+WHERE NOT visit_stats_backfilled
+  AND visits = 0
+  AND (pageviews > 0 OR events > 0)
+  AND local_day <= $1
+ORDER BY local_day ASC
+LIMIT 1;
 
 -- name: UpdateSiteTZDailyVisitStats :execrows
 UPDATE analytics_site_tz_uv_daily
 SET visits = $3,
     bounces = $4,
     total_duration_sec = $5,
+    visit_stats_backfilled = TRUE,
     updated_at = $6
 WHERE website_id = $1
   AND local_day = $2
+  AND NOT visit_stats_backfilled
   AND visits = 0
   AND (pageviews > 0 OR events > 0);
+
+-- name: MarkSiteTZDailyVisitBackfilled :execrows
+UPDATE analytics_site_tz_uv_daily
+SET visit_stats_backfilled = TRUE,
+    updated_at = $3
+WHERE website_id = $1
+  AND local_day = $2
+  AND NOT visit_stats_backfilled;
+
+-- name: AdvanceDimCompleteSince :exec
+INSERT INTO analytics_rollup_coverage (id, dim_complete_since, updated_at)
+VALUES (1, $1, $2)
+ON CONFLICT (id) DO UPDATE
+SET dim_complete_since = GREATEST(
+        COALESCE(analytics_rollup_coverage.dim_complete_since, EXCLUDED.dim_complete_since),
+        EXCLUDED.dim_complete_since
+    ),
+    updated_at = EXCLUDED.updated_at;
+
+-- name: AdvanceHourlyCompleteSince :exec
+INSERT INTO analytics_rollup_coverage (id, hourly_complete_since, updated_at)
+VALUES (1, $1, $2)
+ON CONFLICT (id) DO UPDATE
+SET hourly_complete_since = GREATEST(
+        COALESCE(analytics_rollup_coverage.hourly_complete_since, EXCLUDED.hourly_complete_since),
+        EXCLUDED.hourly_complete_since
+    ),
+    updated_at = EXCLUDED.updated_at;

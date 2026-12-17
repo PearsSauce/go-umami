@@ -102,6 +102,30 @@ func (r *OverviewRepo) QuerySiteDataBounds(ctx context.Context, websiteID uuid.U
 		ev := earliestEvent.UTC()
 		out.EarliestEventAt = &ev
 	}
+
+	var dimComplete, dimEventsComplete, hourlyComplete *time.Time
+	err = tx.QueryRow(ctx, `
+		SELECT dim_complete_since, dim_events_complete_since, hourly_complete_since
+		FROM analytics_rollup_coverage
+		WHERE id = 1
+	`).Scan(&dimComplete, &dimEventsComplete, &hourlyComplete)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return out, fmt.Errorf("query rollup coverage bounds: %w", err)
+	}
+	if err == nil {
+		if dimComplete != nil {
+			t := dimComplete.UTC()
+			out.DimCompleteSince = &t
+		}
+		if dimEventsComplete != nil {
+			t := dimEventsComplete.UTC()
+			out.DimEventsCompleteSince = &t
+		}
+		if hourlyComplete != nil {
+			t := hourlyComplete.UTC()
+			out.HourlyCompleteSince = &t
+		}
+	}
 	return out, nil
 }
 
@@ -457,7 +481,7 @@ func (r *OverviewRepo) QueryUTCHourlySplice(
 			return overviewdomain.OverviewResult{}, overviewdomain.ErrUnsupportedFilter
 		}
 		rows, err := tx.Query(ctx, `
-			SELECT utc_hour, uv_bm, pageviews
+			SELECT utc_hour, uv_bm, pageviews, events
 			FROM analytics_dim_uv_hourly
 			WHERE website_id = $1
 			  AND dim_type = $2
@@ -473,8 +497,8 @@ func (r *OverviewRepo) QueryUTCHourlySplice(
 		for rows.Next() {
 			var hr time.Time
 			var rawBM []byte
-			var pv int64
-			if err := rows.Scan(&hr, &rawBM, &pv); err != nil {
+			var pv, ev int64
+			if err := rows.Scan(&hr, &rawBM, &pv, &ev); err != nil {
 				return overviewdomain.OverviewResult{}, err
 			}
 			bm, decErr := decodeBitmap(rawBM)
@@ -491,6 +515,7 @@ func (r *OverviewRepo) QueryUTCHourlySplice(
 			acc.pv += pv
 			union.Or(bm)
 			totalPV += pv
+			totalEvents += ev
 		}
 		if err := rows.Err(); err != nil {
 			return overviewdomain.OverviewResult{}, err

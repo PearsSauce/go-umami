@@ -11,6 +11,8 @@ import (
 type Repository interface {
 	Create(ctx context.Context, w Website) error
 	FindByID(ctx context.Context, id uuid.UUID) (Website, error)
+	FindLifecycleByID(ctx context.Context, id uuid.UUID) (WebsiteLifecycle, error)
+	ListLifecyclesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]WebsiteLifecycle, error)
 	FindByShareID(ctx context.Context, shareID string) (Website, error)
 	Update(ctx context.Context, websiteID uuid.UUID, name, domain, reportTZ string, updatedAt time.Time) (Website, error)
 	ResetTimestamp(ctx context.Context, websiteID uuid.UUID, resetAt time.Time) (Website, error)

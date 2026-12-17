@@ -42,9 +42,9 @@ flowchart LR
     API -. "可选接入" .-> Redis[("Redis 7/8 (分布式限流与共享缓存)")]
 ```
 
-### 领域边界（5 域 19 座模块）
+### 领域边界（5 域 20 座模块）
 
-服务端严格遵循分层边界（`internal/<域>/<座>/{domain,application,infrastructure,interfaces}`），在源码目录、HTTP 路由（`/v1/<域>/<座>/{admin|me}`）、权限码与前端功能目录（`apps/web/src/feature/<域>/<座>`）之间执行四层同形。跨域协作仅通过消费方领域窄口与 [cmd/fx/adapters.go](./cmd/fx/adapters.go) 装配。
+服务端严格遵循分层边界（`internal/<域>/<座>/{domain,application,infrastructure,interfaces}`），在源码目录、HTTP 路由（`/v1/<域>/<座>/{admin|me}`）、权限码与前端功能目录（`apps/web/src/feature/<域>/<座>`）之间执行四层同形。跨域协作仅通过消费方领域窄口与 [cmd/fx/adapters.go](./cmd/fx/adapters.go) 装配。（`ingest/recording` 回放/热图座延后至后续版本规划。）
 
 | 域 | 座模块 | 核心职责 |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ flowchart LR
 | **`workspace`** | `website`, `segment`, `link`, `board` | 站点与主报表时区管理、数据重置与公开分享、分段/群体/标注、短链（`/q/:slug`）与追踪像素（`/p/:slug`）、自定义看板 |
 | **`ingest`** | `event`, `vitals`, `telemetry` | 泳道 1 本地环形 WAL 采集管道、1:1 `session_seq`、单站点限流、IP 归属地解析、Core Web Vitals 评级、前端错误采集与 RE2 堆栈去重 |
 | **`analytics`** | `rollup`, `overview`, `report`, `experience` | `xid8` 水位 RoaringBitmap 汇总、三层全时区精确 UV 概览/实时/会话/事件、漏斗/留存/归因/目标/路径报表、错误与 CWV 分析 |
-| **`platform`** | `settings`, `health`, `webembed` | 动态运行时配置（`config.Source` 15 秒刷新）与数据保留期 GC 协程、就绪/摘流探针（`/v1/health/drain`）、`embed.FS` 前端脚本宿主与 `/share/:slug` OG Meta |
+| **`platform`** | `settings`, `health`, `mcp`, `webembed` | 动态运行时配置（`config.Source` 15 秒刷新）与数据保留期 GC 协程、就绪/摘流探针（`/v1/health/drain`）、只读 MCP Streamable HTTP 宿主（`/mcp`）、`embed.FS` 前端脚本宿主与 `/share/:slug` OG Meta |
 
 ---
 

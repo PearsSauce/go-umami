@@ -5,11 +5,11 @@
 ## 强制遵循的开发规范（改动代码前必读）
 
 1. **通用工程判据**：[docs/standards/服务端工程通则-1.1.md](docs/standards/服务端工程通则-1.1.md)（判据、理由与违约表现的唯一母本，条款编号只增不改）。
-2. **本项目实施卷**：[docs/standards/服务端开发规范-1.0.md](docs/standards/服务端开发规范-1.0.md)（五域十八座边界、十二角色映射、事务与高吞吐采集/副本适配、SQL 双轨、安全基线、四大构建期自检与十二道门禁）。
+2. **本项目实施卷**：[docs/standards/服务端开发规范-1.0.md](docs/standards/服务端开发规范-1.0.md)（五域二十座边界、十二角色映射、事务与高吞吐采集/副本适配、SQL 双轨、安全基线、四大构建期自检与十二道门禁；其中 `platform/mcp` 为现行第 20 座，`ingest/recording`（Replay/Heatmap）延后规划）。
 
 ## 不可交易红线（违反即打回）
 
-1. **边界与依赖**：服务端代码严格落在 `internal/<域>/<座>/{domain,application,infrastructure,interfaces}`（五域：`iam`、`workspace`、`ingest`、`analytics`、`platform`）；跨域仅经消费方 `domain` 窄口与 `cmd/fx/adapters.go`；`module.go` 是座内唯一允许出现 `fx.` 的文件；控制台执行四层同形（源码 / `/v1/<域>/<座>/{admin|me}` / 权限码 / `apps/web/src/feature/<域>/<座>`）。
+1. **边界与依赖**：服务端代码严格落在 `internal/<域>/<座>/{domain,application,infrastructure,interfaces}`（五域二十座：`iam`、`workspace`、`ingest`、`analytics`、`platform`）；跨域仅经消费方 `domain` 窄口与 `cmd/fx/adapters.go`；`module.go` 是座内唯一允许出现 `fx.` 的文件；控制台执行四层同形（源码 / `/v1/<域>/<座>/{admin|me}` / 权限码 / `apps/web/src/feature/<域>/<座>`）。
 2. **统一事务与守卫**：仓储方法首行必须调用 `inTx(ctx)`（内部走 `database.MustTx`），严禁静默回落连接池；写用例走 `database.RunTx`，读用例走 `database.RunReadTx` / `database.RunReplicaReadTx`；失败记账、重放全会话撤销、`BlobStore` 读写、缓存清理、外部投递与事件发布必须在事务外。采集入口（`/api/send`、`/api/batch`、`/api/record`）禁止同步开库事务，经本地环形 WAL 异步成批进入 `RunTx`。
 3. **注释与文案纪律**：代码注释、提交信息、日志与对外文案严禁口语化、第一人称、情绪词、比喻堆叠、对话原文与感叹号；注释写"为什么"（陈述句 + 判据 + 违约表现）；决策写 `YYYY-MM-DD 定案：...`；`TODO` 必须采用 `// TODO(owner, YYYY-MM-DD): 当 <条件> 成立时，<做什么>，因为 <为什么现在不做>。`；客户答复严禁泄露表名/字段名/SQLSTATE，日志严禁出现凭据与明文隐私。
 4. **SQL 与精确 UV 红线**：OLTP 与固定结构聚合 100% 使用 `sqlc`（生成物在 `db/` 禁止手改）；仅 `analytics/{overview,report,experience}` 允许受控动态构造器（白名单列 + 占位符 + 显式列 + RE2 + `COALESCE` 负向 + `testcontainers-go` 黄金测试）；严禁 `SELECT *` 与字符串拼接；严禁使用 HLL 替代全周期全时区 100% 精确 UV。

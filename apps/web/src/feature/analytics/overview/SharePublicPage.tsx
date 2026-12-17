@@ -84,7 +84,7 @@ function formatGeoRowLabel(tab: ShareGeoTab, item: MetricItem): string {
 
 export function SharePublicPage({
   slug,
-  dark,
+  dark: _dark,
   themeMode,
   siteSettings = DEFAULT_PUBLIC_SITE_SETTINGS,
   onThemeModeChange,

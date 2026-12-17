@@ -11,10 +11,10 @@ import (
 )
 
 // txcheck 以纯 go/ast 执行事务上下文传播静态检查（规范 §10.1）。
-// 1. 识别直接调用 database.MustTx / inTx 的仓储方法集合；
-// 2. 识别 RunTx / RunReadTx / RunReplicaReadTx 闭包入参作为带事务上下文源；
-// 3. 只报能证明将裸 ctx（如 context.Background / c.Request().Context() 或自身拿来开 RunTx 的入口参数）
-//    直接传入要求事务方法的调用点，支持 // txcheck:ignore <理由> 显式豁免。
+// 1. 识别直接调用 database.MustTx / inTx 的仓储方法集合，并通过不动点传播扩展至直接透传 ctx 参数的包装函数；
+// 2. 扫描范围覆盖 shared/、internal/ 与组合根 cmd/fx/；
+// 3. 拦截将裸 ctx（如 context.Background / c.Request().Context() 或自身拿来开 RunTx 的入口参数）
+//    直接传入要求事务方法/函数的调用点，支持 // txcheck:ignore <理由> 显式豁免。
 func main() {
 	if err := selfTest(); err != nil {
 		fmt.Fprintf(os.Stderr, "txcheck self-test failed: %v\n", err)
@@ -48,37 +48,51 @@ func selfTest() error {
 import "context"
 type Repo struct{}
 func (r *Repo) Create(ctx context.Context) error { _, _ = inTx(ctx); return nil }
+func (r *Repo) createHelper(ctx context.Context) error { return r.Create(ctx) }
 func BadHandler(r *Repo) error {
 	return r.Create(context.Background())
+}
+func BadTransitiveHandler(r *Repo) error {
+	return r.createHelper(context.Background())
 }`
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, "synthetic.go", src, parser.ParseComments)
 	if err != nil {
 		return err
 	}
-	reqMethods := map[string]bool{}
-	collectTxRequired(file, reqMethods)
-	if !reqMethods["Create"] {
-		return fmt.Errorf("self-test failed to detect tx-required method Create")
+	reqExported := map[string]bool{}
+	reqLocal := map[string]map[string]bool{}
+	pf := parsedFile{path: "synthetic.go", pkgDir: "synthetic", fset: fset, file: file}
+	collectTxRequired(pf, reqExported, reqLocal)
+	propagateTxRequired([]parsedFile{pf}, reqExported, reqLocal)
+	if !reqExported["Create"] || !reqLocal["synthetic"]["createHelper"] {
+		return fmt.Errorf("self-test failed to detect direct/transitive tx-required methods: exp=%+v loc=%+v", reqExported, reqLocal)
 	}
-	viol := checkBareCtxCalls(fset, file, "synthetic.go", reqMethods)
-	if len(viol) == 0 {
-		return fmt.Errorf("self-test failed to detect bare context.Background() passed to Create")
+	viol := checkBareCtxCalls(pf, reqExported, reqLocal)
+	if len(viol) < 2 {
+		return fmt.Errorf("self-test failed to detect both direct and transitive bare context calls: %v", viol)
 	}
 	return nil
 }
 
+type parsedFile struct {
+	path   string
+	pkgDir string
+	fset   *token.FileSet
+	file   *ast.File
+}
+
 func scanRepo(root string) (scanStats, []string, error) {
 	var stats scanStats
-	reqMethods := map[string]bool{}
-	type parsedFile struct {
-		path string
-		fset *token.FileSet
-		file *ast.File
-	}
+	reqExported := map[string]bool{}
+	reqLocal := map[string]map[string]bool{}
 	var parsed []parsedFile
 
-	dirs := []string{filepath.Join(root, "shared"), filepath.Join(root, "internal")}
+	dirs := []string{
+		filepath.Join(root, "shared"),
+		filepath.Join(root, "internal"),
+		filepath.Join(root, "cmd", "fx"),
+	}
 	for _, dir := range dirs {
 		err := filepath.WalkDir(dir, func(path string, d os.DirEntry, walkErr error) error {
 			if walkErr != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
@@ -101,26 +115,57 @@ func scanRepo(root string) (scanStats, []string, error) {
 					stats.runTxDefs++
 				}
 			}
-			collectTxRequired(file, reqMethods)
+			pf := parsedFile{path: path, pkgDir: filepath.Dir(path), fset: fset, file: file}
+			collectTxRequired(pf, reqExported, reqLocal)
 			stats.txBoundaries += countTxBoundaries(file)
-			parsed = append(parsed, parsedFile{path: path, fset: fset, file: file})
+			parsed = append(parsed, pf)
 			return nil
 		})
 		if err != nil {
 			return stats, nil, err
 		}
 	}
-	stats.txRequiredMethods = len(reqMethods)
+	propagateTxRequired(parsed, reqExported, reqLocal)
+	totalLocal := 0
+	for _, m := range reqLocal {
+		totalLocal += len(m)
+	}
+	stats.txRequiredMethods = len(reqExported) + totalLocal
 
 	var violations []string
 	for _, pf := range parsed {
-		violations = append(violations, checkBareCtxCalls(pf.fset, pf.file, pf.path, reqMethods)...)
+		violations = append(violations, checkBareCtxCalls(pf, reqExported, reqLocal)...)
 	}
 	return stats, violations, nil
 }
 
-func collectTxRequired(file *ast.File, reqMethods map[string]bool) {
-	for _, decl := range file.Decls {
+func markTxRequired(pkgDir, name string, reqExported map[string]bool, reqLocal map[string]map[string]bool) bool {
+	if ast.IsExported(name) {
+		if reqExported[name] {
+			return false
+		}
+		reqExported[name] = true
+		return true
+	}
+	if reqLocal[pkgDir] == nil {
+		reqLocal[pkgDir] = map[string]bool{}
+	}
+	if reqLocal[pkgDir][name] {
+		return false
+	}
+	reqLocal[pkgDir][name] = true
+	return true
+}
+
+func isTxRequired(pkgDir, name string, reqExported map[string]bool, reqLocal map[string]map[string]bool) bool {
+	if ast.IsExported(name) {
+		return reqExported[name]
+	}
+	return reqLocal[pkgDir][name]
+}
+
+func collectTxRequired(pf parsedFile, reqExported map[string]bool, reqLocal map[string]map[string]bool) {
+	for _, decl := range pf.file.Decls {
 		fn, ok := decl.(*ast.FuncDecl)
 		if !ok || fn.Body == nil || fn.Recv == nil {
 			continue
@@ -144,8 +189,103 @@ func collectTxRequired(file *ast.File, reqMethods map[string]bool) {
 			return !usesGuard
 		})
 		if usesGuard {
-			reqMethods[fn.Name.Name] = true
+			markTxRequired(pf.pkgDir, fn.Name.Name, reqExported, reqLocal)
 		}
+	}
+}
+
+// propagateTxRequired 以不动点迭代向上传递事务需求：
+// 导出方法跨包通过接口名匹配，非导出函数/方法严格限定在同一包目录内匹配，消除跨包同名误报。
+func propagateTxRequired(files []parsedFile, reqExported map[string]bool, reqLocal map[string]map[string]bool) {
+	changed := true
+	for changed {
+		changed = false
+		for _, pf := range files {
+			for _, decl := range pf.file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || fn.Type.Params == nil || len(fn.Type.Params.List) == 0 {
+					continue
+				}
+				name := fn.Name.Name
+				if isTxRequired(pf.pkgDir, name, reqExported, reqLocal) ||
+					name == "inTx" || name == "MustTx" || name == "RunTx" || name == "RunReadTx" || name == "RunReplicaReadTx" {
+					continue
+				}
+				ctxParam := firstContextParamName(fn.Type.Params.List)
+				if ctxParam == "" {
+					continue
+				}
+				opensTxOnParam := false
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok || !isRunTxCall(call) || len(call.Args) == 0 {
+						return true
+					}
+					if id, ok := call.Args[0].(*ast.Ident); ok && id.Name == ctxParam {
+						opensTxOnParam = true
+						return false
+					}
+					return true
+				})
+				if opensTxOnParam {
+					continue
+				}
+				if forwardsCtxToTxRequired(pf.pkgDir, fn.Body, ctxParam, reqExported, reqLocal) {
+					if markTxRequired(pf.pkgDir, name, reqExported, reqLocal) {
+						changed = true
+					}
+				}
+			}
+		}
+	}
+}
+
+func firstContextParamName(params []*ast.Field) string {
+	for _, field := range params {
+		sel, ok := field.Type.(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Context" {
+			continue
+		}
+		if len(field.Names) > 0 && field.Names[0].Name != "_" {
+			return field.Names[0].Name
+		}
+	}
+	return ""
+}
+
+func forwardsCtxToTxRequired(pkgDir string, body *ast.BlockStmt, ctxParam string, reqExported map[string]bool, reqLocal map[string]map[string]bool) bool {
+	found := false
+	ast.Inspect(body, func(n ast.Node) bool {
+		if found {
+			return false
+		}
+		call, ok := n.(*ast.CallExpr)
+		if !ok {
+			return true
+		}
+		if isRunTxCall(call) {
+			return false
+		}
+		callee := calledFuncName(call)
+		if callee != "" && isTxRequired(pkgDir, callee, reqExported, reqLocal) && len(call.Args) > 0 {
+			if id, ok := call.Args[0].(*ast.Ident); ok && id.Name == ctxParam {
+				found = true
+				return false
+			}
+		}
+		return true
+	})
+	return found
+}
+
+func calledFuncName(call *ast.CallExpr) string {
+	switch f := call.Fun.(type) {
+	case *ast.SelectorExpr:
+		return f.Sel.Name
+	case *ast.Ident:
+		return f.Name
+	default:
+		return ""
 	}
 }
 
@@ -177,7 +317,10 @@ func isRunTxCall(call *ast.CallExpr) bool {
 	}
 }
 
-func checkBareCtxCalls(fset *token.FileSet, file *ast.File, path string, reqMethods map[string]bool) []string {
+func checkBareCtxCalls(pf parsedFile, reqExported map[string]bool, reqLocal map[string]map[string]bool) []string {
+	fset := pf.fset
+	file := pf.file
+	path := pf.path
 	ignoreLines := map[int]bool{}
 	for _, cg := range file.Comments {
 		for _, c := range cg.List {
@@ -233,8 +376,8 @@ func checkBareCtxCalls(fset *token.FileSet, file *ast.File, path string, reqMeth
 						return false
 					}
 				}
-				sel, ok := call.Fun.(*ast.SelectorExpr)
-				if !ok || !reqMethods[sel.Sel.Name] || len(call.Args) == 0 {
+				callee := calledFuncName(call)
+				if callee == "" || !isTxRequired(pf.pkgDir, callee, reqExported, reqLocal) || len(call.Args) == 0 {
 					return true
 				}
 				line := fset.Position(call.Pos()).Line
@@ -243,7 +386,7 @@ func checkBareCtxCalls(fset *token.FileSet, file *ast.File, path string, reqMeth
 				}
 				arg := call.Args[0]
 				if isProvablyBareCtx(arg, bareParams, txVars) {
-					violations = append(violations, fmt.Sprintf("%s:%d: call to tx-required method %s receives provably bare context", path, line, sel.Sel.Name))
+					violations = append(violations, fmt.Sprintf("%s:%d: call to tx-required func/method %s receives provably bare context", path, line, callee))
 				}
 				return true
 			})

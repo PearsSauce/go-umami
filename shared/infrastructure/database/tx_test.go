@@ -107,3 +107,36 @@ func TestRunReplicaReadTxRetriesOnceOn40001(t *testing.T) {
 		t.Fatalf("expected 2 attempts and 2 replica txs, got attempts=%d readTxs=%d", attempts, mgr.readTxs)
 	}
 }
+
+func TestRunTxRejectsReadOnlyUpgradeAndAllowsReadInsideWrite(t *testing.T) {
+	mgr := &fakeMgr{}
+
+	// 1. 只读外层事务内误调读写 RunTx 必须立即返回 ErrReadOnlyTxUpgrade 并回滚外层只读事务。
+	err := RunReadTx(context.Background(), mgr, func(readCtx context.Context) error {
+		return RunTx(readCtx, mgr, func(context.Context) error {
+			return nil
+		})
+	})
+	if !errors.Is(err, ErrReadOnlyTxUpgrade) {
+		t.Fatalf("expected ErrReadOnlyTxUpgrade inside RunReadTx, got %v", err)
+	}
+
+	errReplica := RunReplicaReadTx(context.Background(), mgr, func(readCtx context.Context) error {
+		return RunTx(readCtx, mgr, func(context.Context) error {
+			return nil
+		})
+	})
+	if !errors.Is(errReplica, ErrReadOnlyTxUpgrade) {
+		t.Fatalf("expected ErrReadOnlyTxUpgrade inside RunReplicaReadTx, got %v", errReplica)
+	}
+
+	// 2. 读写外层事务内重入 RunReadTx 应合法复用外层读写事务。
+	if err := RunTx(context.Background(), mgr, func(writeCtx context.Context) error {
+		return RunReadTx(writeCtx, mgr, func(innerCtx context.Context) error {
+			_, mErr := MustTx(innerCtx)
+			return mErr
+		})
+	}); err != nil {
+		t.Fatalf("expected RunReadTx inside RunTx to succeed, got %v", err)
+	}
+}

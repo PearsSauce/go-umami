@@ -84,6 +84,117 @@ func RouteExactUVQuery(spec ExactUVQuerySpec) (QueryRoute, error) {
 	return RouteUTCHourlySplice, nil
 }
 
+// OverviewRouteInput 描述控制台与公开分享页共用的精确 UV 最终路由入参。
+type OverviewRouteInput struct {
+	SiteReportTimezone string
+	ViewerTimezone     string
+	Start              time.Time
+	End                time.Time
+	Filters            []FilterClause
+	SessionDimCount    int
+	EventEqualDimCount int
+	HasFuzzyOrRegex    bool
+	Bounds             SiteDataBounds
+	Coverage           SiteDataCoverage
+}
+
+// OverviewRouteDecision 描述经过边界对齐、完整覆盖水位校验与归档保护后的最终路由决策。
+type OverviewRouteDecision struct {
+	Route            QueryRoute
+	SingleDim        *FilterClause
+	TimezoneFallback bool
+}
+
+// ResolveOverviewRoute 统一控制台与公开分享页的精确 UV 路由、边界对齐、维表/小时表完整覆盖校验与归档保护。
+// 判据：单维等值筛选仅当查询起止整点对齐且完全落于 dim_complete_since 与 dim_events_complete_since 之后时，
+// 才允许命中 analytics_dim_uv_hourly；否则透明回落 RouteHypercoreExact 保证误差 = 0。
+func ResolveOverviewRoute(in OverviewRouteInput) (OverviewRouteDecision, error) {
+	route, err := RouteExactUVQuery(ExactUVQuerySpec{
+		SiteReportTimezone: in.SiteReportTimezone,
+		ViewerTimezone:     in.ViewerTimezone,
+		Start:              in.Start,
+		End:                in.End,
+		SessionDimCount:    in.SessionDimCount,
+		EventEqualDimCount: in.EventEqualDimCount,
+		HasFuzzyOrRegex:    in.HasFuzzyOrRegex,
+	})
+	if err != nil {
+		return OverviewRouteDecision{}, err
+	}
+
+	startUTC := in.Start.UTC()
+	endUTC := in.End.UTC()
+	var singleDim *FilterClause
+
+	if route != RouteHypercoreExact {
+		if !isWholeUTCHour(startUTC) || !isWholeUTCHour(endUTC) {
+			route = RouteHypercoreExact
+		} else if len(in.Filters) == 0 {
+			if route == RouteSiteTZBitmap {
+				loc, locErr := time.LoadLocation(in.SiteReportTimezone)
+				if locErr != nil || !isMidnightInLoc(startUTC, loc) || !isMidnightInLoc(endUTC, loc) {
+					route = RouteUTCHourlySplice
+				}
+			}
+		} else if len(in.Filters) == 1 && in.Filters[0].Op == OpEq {
+			dimCovered := (in.Bounds.DimCompleteSince == nil || !startUTC.Before(in.Bounds.DimCompleteSince.UTC())) &&
+				(in.Bounds.DimEventsCompleteSince == nil || !startUTC.Before(in.Bounds.DimEventsCompleteSince.UTC()))
+			if dimCovered {
+				f := in.Filters[0]
+				route = RouteUTCHourlySplice
+				singleDim = &f
+			} else {
+				route = RouteHypercoreExact
+			}
+		} else {
+			route = RouteHypercoreExact
+		}
+	}
+
+	// 全站小时表覆盖护栏：若无筛选查询拟命中 UTC 小时拼接但起始点早于小时表完整覆盖水位，
+	// 有完整明细时回落原表，触及已归档历史时在下方归档保护中收敛至站点主时区日位图。
+	if len(in.Filters) == 0 && route == RouteUTCHourlySplice {
+		hourlyIncomplete := (in.Bounds.HourlyCompleteSince != nil && startUTC.Before(in.Bounds.HourlyCompleteSince.UTC())) ||
+			(in.Bounds.EarliestHourlyAt != nil && startUTC.Before(in.Bounds.EarliestHourlyAt.UTC()) && in.Coverage.DetailCoverage != "full")
+		if hourlyIncomplete {
+			route = RouteHypercoreExact
+		}
+	}
+
+	// 归档保护路由：当无筛选查询触及已清理明细的历史区间时，禁止回落已清空的原表或已超期的小时表，
+	// 自动改走主时区日精确位图并显式标记 timezone_fallback（若查看者时区异于主时区）。
+	timezoneFallback := false
+	if len(in.Filters) == 0 && in.Coverage.DetailCoverage != "full" {
+		hourlyMissing := route == RouteUTCHourlySplice &&
+			(in.Bounds.EarliestHourlyAt == nil ||
+				startUTC.Before(in.Bounds.EarliestHourlyAt.UTC()) ||
+				(in.Bounds.HourlyCompleteSince != nil && startUTC.Before(in.Bounds.HourlyCompleteSince.UTC())))
+		if route == RouteHypercoreExact || hourlyMissing {
+			route = RouteSiteTZBitmap
+			singleDim = nil
+			if in.ViewerTimezone != in.SiteReportTimezone {
+				timezoneFallback = true
+			}
+		}
+	}
+
+	return OverviewRouteDecision{
+		Route:            route,
+		SingleDim:        singleDim,
+		TimezoneFallback: timezoneFallback,
+	}, nil
+}
+
+func isWholeUTCHour(t time.Time) bool {
+	u := t.UTC()
+	return u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0
+}
+
+func isMidnightInLoc(t time.Time, loc *time.Location) bool {
+	l := t.In(loc)
+	return l.Hour() == 0 && l.Minute() == 0 && l.Second() == 0 && l.Nanosecond() == 0
+}
+
 // isWholeHourOffsetInWindow 抽样检查查询区间起点、终点及跨季中点的 UTC 偏移是否均为整小时（3600 秒整数倍）。
 func isWholeHourOffsetInWindow(loc *time.Location, start, end time.Time) bool {
 	checkpoints := []time.Time{

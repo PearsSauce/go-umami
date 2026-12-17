@@ -130,14 +130,26 @@ func (r *EventRepo) ResolveSessionSeqs(ctx context.Context, keys []eventdomain.S
 	return result, nil
 }
 
-// CopyEvents 通过 pgx CopyFrom 协议在事务内批量写入核心事件表，并打上权威 batch_id 归属。
-func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.NormalizedEvent, batchIDs map[uuid.UUID]int64) (int64, error) {
+// CopyEvents 通过事务级暂存表执行高速 pgx CopyFrom 并以 ON CONFLICT DO NOTHING 幂等合入核心事件表，
+// 返回总净新增行数与每站真实净新增统计，防止本地 WAL 重启重放已提交事件时因主键冲突阻塞泳道 1。
+func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.NormalizedEvent, batchIDs map[uuid.UUID]int64) (int64, map[uuid.UUID]eventdomain.SiteBatchInsertStats, error) {
 	_, tx, err := inTx(ctx)
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	if len(events) == 0 {
-		return 0, nil
+		return 0, map[uuid.UUID]eventdomain.SiteBatchInsertStats{}, nil
+	}
+
+	if _, err := tx.Exec(ctx, `
+		CREATE TEMP TABLE IF NOT EXISTS _stage_ingest_website_events (
+			LIKE ingest_website_events
+		) ON COMMIT DROP
+	`); err != nil {
+		return 0, nil, fmt.Errorf("create stage ingest_website_events: %w", err)
+	}
+	if _, err := tx.Exec(ctx, `TRUNCATE _stage_ingest_website_events`); err != nil {
+		return 0, nil, fmt.Errorf("truncate stage ingest_website_events: %w", err)
 	}
 
 	rows := make([][]any, 0, len(events))
@@ -187,11 +199,64 @@ func (r *EventRepo) CopyEvents(ctx context.Context, events []eventdomain.Normali
 		"device", "screen", "language", "country", "region", "city", "latitude", "longitude", "utm_source",
 		"utm_medium", "utm_campaign", "event_name", "props", "created_at", "batch_id",
 	}
-	n, err := tx.CopyFrom(ctx, pgx.Identifier{"ingest_website_events"}, cols, pgx.CopyFromRows(rows))
-	if err != nil {
-		return 0, fmt.Errorf("copy ingest_website_events: %w", err)
+	if _, err := tx.CopyFrom(ctx, pgx.Identifier{"_stage_ingest_website_events"}, cols, pgx.CopyFromRows(rows)); err != nil {
+		return 0, nil, fmt.Errorf("copy stage ingest_website_events: %w", err)
 	}
-	return n, nil
+
+	insertedRows, err := tx.Query(ctx, `
+		INSERT INTO ingest_website_events (
+			event_id, website_id, session_id, session_seq, visit_id,
+			event_type, url_path, url_query, referrer_path, referrer_query,
+			referrer_domain, page_title, hostname, browser, os,
+			device, screen, language, country, region, city, latitude, longitude, utm_source,
+			utm_medium, utm_campaign, event_name, props, created_at, batch_id
+		)
+		SELECT
+			event_id, website_id, session_id, session_seq, visit_id,
+			event_type, url_path, url_query, referrer_path, referrer_query,
+			referrer_domain, page_title, hostname, browser, os,
+			device, screen, language, country, region, city, latitude, longitude, utm_source,
+			utm_medium, utm_campaign, event_name, props, created_at, batch_id
+		FROM _stage_ingest_website_events
+		ON CONFLICT (website_id, created_at, event_id) DO NOTHING
+		RETURNING website_id, created_at
+	`)
+	if err != nil {
+		return 0, nil, fmt.Errorf("merge ingest_website_events: %w", err)
+	}
+	defer insertedRows.Close()
+
+	var totalInserted int64
+	statsBySite := make(map[uuid.UUID]eventdomain.SiteBatchInsertStats, len(batchIDs))
+	for insertedRows.Next() {
+		var siteID uuid.UUID
+		var createdAt time.Time
+		if err := insertedRows.Scan(&siteID, &createdAt); err != nil {
+			return 0, nil, fmt.Errorf("scan inserted ingest_website_events: %w", err)
+		}
+		totalInserted++
+		st, exists := statsBySite[siteID]
+		if !exists {
+			statsBySite[siteID] = eventdomain.SiteBatchInsertStats{
+				InsertedCount: 1,
+				MinCreatedAt:  createdAt,
+				MaxCreatedAt:  createdAt,
+			}
+		} else {
+			st.InsertedCount++
+			if createdAt.Before(st.MinCreatedAt) {
+				st.MinCreatedAt = createdAt
+			}
+			if createdAt.After(st.MaxCreatedAt) {
+				st.MaxCreatedAt = createdAt
+			}
+			statsBySite[siteID] = st
+		}
+	}
+	if err := insertedRows.Err(); err != nil {
+		return 0, nil, fmt.Errorf("iterate inserted ingest_website_events: %w", err)
+	}
+	return totalInserted, statsBySite, nil
 }
 
 func (r *EventRepo) RecordBatchWatermark(ctx context.Context, websiteID uuid.UUID, count int32, minAt, maxAt time.Time) (int64, error) {
@@ -209,6 +274,33 @@ func (r *EventRepo) RecordBatchWatermark(ctx context.Context, websiteID uuid.UUI
 		return 0, fmt.Errorf("insert batch watermark: %w", err)
 	}
 	return batchID, nil
+}
+
+func (r *EventRepo) UpdateBatchWatermarkStats(ctx context.Context, batchID int64, count int32, minAt, maxAt time.Time) error {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.UpdateBatchWatermarkStats(ctx, db.UpdateBatchWatermarkStatsParams{
+		BatchID:      batchID,
+		EventCount:   count,
+		MinCreatedAt: minAt,
+		MaxCreatedAt: maxAt,
+	}); err != nil {
+		return fmt.Errorf("update batch watermark stats: %w", err)
+	}
+	return nil
+}
+
+func (r *EventRepo) DeleteBatchWatermarkByID(ctx context.Context, batchID int64) error {
+	q, _, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.DeleteBatchWatermarkByID(ctx, batchID); err != nil {
+		return fmt.Errorf("delete batch watermark by id: %w", err)
+	}
+	return nil
 }
 
 func (r *EventRepo) ClaimSafeWatermarks(ctx context.Context, limit int32) ([]eventdomain.SafeWatermark, error) {

@@ -27,6 +27,15 @@ type AnalyticsDimUvHourly struct {
 	DimValue  string    `json:"dim_value"`
 	UvBm      []byte    `json:"uv_bm"`
 	Pageviews int64     `json:"pageviews"`
+	Events    int64     `json:"events"`
+}
+
+type AnalyticsRollupCoverage struct {
+	ID                     int16              `json:"id"`
+	DimCompleteSince       pgtype.Timestamptz `json:"dim_complete_since"`
+	DimEventsCompleteSince pgtype.Timestamptz `json:"dim_events_complete_since"`
+	HourlyCompleteSince    pgtype.Timestamptz `json:"hourly_complete_since"`
+	UpdatedAt              time.Time          `json:"updated_at"`
 }
 
 type AnalyticsSiteArchiveTotal struct {
@@ -43,16 +52,17 @@ type AnalyticsSiteArchiveTotal struct {
 }
 
 type AnalyticsSiteTzUvDaily struct {
-	WebsiteID        uuid.UUID `json:"website_id"`
-	ReportTimezone   string    `json:"report_timezone"`
-	LocalDay         time.Time `json:"local_day"`
-	UvBm             []byte    `json:"uv_bm"`
-	Pageviews        int64     `json:"pageviews"`
-	Events           int64     `json:"events"`
-	UpdatedAt        time.Time `json:"updated_at"`
-	Visits           int64     `json:"visits"`
-	Bounces          int64     `json:"bounces"`
-	TotalDurationSec int64     `json:"total_duration_sec"`
+	WebsiteID            uuid.UUID `json:"website_id"`
+	ReportTimezone       string    `json:"report_timezone"`
+	LocalDay             time.Time `json:"local_day"`
+	UvBm                 []byte    `json:"uv_bm"`
+	Pageviews            int64     `json:"pageviews"`
+	Events               int64     `json:"events"`
+	UpdatedAt            time.Time `json:"updated_at"`
+	Visits               int64     `json:"visits"`
+	Bounces              int64     `json:"bounces"`
+	TotalDurationSec     int64     `json:"total_duration_sec"`
+	VisitStatsBackfilled bool      `json:"visit_stats_backfilled"`
 }
 
 type AnalyticsVisitSummary struct {

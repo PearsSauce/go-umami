@@ -75,11 +75,31 @@ type RollupSourceEvent struct {
 	CreatedAt      time.Time
 }
 
+// WebsiteLifecycleState 描述批刷落库前所需的站点有效性与重置水位状态。
+type WebsiteLifecycleState struct {
+	Active  bool
+	ResetAt *time.Time
+}
+
+// WebsiteLifecycleReader 为 ingest.event 批刷用例向 workspace.website 声明的生命周期窄口（通则 §1.8）。
+type WebsiteLifecycleReader interface {
+	ListLifecyclesByIDs(ctx context.Context, websiteIDs []uuid.UUID) (map[uuid.UUID]WebsiteLifecycleState, error)
+}
+
+// SiteBatchInsertStats 记录幂等落库后单个站点的真实净新增事件数与时间边界。
+type SiteBatchInsertStats struct {
+	InsertedCount int32
+	MinCreatedAt  time.Time
+	MaxCreatedAt  time.Time
+}
+
 // EventRepository 定义泳道 1 批刷落库与安全水位交接仓储契约；实现首行必须走 inTx(ctx)。
 type EventRepository interface {
 	ResolveSessionSeqs(ctx context.Context, keys []SessionSeqKey, now time.Time) (map[SessionSeqKey]int32, error)
 	RecordBatchWatermark(ctx context.Context, websiteID uuid.UUID, count int32, minAt, maxAt time.Time) (int64, error)
-	CopyEvents(ctx context.Context, events []NormalizedEvent, batchIDs map[uuid.UUID]int64) (int64, error)
+	UpdateBatchWatermarkStats(ctx context.Context, batchID int64, count int32, minAt, maxAt time.Time) error
+	DeleteBatchWatermarkByID(ctx context.Context, batchID int64) error
+	CopyEvents(ctx context.Context, events []NormalizedEvent, batchIDs map[uuid.UUID]int64) (int64, map[uuid.UUID]SiteBatchInsertStats, error)
 }
 
 // WatermarkReader 定义供组合根适配器对接 analytics.rollup 的安全水位读取契约。

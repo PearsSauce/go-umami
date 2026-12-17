@@ -75,6 +75,58 @@ func (r *WebsiteRepo) FindByID(ctx context.Context, id uuid.UUID) (websitedomain
 	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
+// FindLifecycleByID 查询包含软删除与重置时间的站点生命周期元数据，供汇总引擎避免因单站软删阻塞全站批次。
+func (r *WebsiteRepo) FindLifecycleByID(ctx context.Context, id uuid.UUID) (websitedomain.WebsiteLifecycle, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.WebsiteLifecycle{}, err
+	}
+	row, err := q.GetWebsiteLifecycleByID(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.WebsiteLifecycle{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.WebsiteLifecycle{}, fmt.Errorf("select website lifecycle by id: %w", err)
+	}
+	return mapWebsiteLifecycle(row.ID, row.ReportTimezone, row.ResetAt, row.DeletedAt), nil
+}
+
+// ListLifecyclesByIDs 批量查询站点生命周期元数据，供泳道 1 批刷过滤已软删除站点与早于 reset_at 的残留事件。
+func (r *WebsiteRepo) ListLifecyclesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]websitedomain.WebsiteLifecycle, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(ids) == 0 {
+		return map[uuid.UUID]websitedomain.WebsiteLifecycle{}, nil
+	}
+	rows, err := q.ListWebsiteLifecyclesByIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("list website lifecycles: %w", err)
+	}
+	out := make(map[uuid.UUID]websitedomain.WebsiteLifecycle, len(rows))
+	for _, row := range rows {
+		out[row.ID] = mapWebsiteLifecycle(row.ID, row.ReportTimezone, row.ResetAt, row.DeletedAt)
+	}
+	return out, nil
+}
+
+func mapWebsiteLifecycle(id uuid.UUID, reportTZ string, resetAt, deletedAt pgtype.Timestamptz) websitedomain.WebsiteLifecycle {
+	lc := websitedomain.WebsiteLifecycle{
+		ID:             id,
+		ReportTimezone: reportTZ,
+	}
+	if resetAt.Valid {
+		t := resetAt.Time.UTC()
+		lc.ResetAt = &t
+	}
+	if deletedAt.Valid {
+		t := deletedAt.Time.UTC()
+		lc.DeletedAt = &t
+	}
+	return lc
+}
+
 func (r *WebsiteRepo) FindByShareID(ctx context.Context, shareID string) (websitedomain.Website, error) {
 	q, err := inTx(ctx)
 	if err != nil {

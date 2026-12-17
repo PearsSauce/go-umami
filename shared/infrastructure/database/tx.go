@@ -14,6 +14,10 @@ import (
 // 仓储必须经 MustTx 获取句柄，拿不到立即报错，绝不静默回落连接池（通则 §3.2）。
 var ErrNoTx = errors.New("database: missing transaction in context")
 
+// ErrReadOnlyTxUpgrade 表示在只读外层事务（RunReadTx / RunReplicaReadTx）中错误重入读写 RunTx。
+// 防止静默复用只读事务引发隐蔽运行期 SQLSTATE 25006 错误。
+var ErrReadOnlyTxUpgrade = errors.New("database: cannot upgrade read-only transaction to read-write")
+
 // Executor 覆盖 sqlc 生成方法、动态分析查询与批刷 CopyFrom 所需的全部执行能力。
 type Executor interface {
 	Exec(ctx context.Context, sql string, arguments ...any) (pgconn.CommandTag, error)
@@ -42,15 +46,29 @@ type ReplicaTransactionManager interface {
 
 type txContextKey struct{}
 
+type txContextState struct {
+	tx       Transaction
+	readOnly bool
+}
+
 // WithTx 将事务句柄挂载到上下文中；事务句柄不得作为显式业务函数参数透传（通则 §3.2）。
 func WithTx(ctx context.Context, tx Transaction) context.Context {
-	return context.WithValue(ctx, txContextKey{}, tx)
+	return withTxState(ctx, tx, false)
+}
+
+func withTxState(ctx context.Context, tx Transaction, readOnly bool) context.Context {
+	return context.WithValue(ctx, txContextKey{}, txContextState{tx: tx, readOnly: readOnly})
+}
+
+func txStateFromContext(ctx context.Context) (txContextState, bool) {
+	st, ok := ctx.Value(txContextKey{}).(txContextState)
+	return st, ok && st.tx != nil
 }
 
 // TxFromContext 从上下文读取当前已挂载的事务句柄。
 func TxFromContext(ctx context.Context) (Transaction, bool) {
-	tx, ok := ctx.Value(txContextKey{}).(Transaction)
-	return tx, ok && tx != nil
+	st, ok := txStateFromContext(ctx)
+	return st.tx, ok
 }
 
 // MustTx 是仓储层的唯一合法事务守卫。缺失事务直接返回 ErrNoTx。
@@ -62,34 +80,38 @@ func MustTx(ctx context.Context) (Transaction, error) {
 	return tx, nil
 }
 
-// RunTx 在主库上开启读写事务并执行 fn；若外层 ctx 已携带事务则可重入复用外层（通则 §3.3）。
+// RunTx 在主库上开启读写事务并执行 fn；若外层 ctx 已携带读写事务则可重入复用，
+// 若外层为只读事务则立即返回 ErrReadOnlyTxUpgrade 阻断静默误用（通则 §3.3）。
 func RunTx(ctx context.Context, mgr TransactionManager, fn func(txCtx context.Context) error) error {
-	if _, ok := TxFromContext(ctx); ok {
+	if st, ok := txStateFromContext(ctx); ok {
+		if st.readOnly {
+			return ErrReadOnlyTxUpgrade
+		}
 		return fn(ctx)
 	}
 	tx, err := mgr.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
 	}
-	return executeTx(ctx, tx, fn)
+	return executeTx(ctx, tx, false, fn)
 }
 
-// RunReadTx 在主库上开启只读事务并执行 fn；支持可重入复用外层事务。
+// RunReadTx 在主库上开启只读事务并执行 fn；支持可重入复用外层读写或只读事务。
 func RunReadTx(ctx context.Context, mgr TransactionManager, fn func(txCtx context.Context) error) error {
-	if _, ok := TxFromContext(ctx); ok {
+	if _, ok := txStateFromContext(ctx); ok {
 		return fn(ctx)
 	}
 	tx, err := mgr.BeginReadOnly(ctx)
 	if err != nil {
 		return fmt.Errorf("begin read-only tx: %w", err)
 	}
-	return executeTx(ctx, tx, fn)
+	return executeTx(ctx, tx, true, fn)
 }
 
 // RunReplicaReadTx 在只读副本上开启只读分析事务并执行 fn。
 // 当副本因流复制恢复冲突取消查询（SQLSTATE 40001）时，自动退避重试 1 次（规范 §4.2）。
 func RunReplicaReadTx(ctx context.Context, mgr ReplicaTransactionManager, fn func(txCtx context.Context) error) error {
-	if _, ok := TxFromContext(ctx); ok {
+	if _, ok := txStateFromContext(ctx); ok {
 		return fn(ctx)
 	}
 	const maxAttempts = 2
@@ -99,7 +121,7 @@ func RunReplicaReadTx(ctx context.Context, mgr ReplicaTransactionManager, fn fun
 		if err != nil {
 			return fmt.Errorf("begin replica read-only tx: %w", err)
 		}
-		lastErr = executeTx(ctx, tx, fn)
+		lastErr = executeTx(ctx, tx, true, fn)
 		if lastErr == nil || !isSerializationOrStandbyConflict(lastErr) || attempt+1 == maxAttempts {
 			return lastErr
 		}
@@ -115,8 +137,8 @@ func RunReplicaReadTx(ctx context.Context, mgr ReplicaTransactionManager, fn fun
 	return lastErr
 }
 
-func executeTx(ctx context.Context, tx Transaction, fn func(txCtx context.Context) error) error {
-	txCtx := WithTx(ctx, tx)
+func executeTx(ctx context.Context, tx Transaction, readOnly bool, fn func(txCtx context.Context) error) error {
+	txCtx := withTxState(ctx, tx, readOnly)
 	committed := false
 	defer func() {
 		if !committed {

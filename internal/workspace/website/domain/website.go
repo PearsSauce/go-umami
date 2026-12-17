@@ -37,6 +37,20 @@ type Website struct {
 	TeamName         string `json:"team_name,omitempty"`
 }
 
+// WebsiteLifecycle 描述站点包含软删除与数据重置在内的底层生命周期状态，
+// 仅供内部采集落库过滤与异步汇总隔离使用，不面向普通业务读取暴露已删站点。
+type WebsiteLifecycle struct {
+	ID             uuid.UUID
+	ReportTimezone string
+	ResetAt        *time.Time
+	DeletedAt      *time.Time
+}
+
+// IsActive 判断站点当前是否处于未软删除的有效状态。
+func (l WebsiteLifecycle) IsActive() bool {
+	return l.DeletedAt == nil
+}
+
 // ValidateFields 在领域层执行站点名称、域名与主报表时区的纯判据校验（通则 §2.1）。
 func ValidateFields(name, domain, reportTZ string) (string, string, string, error) {
 	name = strings.TrimSpace(name)

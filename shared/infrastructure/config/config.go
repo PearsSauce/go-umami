@@ -27,6 +27,16 @@ type EnvConfig struct {
 	ListenAddr              string
 	DatabaseURL             string
 	DatabaseReplicaURL      string
+	DBMaxConns              int32
+	DBMinConns              int32
+	DBReplicaMaxConns       int32
+	DBConnMaxLifetime       time.Duration
+	DBConnMaxIdleTime       time.Duration
+	DBHealthCheckPeriod     time.Duration
+	HTTPReadHeaderTimeout   time.Duration
+	HTTPReadTimeout         time.Duration
+	HTTPWriteTimeout        time.Duration
+	HTTPIdleTimeout         time.Duration
 	RedisURL                string
 	RedisKeyPrefix          string
 	IngestWALPath           string
@@ -252,11 +262,24 @@ func LoadEnv() EnvConfig {
 	}
 	ssoLocalLogin, _ := parseEnvBool("TQQ_SSO_LOCAL_LOGIN_ENABLED", true)
 	ssoAutoProvision, _ := parseEnvBool("TQQ_SSO_AUTO_PROVISION", true)
+	dbMaxConns := parseEnvInt32("DB_MAX_CONNS", 25, 2, 500)
+	dbMinConns := parseEnvInt32("DB_MIN_CONNS", 2, 0, dbMaxConns)
+	dbReplicaMaxConns := parseEnvInt32("DB_REPLICA_MAX_CONNS", 15, 2, 500)
 	return EnvConfig{
 		AppEnv:                  appEnv,
 		ListenAddr:              listen,
 		DatabaseURL:             os.Getenv("DATABASE_URL"),
 		DatabaseReplicaURL:      os.Getenv("DATABASE_REPLICA_URL"),
+		DBMaxConns:              dbMaxConns,
+		DBMinConns:              dbMinConns,
+		DBReplicaMaxConns:       dbReplicaMaxConns,
+		DBConnMaxLifetime:       parseEnvDuration("DB_CONN_MAX_LIFETIME", 30*time.Minute, time.Minute, 24*time.Hour),
+		DBConnMaxIdleTime:       parseEnvDuration("DB_CONN_MAX_IDLE_TIME", 5*time.Minute, 30*time.Second, 2*time.Hour),
+		DBHealthCheckPeriod:     parseEnvDuration("DB_HEALTH_CHECK_PERIOD", 30*time.Second, 5*time.Second, 10*time.Minute),
+		HTTPReadHeaderTimeout:   parseEnvDuration("HTTP_READ_HEADER_TIMEOUT", 10*time.Second, time.Second, time.Minute),
+		HTTPReadTimeout:         parseEnvDuration("HTTP_READ_TIMEOUT", 30*time.Second, 5*time.Second, 5*time.Minute),
+		HTTPWriteTimeout:        parseEnvDuration("HTTP_WRITE_TIMEOUT", 60*time.Second, 5*time.Second, 10*time.Minute),
+		HTTPIdleTimeout:         parseEnvDuration("HTTP_IDLE_TIMEOUT", 120*time.Second, 10*time.Second, 30*time.Minute),
 		RedisURL:                strings.TrimSpace(os.Getenv("REDIS_URL")),
 		RedisKeyPrefix:          redisKeyPrefix,
 		IngestWALPath:           walPath,
@@ -296,4 +319,32 @@ func DefaultTrustedProxyCIDRs() []string {
 		"192.168.0.0/16",
 		"fc00::/7",
 	}
+}
+
+func parseEnvInt32(key string, defaultVal, minVal, maxVal int32) int32 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return defaultVal
+	}
+	n, err := strconv.ParseInt(raw, 10, 32)
+	if err != nil {
+		return defaultVal
+	}
+	v := int32(n)
+	if v < minVal || v > maxVal {
+		return defaultVal
+	}
+	return v
+}
+
+func parseEnvDuration(key string, defaultVal, minVal, maxVal time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return defaultVal
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < minVal || d > maxVal {
+		return defaultVal
+	}
+	return d
 }

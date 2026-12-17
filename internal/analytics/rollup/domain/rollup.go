@@ -60,9 +60,16 @@ type IngestBatchSource interface {
 	MarkWatermarksProcessed(ctx context.Context, batchIDs []int64) error
 }
 
+// WebsiteRollupMeta 承载异步汇总所需的站点主时区与生命周期状态。
+type WebsiteRollupMeta struct {
+	ReportTimezone string
+	Active         bool
+	ResetAt        *time.Time
+}
+
 // WebsiteTimezoneReader 为消费方声明的跨域窄口，由 cmd/fx/adapters.go 绑定至 workspace.website。
 type WebsiteTimezoneReader interface {
-	GetReportTimezone(ctx context.Context, websiteID uuid.UUID) (string, error)
+	GetWebsiteRollupMeta(ctx context.Context, websiteID uuid.UUID) (WebsiteRollupMeta, error)
 }
 
 // SiteTZDailyDelta 表示单个站点自然日位图桶的增量（含 6 项核心指标）。
@@ -92,11 +99,12 @@ type DimHourlyKey struct {
 	DimValue string
 }
 
-// DimHourlyDelta 表示维度小时位图桶增量。
+// DimHourlyDelta 表示维度小时位图桶增量（含精确 UV 位图、页面浏览与自定义事件计数）。
 type DimHourlyDelta struct {
 	Key       DimHourlyKey
 	Bitmap    *roaring.Bitmap
 	Pageviews int64
+	Events    int64
 }
 
 // VisitState 表示已持久化的单次访问聚合状态，用于跨批次差分计算跳出与停留秒数变化量。
@@ -171,7 +179,11 @@ type RollupPurger interface {
 	FoldExpiredSiteTZDailyForSite(ctx context.Context, websiteID uuid.UUID, safeSummaryLocalDay time.Time, now time.Time) (int64, error)
 	PreviewRollupRetention(ctx context.Context, dimCutoff, detailCutoff time.Time, hourlyCutoff, safeSummaryLocalDay *time.Time) (RollupPreviewCounts, error)
 	ListDailyRowsMissingVisitStats(ctx context.Context, maxLocalDay time.Time, limit int32) ([]MissingDailyVisitRow, error)
+	GetEarliestPendingBackfillDay(ctx context.Context, maxLocalDay time.Time) (*time.Time, error)
 	ApplyDailyVisitStatsBackfill(ctx context.Context, websiteID uuid.UUID, localDay time.Time, visits, bounces, durationSec int64, now time.Time) (int64, error)
+	MarkDailyVisitStatsBackfilled(ctx context.Context, websiteID uuid.UUID, localDay time.Time, now time.Time) (int64, error)
+	AdvanceDimCompleteSince(ctx context.Context, cutoffHour, now time.Time) error
+	AdvanceHourlyCompleteSince(ctx context.Context, cutoffHour, now time.Time) error
 }
 
 // ComputeVisitTransitionDelta 根据访次已有持久化状态与本批增量，纯计算该访次对所属自然日的精确差分增量。
@@ -304,6 +316,8 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 			dd.Bitmap.Add(seq)
 			if isPV {
 				dd.Pageviews++
+			} else {
+				dd.Events++
 			}
 		}
 

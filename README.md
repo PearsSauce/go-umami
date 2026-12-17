@@ -42,9 +42,9 @@ flowchart LR
     API -. "Optional" .-> Redis[("Redis 7/8 (Rate Limit & Shared Cache)")]
 ```
 
-### Bounded Domains (5 Domains, 19 Modules)
+### Bounded Domains (5 Domains, 20 Modules)
 
-The backend enforces strict layered boundaries (`internal/<domain>/<seat>/{domain,application,infrastructure,interfaces}`) with four-layer isomorphism across source paths, HTTP routes (`/v1/<domain>/<seat>/{admin|me}`), permission codes, and frontend features (`apps/web/src/feature/<domain>/<seat>`). Cross-module communication flows exclusively through narrow domain interfaces wired in [cmd/fx/adapters.go](./cmd/fx/adapters.go).
+The backend enforces strict layered boundaries (`internal/<domain>/<seat>/{domain,application,infrastructure,interfaces}`) with four-layer isomorphism across source paths, HTTP routes (`/v1/<domain>/<seat>/{admin|me}`), permission codes, and frontend features (`apps/web/src/feature/<domain>/<seat>`). Cross-module communication flows exclusively through narrow domain interfaces wired in [cmd/fx/adapters.go](./cmd/fx/adapters.go). (`ingest/recording` for Replay/Heatmap is deferred for a future release.)
 
 | Domain | Modules | Responsibilities |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ The backend enforces strict layered boundaries (`internal/<domain>/<seat>/{domai
 | **`workspace`** | `website`, `segment`, `link`, `board` | Websites, report timezones, data reset & public shares, Segments/Cohorts/Annotations, Short Links (`/q/:slug`) & Tracking Pixels (`/p/:slug`), Custom Boards |
 | **`ingest`** | `event`, `vitals`, `telemetry` | Local ring WAL event pipeline, 1:1 `session_seq`, per-site rate limits, IP geolocation, Core Web Vitals grading, frontend error ingestion & RE2 stack deduplication |
 | **`analytics`** | `rollup`, `overview`, `report`, `experience` | `xid8`-watermarked RoaringBitmap rollups, 3-tier exact-UV overview/realtime/sessions/events, Funnel/Retention/Attribution/Goals/Journey reports, Error & CWV analytics |
-| **`platform`** | `settings`, `health`, `webembed` | Dynamic runtime settings (`config.Source` with 15s refresh) & data-retention GC worker, readiness/drain probe (`/v1/health/drain`), `embed.FS` SPA/script host & `/share/:slug` OG meta |
+| **`platform`** | `settings`, `health`, `mcp`, `webembed` | Dynamic runtime settings (`config.Source` with 15s refresh) & data-retention GC worker, readiness/drain probe (`/v1/health/drain`), read-only MCP Streamable HTTP server (`/mcp`), `embed.FS` SPA/script host & `/share/:slug` OG meta |
 
 ---
 

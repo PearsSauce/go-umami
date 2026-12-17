@@ -143,6 +143,16 @@ func (q *Queries) CountExpiredWebsiteEvents(ctx context.Context, createdAt time.
 	return column_1, err
 }
 
+const deleteBatchWatermarkByID = `-- name: DeleteBatchWatermarkByID :exec
+DELETE FROM ingest_batch_watermark
+WHERE batch_id = $1
+`
+
+func (q *Queries) DeleteBatchWatermarkByID(ctx context.Context, batchID int64) error {
+	_, err := q.db.Exec(ctx, deleteBatchWatermarkByID, batchID)
+	return err
+}
+
 const deleteBatchWatermarksBySite = `-- name: DeleteBatchWatermarksBySite :execrows
 DELETE FROM ingest_batch_watermark
 WHERE website_id = $1
@@ -437,5 +447,30 @@ WHERE batch_id = ANY($1::bigint[])
 
 func (q *Queries) MarkWatermarksProcessed(ctx context.Context, dollar_1 []int64) error {
 	_, err := q.db.Exec(ctx, markWatermarksProcessed, dollar_1)
+	return err
+}
+
+const updateBatchWatermarkStats = `-- name: UpdateBatchWatermarkStats :exec
+UPDATE ingest_batch_watermark
+SET event_count = $2,
+    min_created_at = $3,
+    max_created_at = $4
+WHERE batch_id = $1
+`
+
+type UpdateBatchWatermarkStatsParams struct {
+	BatchID      int64     `json:"batch_id"`
+	EventCount   int32     `json:"event_count"`
+	MinCreatedAt time.Time `json:"min_created_at"`
+	MaxCreatedAt time.Time `json:"max_created_at"`
+}
+
+func (q *Queries) UpdateBatchWatermarkStats(ctx context.Context, arg UpdateBatchWatermarkStatsParams) error {
+	_, err := q.db.Exec(ctx, updateBatchWatermarkStats,
+		arg.BatchID,
+		arg.EventCount,
+		arg.MinCreatedAt,
+		arg.MaxCreatedAt,
+	)
 	return err
 }
