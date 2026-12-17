@@ -1,6 +1,6 @@
 # CNB CI/CD 流水线配置
-# 策略：后端与前端变更按监听路径分别执行完整门禁；
-# 预构建前端产物同步至 internal/platform/webembed/assets 后随主分支构建并发布单二进制镜像。
+# 策略：前端预构建产物同步至 internal/platform/webembed/assets 后随仓库提交，CNB CI 跳过前端构建；
+# 仅变更 apps/web 或 packages/tracker 源码（未同步产物与后端）时自动跳过流水线。
 
 .backend-watch-paths: &backend-watch-paths
   - go.mod
@@ -12,13 +12,6 @@
   - cmd/**
   - internal/**
   - shared/**
-
-.frontend-watch-paths: &frontend-watch-paths
-  - .cnb.yml
-  - package.json
-  - bun.lock
-  - apps/web/**
-  - packages/tracker/**
 
 .go-cache-docker: &go-cache-docker
   docker:
@@ -56,21 +49,7 @@
     go run ./cmd/txcheck
     go test -race ./shared/... ./internal/... ./cmd/...
 
-.check-frontend-stage: &check-frontend-stage
-  name: check-frontend-and-tracker
-  image: oven/bun:1.4-debian
-  script: |
-    set -eu
-    bun install --frozen-lockfile
-    bun run --cwd packages/tracker build
-    bun run --cwd packages/tracker check:size
-    bun run --cwd packages/tracker test
-    bun run --cwd apps/web typecheck
-    bun run --cwd apps/web lint
-    bun run --cwd apps/web test
-    bun run --cwd apps/web build
-
-# 主分支推送：执行后端检查并构建推送 go-umami 镜像；前端变更同步执行前端门禁
+# 主分支推送：执行后端检查并构建推送 go-umami 镜像（仅改前端源码自动跳过）
 main:
   push:
     - name: check-and-build-go-umami
@@ -93,12 +72,8 @@ main:
               .
             docker push "${IMAGE_NAME}:${CNB_COMMIT_SHORT}"
             docker push "${IMAGE_NAME}:latest"
-    - name: check-frontend-on-main
-      ifModify: *frontend-watch-paths
-      stages:
-        - *check-frontend-stage
 
-# Pull Request：按路径分别执行后端与前端完整检查，不推送镜像
+# Pull Request：仅执行后端与 SQL 门禁，跳过前端构建，不推送镜像
 "**":
   pull_request:
     - name: pr-check-backend
@@ -106,10 +81,6 @@ main:
       ifModify: *backend-watch-paths
       stages:
         - *check-backend-stage
-    - name: pr-check-frontend
-      ifModify: *frontend-watch-paths
-      stages:
-        - *check-frontend-stage
 
 # Tag 发版：执行检查并按 Tag 号发布 go-umami 镜像
 "$":
