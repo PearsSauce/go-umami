@@ -73,6 +73,52 @@ func (r *TelemetryRepo) InsertErrorEvent(ctx context.Context, issueID uuid.UUID,
 	})
 }
 
+// CopyErrorEvents 在单事务内以 pgx CopyFrom 批量写入错误样本，消除批刷循环内逐行 INSERT 的 N+1 往返。
+func (r *TelemetryRepo) CopyErrorEvents(ctx context.Context, items []teledomain.ErrorEventBatchItem) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(items) == 0 {
+		return 0, nil
+	}
+	rows := make([][]any, 0, len(items))
+	for _, it := range items {
+		rec := it.Record
+		meta := []byte("{}")
+		if len(rec.Metadata) > 0 {
+			meta = []byte(rec.Metadata)
+		}
+		rows = append(rows, []any{
+			rec.ID,
+			it.IssueID,
+			rec.WebsiteID,
+			rec.SessionID,
+			rec.URLPath,
+			rec.Name,
+			rec.Message,
+			rec.RawStack,
+			rec.Release,
+			rec.Environment,
+			rec.Browser,
+			rec.OS,
+			rec.Device,
+			meta,
+			rec.OccurredAt.UTC(),
+		})
+	}
+	cols := []string{
+		"id", "issue_id", "website_id", "session_id", "url_path",
+		"name", "message", "raw_stack", "release", "environment",
+		"browser", "os", "device", "metadata", "occurred_at",
+	}
+	n, err := tx.CopyFrom(ctx, pgx.Identifier{"ingest_error_events"}, cols, pgx.CopyFromRows(rows))
+	if err != nil {
+		return 0, fmt.Errorf("copy ingest_error_events: %w", err)
+	}
+	return n, nil
+}
+
 func (r *TelemetryRepo) UpdateErrorIssueStatus(ctx context.Context, websiteID, issueID uuid.UUID, status string) (teledomain.ErrorIssue, error) {
 	tx, err := inTx(ctx)
 	if err != nil {

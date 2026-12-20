@@ -244,6 +244,28 @@ func TestResolveOverviewRouteCompleteCoverageGuardrails(t *testing.T) {
 		t.Fatalf("expected UTCHourlySplice with singleDim=event_name, got %+v", decFresh)
 	}
 
+	// 单维等值筛选命中高基数溢出窗口时，强制回落 RouteHypercoreExact 维持 100% 精确 UV。
+	decOverflow, err := ResolveOverviewRoute(OverviewRouteInput{
+		SiteReportTimezone:     "UTC",
+		ViewerTimezone:         "UTC",
+		Start:                  freshStart,
+		End:                    freshEnd,
+		Filters:                []FilterClause{{Column: "url_path", Op: OpEq, Value: "/rare-404"}},
+		EventEqualDimCount:     1,
+		DimCardinalityExceeded: true,
+		Bounds: SiteDataBounds{
+			DimCompleteSince:       &dimSince,
+			DimEventsCompleteSince: &dimEventsSince,
+		},
+		Coverage: SiteDataCoverage{DetailCoverage: "full"},
+	})
+	if err != nil {
+		t.Fatalf("resolve overflow window: %v", err)
+	}
+	if decOverflow.Route != RouteHypercoreExact || decOverflow.SingleDim != nil {
+		t.Fatalf("expected Hypercore fallback on dim cardinality overflow, got %+v", decOverflow)
+	}
+
 	archStart := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
 	archEnd := archStart.Add(7 * 24 * time.Hour)
 	decArch, err := ResolveOverviewRoute(OverviewRouteInput{

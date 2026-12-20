@@ -24,6 +24,20 @@ const (
 	DimCity           int16 = 10
 )
 
+// DimHourlyCardinalityLimit 返回单站单 UTC 小时各维度在 analytics_dim_uv_hourly 中的最大独立值基数上限。
+// 返回 0 表示低基数维度不设限；高基数维度超出上限时停止继续膨胀维表并写入溢出标记，
+// 查询侧命中溢出窗口后透明回落 RouteHypercoreExact 维持 100% 精确 UV。
+func DimHourlyCardinalityLimit(dimType int16) int {
+	switch dimType {
+	case DimURLPath, DimReferrerDomain, DimCity:
+		return 500
+	case DimRegion, DimUTMSource, DimEventName:
+		return 300
+	default:
+		return 0
+	}
+}
+
 // SafeBatchWatermark 是 analytics.rollup 向 ingest.event 声明的消费方窄口水位结构。
 type SafeBatchWatermark struct {
 	BatchID      int64

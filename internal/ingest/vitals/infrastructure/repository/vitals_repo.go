@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	"umami-go/internal/ingest/vitals/infrastructure/repository/db"
@@ -23,28 +24,38 @@ func inTx(ctx context.Context) (database.Transaction, error) {
 	return database.MustTx(ctx)
 }
 
+// InsertVitalBatch 在单事务内以 pgx CopyFrom 批量写入 Core Web Vitals 样本，消除逐行 INSERT 的 N+1 往返。
 func (r *VitalsRepo) InsertVitalBatch(ctx context.Context, records []vitalsdomain.VitalRecord) error {
 	tx, err := inTx(ctx)
 	if err != nil {
 		return err
 	}
-	q := db.New(tx)
+	if len(records) == 0 {
+		return nil
+	}
+	rows := make([][]any, 0, len(records))
 	for _, rec := range records {
-		if err := q.InsertWebVital(ctx, db.InsertWebVitalParams{
-			ID:             rec.ID,
-			WebsiteID:      rec.WebsiteID,
-			SessionID:      rec.SessionID,
-			UrlPath:        rec.URLPath,
-			MetricName:     rec.MetricName,
-			MetricValue:    rec.MetricValue,
-			Rating:         rec.Rating,
-			NavigationType: rec.NavigationType,
-			Device:         rec.Device,
-			Browser:        rec.Browser,
-			CreatedAt:      rec.CreatedAt.UTC(),
-		}); err != nil {
-			return err
-		}
+		rows = append(rows, []any{
+			rec.ID,
+			rec.WebsiteID,
+			rec.SessionID,
+			rec.URLPath,
+			rec.MetricName,
+			rec.MetricValue,
+			rec.Rating,
+			rec.NavigationType,
+			rec.Device,
+			rec.Browser,
+			rec.CreatedAt.UTC(),
+		})
+	}
+	cols := []string{
+		"id", "website_id", "session_id", "url_path", "metric_name",
+		"metric_value", "rating", "navigation_type", "device", "browser", "created_at",
+	}
+	_, err = tx.CopyFrom(ctx, pgx.Identifier{"ingest_web_vitals"}, cols, pgx.CopyFromRows(rows))
+	if err != nil {
+		return fmt.Errorf("copy ingest_web_vitals: %w", err)
 	}
 	return nil
 }

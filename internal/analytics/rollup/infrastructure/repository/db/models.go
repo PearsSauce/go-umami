@@ -20,6 +20,14 @@ type AnalyticsCaggUvHourly struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type AnalyticsDimHourlyOverflow struct {
+	WebsiteID      uuid.UUID `json:"website_id"`
+	UtcHour        time.Time `json:"utc_hour"`
+	DimType        int16     `json:"dim_type"`
+	OverflowEvents int64     `json:"overflow_events"`
+	MarkedAt       time.Time `json:"marked_at"`
+}
+
 type AnalyticsDimUvHourly struct {
 	WebsiteID uuid.UUID `json:"website_id"`
 	UtcHour   time.Time `json:"utc_hour"`

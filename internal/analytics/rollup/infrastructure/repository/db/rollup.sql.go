@@ -144,6 +144,19 @@ func (q *Queries) DeleteDimHourlyBySite(ctx context.Context, websiteID uuid.UUID
 	return result.RowsAffected(), nil
 }
 
+const deleteDimHourlyOverflowBySite = `-- name: DeleteDimHourlyOverflowBySite :execrows
+DELETE FROM analytics_dim_hourly_overflow
+WHERE website_id = $1
+`
+
+func (q *Queries) DeleteDimHourlyOverflowBySite(ctx context.Context, websiteID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteDimHourlyOverflowBySite, websiteID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredDimHourlyBatch = `-- name: DeleteExpiredDimHourlyBatch :execrows
 DELETE FROM analytics_dim_uv_hourly AS target
 WHERE (target.website_id, target.utc_hour, target.dim_type, target.dim_value) IN (
@@ -162,6 +175,19 @@ type DeleteExpiredDimHourlyBatchParams struct {
 
 func (q *Queries) DeleteExpiredDimHourlyBatch(ctx context.Context, arg DeleteExpiredDimHourlyBatchParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredDimHourlyBatch, arg.UtcHour, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredDimHourlyOverflow = `-- name: DeleteExpiredDimHourlyOverflow :execrows
+DELETE FROM analytics_dim_hourly_overflow
+WHERE utc_hour < $1
+`
+
+func (q *Queries) DeleteExpiredDimHourlyOverflow(ctx context.Context, utcHour time.Time) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredDimHourlyOverflow, utcHour)
 	if err != nil {
 		return 0, err
 	}
@@ -401,6 +427,114 @@ func (q *Queries) ListDailyRowsMissingVisitStats(ctx context.Context, arg ListDa
 	for rows.Next() {
 		var i ListDailyRowsMissingVisitStatsRow
 		if err := rows.Scan(&i.WebsiteID, &i.ReportTimezone, &i.LocalDay); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDimHourlyCounts = `-- name: ListDimHourlyCounts :many
+SELECT
+    utc_hour,
+    dim_type,
+    COUNT(*)::int AS value_count
+FROM analytics_dim_uv_hourly
+WHERE website_id = $1
+  AND utc_hour = ANY($2::timestamptz[])
+GROUP BY utc_hour, dim_type
+`
+
+type ListDimHourlyCountsParams struct {
+	WebsiteID uuid.UUID   `json:"website_id"`
+	Column2   []time.Time `json:"column_2"`
+}
+
+type ListDimHourlyCountsRow struct {
+	UtcHour    time.Time `json:"utc_hour"`
+	DimType    int16     `json:"dim_type"`
+	ValueCount int32     `json:"value_count"`
+}
+
+func (q *Queries) ListDimHourlyCounts(ctx context.Context, arg ListDimHourlyCountsParams) ([]ListDimHourlyCountsRow, error) {
+	rows, err := q.db.Query(ctx, listDimHourlyCounts, arg.WebsiteID, arg.Column2)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDimHourlyCountsRow{}
+	for rows.Next() {
+		var i ListDimHourlyCountsRow
+		if err := rows.Scan(&i.UtcHour, &i.DimType, &i.ValueCount); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDimHourlyForUpdate = `-- name: ListDimHourlyForUpdate :many
+SELECT
+    d.utc_hour, d.dim_type, d.dim_value, d.uv_bm, d.pageviews, d.events
+FROM analytics_dim_uv_hourly AS d
+JOIN (
+    SELECT
+        UNNEST($2::timestamptz[]) AS utc_hour,
+        UNNEST($3::smallint[]) AS dim_type,
+        UNNEST($4::text[]) AS dim_value
+) AS k
+  ON d.utc_hour = k.utc_hour
+ AND d.dim_type = k.dim_type
+ AND d.dim_value = k.dim_value
+WHERE d.website_id = $1
+ORDER BY d.utc_hour ASC, d.dim_type ASC, d.dim_value ASC
+FOR UPDATE OF d
+`
+
+type ListDimHourlyForUpdateParams struct {
+	WebsiteID uuid.UUID   `json:"website_id"`
+	Column2   []time.Time `json:"column_2"`
+	Column3   []int16     `json:"column_3"`
+	Column4   []string    `json:"column_4"`
+}
+
+type ListDimHourlyForUpdateRow struct {
+	UtcHour   time.Time `json:"utc_hour"`
+	DimType   int16     `json:"dim_type"`
+	DimValue  string    `json:"dim_value"`
+	UvBm      []byte    `json:"uv_bm"`
+	Pageviews int64     `json:"pageviews"`
+	Events    int64     `json:"events"`
+}
+
+func (q *Queries) ListDimHourlyForUpdate(ctx context.Context, arg ListDimHourlyForUpdateParams) ([]ListDimHourlyForUpdateRow, error) {
+	rows, err := q.db.Query(ctx, listDimHourlyForUpdate,
+		arg.WebsiteID,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListDimHourlyForUpdateRow{}
+	for rows.Next() {
+		var i ListDimHourlyForUpdateRow
+		if err := rows.Scan(
+			&i.UtcHour,
+			&i.DimType,
+			&i.DimValue,
+			&i.UvBm,
+			&i.Pageviews,
+			&i.Events,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -746,6 +880,81 @@ func (q *Queries) UpsertDimHourly(ctx context.Context, arg UpsertDimHourlyParams
 	return err
 }
 
+const upsertDimHourlyBatch = `-- name: UpsertDimHourlyBatch :exec
+INSERT INTO analytics_dim_uv_hourly (
+    website_id, utc_hour, dim_type, dim_value, uv_bm, pageviews, events
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::timestamptz[]),
+    UNNEST($3::smallint[]),
+    UNNEST($4::text[]),
+    UNNEST($5::bytea[]),
+    UNNEST($6::bigint[]),
+    UNNEST($7::bigint[])
+ON CONFLICT (website_id, utc_hour, dim_type, dim_value) DO UPDATE
+SET uv_bm = EXCLUDED.uv_bm,
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events
+`
+
+type UpsertDimHourlyBatchParams struct {
+	Column1 uuid.UUID   `json:"column_1"`
+	Column2 []time.Time `json:"column_2"`
+	Column3 []int16     `json:"column_3"`
+	Column4 []string    `json:"column_4"`
+	Column5 [][]byte    `json:"column_5"`
+	Column6 []int64     `json:"column_6"`
+	Column7 []int64     `json:"column_7"`
+}
+
+func (q *Queries) UpsertDimHourlyBatch(ctx context.Context, arg UpsertDimHourlyBatchParams) error {
+	_, err := q.db.Exec(ctx, upsertDimHourlyBatch,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+		arg.Column7,
+	)
+	return err
+}
+
+const upsertDimHourlyOverflowBatch = `-- name: UpsertDimHourlyOverflowBatch :exec
+INSERT INTO analytics_dim_hourly_overflow (
+    website_id, utc_hour, dim_type, overflow_events, marked_at
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::timestamptz[]),
+    UNNEST($3::smallint[]),
+    UNNEST($4::bigint[]),
+    $5::timestamptz
+ON CONFLICT (website_id, utc_hour, dim_type) DO UPDATE
+SET overflow_events = analytics_dim_hourly_overflow.overflow_events + EXCLUDED.overflow_events,
+    marked_at = EXCLUDED.marked_at
+`
+
+type UpsertDimHourlyOverflowBatchParams struct {
+	Column1 uuid.UUID   `json:"column_1"`
+	Column2 []time.Time `json:"column_2"`
+	Column3 []int16     `json:"column_3"`
+	Column4 []int64     `json:"column_4"`
+	Column5 time.Time   `json:"column_5"`
+}
+
+func (q *Queries) UpsertDimHourlyOverflowBatch(ctx context.Context, arg UpsertDimHourlyOverflowBatchParams) error {
+	_, err := q.db.Exec(ctx, upsertDimHourlyOverflowBatch,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+	)
+	return err
+}
+
 const upsertSiteArchiveTotals = `-- name: UpsertSiteArchiveTotals :exec
 INSERT INTO analytics_site_archive_totals (
     website_id, first_day, archived_before_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, updated_at
@@ -840,6 +1049,63 @@ func (q *Queries) UpsertSiteTZDaily(ctx context.Context, arg UpsertSiteTZDailyPa
 	return err
 }
 
+const upsertSiteTZDailyBatch = `-- name: UpsertSiteTZDailyBatch :exec
+INSERT INTO analytics_site_tz_uv_daily (
+    website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, visit_stats_backfilled, updated_at
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::varchar[]),
+    UNNEST($3::date[]),
+    UNNEST($4::bytea[]),
+    UNNEST($5::bigint[]),
+    UNNEST($6::bigint[]),
+    UNNEST($7::bigint[]),
+    UNNEST($8::bigint[]),
+    UNNEST($9::bigint[]),
+    TRUE,
+    $10::timestamptz
+ON CONFLICT (website_id, local_day) DO UPDATE
+SET report_timezone = EXCLUDED.report_timezone,
+    uv_bm = EXCLUDED.uv_bm,
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events,
+    visits = EXCLUDED.visits,
+    bounces = EXCLUDED.bounces,
+    total_duration_sec = EXCLUDED.total_duration_sec,
+    visit_stats_backfilled = TRUE,
+    updated_at = EXCLUDED.updated_at
+`
+
+type UpsertSiteTZDailyBatchParams struct {
+	Column1  uuid.UUID   `json:"column_1"`
+	Column2  []string    `json:"column_2"`
+	Column3  []time.Time `json:"column_3"`
+	Column4  [][]byte    `json:"column_4"`
+	Column5  []int64     `json:"column_5"`
+	Column6  []int64     `json:"column_6"`
+	Column7  []int64     `json:"column_7"`
+	Column8  []int64     `json:"column_8"`
+	Column9  []int64     `json:"column_9"`
+	Column10 time.Time   `json:"column_10"`
+}
+
+func (q *Queries) UpsertSiteTZDailyBatch(ctx context.Context, arg UpsertSiteTZDailyBatchParams) error {
+	_, err := q.db.Exec(ctx, upsertSiteTZDailyBatch,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+		arg.Column7,
+		arg.Column8,
+		arg.Column9,
+		arg.Column10,
+	)
+	return err
+}
+
 const upsertUTCHourly = `-- name: UpsertUTCHourly :exec
 INSERT INTO analytics_cagg_uv_hourly (
     website_id, utc_hour, uv_bm, pageviews, events, updated_at
@@ -870,6 +1136,103 @@ func (q *Queries) UpsertUTCHourly(ctx context.Context, arg UpsertUTCHourlyParams
 		arg.Pageviews,
 		arg.Events,
 		arg.UpdatedAt,
+	)
+	return err
+}
+
+const upsertUTCHourlyBatch = `-- name: UpsertUTCHourlyBatch :exec
+INSERT INTO analytics_cagg_uv_hourly (
+    website_id, utc_hour, uv_bm, pageviews, events, updated_at
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::timestamptz[]),
+    UNNEST($3::bytea[]),
+    UNNEST($4::bigint[]),
+    UNNEST($5::bigint[]),
+    $6::timestamptz
+ON CONFLICT (website_id, utc_hour) DO UPDATE
+SET uv_bm = EXCLUDED.uv_bm,
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events,
+    updated_at = EXCLUDED.updated_at
+`
+
+type UpsertUTCHourlyBatchParams struct {
+	Column1 uuid.UUID   `json:"column_1"`
+	Column2 []time.Time `json:"column_2"`
+	Column3 [][]byte    `json:"column_3"`
+	Column4 []int64     `json:"column_4"`
+	Column5 []int64     `json:"column_5"`
+	Column6 time.Time   `json:"column_6"`
+}
+
+func (q *Queries) UpsertUTCHourlyBatch(ctx context.Context, arg UpsertUTCHourlyBatchParams) error {
+	_, err := q.db.Exec(ctx, upsertUTCHourlyBatch,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+	)
+	return err
+}
+
+const upsertVisitSummariesBatch = `-- name: UpsertVisitSummariesBatch :exec
+INSERT INTO analytics_visit_summary (
+    website_id, started_at, visit_id, session_seq, first_event_at, ended_at, pageviews, entry_path, exit_path
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::timestamptz[]),
+    UNNEST($3::uuid[]),
+    UNNEST($4::int4[]),
+    UNNEST($5::timestamptz[]),
+    UNNEST($6::timestamptz[]),
+    UNNEST($7::int4[]),
+    UNNEST($8::varchar[]),
+    UNNEST($9::varchar[])
+ON CONFLICT (website_id, started_at, visit_id) DO UPDATE
+SET first_event_at = LEAST(analytics_visit_summary.first_event_at, EXCLUDED.first_event_at),
+    ended_at = GREATEST(analytics_visit_summary.ended_at, EXCLUDED.ended_at),
+    pageviews = analytics_visit_summary.pageviews + EXCLUDED.pageviews,
+    entry_path = CASE
+        WHEN EXCLUDED.first_event_at < analytics_visit_summary.first_event_at THEN EXCLUDED.entry_path
+        ELSE analytics_visit_summary.entry_path
+    END,
+    exit_path = CASE
+        WHEN EXCLUDED.ended_at >= analytics_visit_summary.ended_at THEN EXCLUDED.exit_path
+        ELSE analytics_visit_summary.exit_path
+    END
+WHERE EXCLUDED.pageviews > 0
+   OR EXCLUDED.ended_at > analytics_visit_summary.ended_at
+   OR EXCLUDED.first_event_at < analytics_visit_summary.first_event_at
+`
+
+type UpsertVisitSummariesBatchParams struct {
+	Column1 uuid.UUID   `json:"column_1"`
+	Column2 []time.Time `json:"column_2"`
+	Column3 []uuid.UUID `json:"column_3"`
+	Column4 []int32     `json:"column_4"`
+	Column5 []time.Time `json:"column_5"`
+	Column6 []time.Time `json:"column_6"`
+	Column7 []int32     `json:"column_7"`
+	Column8 []string    `json:"column_8"`
+	Column9 []string    `json:"column_9"`
+}
+
+func (q *Queries) UpsertVisitSummariesBatch(ctx context.Context, arg UpsertVisitSummariesBatchParams) error {
+	_, err := q.db.Exec(ctx, upsertVisitSummariesBatch,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+		arg.Column6,
+		arg.Column7,
+		arg.Column8,
+		arg.Column9,
 	)
 	return err
 }

@@ -86,16 +86,17 @@ func RouteExactUVQuery(spec ExactUVQuerySpec) (QueryRoute, error) {
 
 // OverviewRouteInput 描述控制台与公开分享页共用的精确 UV 最终路由入参。
 type OverviewRouteInput struct {
-	SiteReportTimezone string
-	ViewerTimezone     string
-	Start              time.Time
-	End                time.Time
-	Filters            []FilterClause
-	SessionDimCount    int
-	EventEqualDimCount int
-	HasFuzzyOrRegex    bool
-	Bounds             SiteDataBounds
-	Coverage           SiteDataCoverage
+	SiteReportTimezone     string
+	ViewerTimezone         string
+	Start                  time.Time
+	End                    time.Time
+	Filters                []FilterClause
+	SessionDimCount        int
+	EventEqualDimCount     int
+	HasFuzzyOrRegex        bool
+	DimCardinalityExceeded bool
+	Bounds                 SiteDataBounds
+	Coverage               SiteDataCoverage
 }
 
 // OverviewRouteDecision 描述经过边界对齐、完整覆盖水位校验与归档保护后的最终路由决策。
@@ -110,13 +111,14 @@ type OverviewRouteDecision struct {
 // 才允许命中 analytics_dim_uv_hourly；否则透明回落 RouteHypercoreExact 保证误差 = 0。
 func ResolveOverviewRoute(in OverviewRouteInput) (OverviewRouteDecision, error) {
 	route, err := RouteExactUVQuery(ExactUVQuerySpec{
-		SiteReportTimezone: in.SiteReportTimezone,
-		ViewerTimezone:     in.ViewerTimezone,
-		Start:              in.Start,
-		End:                in.End,
-		SessionDimCount:    in.SessionDimCount,
-		EventEqualDimCount: in.EventEqualDimCount,
-		HasFuzzyOrRegex:    in.HasFuzzyOrRegex,
+		SiteReportTimezone:   in.SiteReportTimezone,
+		ViewerTimezone:       in.ViewerTimezone,
+		Start:                in.Start,
+		End:                  in.End,
+		SessionDimCount:      in.SessionDimCount,
+		EventEqualDimCount:   in.EventEqualDimCount,
+		HasFuzzyOrRegex:      in.HasFuzzyOrRegex,
+		URLCardinalityExceed: in.DimCardinalityExceeded,
 	})
 	if err != nil {
 		return OverviewRouteDecision{}, err

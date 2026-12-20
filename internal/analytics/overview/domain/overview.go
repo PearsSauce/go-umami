@@ -356,6 +356,7 @@ type OverviewResult struct {
 // Repository 定义 analytics.overview 只读分析仓储契约；实现首行必须走 inTx(ctx)。
 type Repository interface {
 	QuerySiteDataBounds(ctx context.Context, websiteID uuid.UUID) (SiteDataBounds, error)
+	HasDimHourlyOverflow(ctx context.Context, websiteID uuid.UUID, dimType int16, start, end time.Time) (bool, error)
 	QuerySiteLifetime(ctx context.Context, websiteID uuid.UUID, siteTZ string, includeSeries bool) (OverviewResult, SiteLifetimeTotals, error)
 	QuerySiteTZBitmap(ctx context.Context, websiteID uuid.UUID, siteTZ string, start, end time.Time) (OverviewResult, error)
 	QueryUTCHourlySplice(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time, singleDim *FilterClause) (OverviewResult, error)

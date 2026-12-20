@@ -1296,7 +1296,7 @@ func NewRetentionPurgerAdapter(
 }
 
 // NewProductionRetentionPurgerAdapter 在生产组合根中为留存 GC 绑定跨副本分布式 advisory lock
-// 及认证会话/审计与短链/像素明细冷表清理窄口。
+// 及认证会话/审计、短链/像素明细与 Step-Up 票据冷表清理窄口。
 func NewProductionRetentionPurgerAdapter(
 	txMgr database.TransactionManager,
 	locker database.AdvisoryLocker,
@@ -1306,6 +1306,7 @@ func NewProductionRetentionPurgerAdapter(
 	rollups rollupdomain.RollupPurger,
 	authn authndomain.AuthnPurger,
 	linkHits linkdomain.LinkHitPurger,
+	security secdomain.SecurityPurger,
 ) settingsdomain.RetentionPurger {
 	return settingscmd.NewRetentionGCService(
 		txMgr,
@@ -1313,7 +1314,7 @@ func NewProductionRetentionPurgerAdapter(
 		tele,
 		vitals,
 		&rollupRetentionPortAdapter{rollups: rollups},
-	).WithLocker(locker).WithAuxiliaryPurgers(authn, linkHits)
+	).WithLocker(locker).WithAuxiliaryPurgers(authn, linkHits).WithSecurityPurger(security)
 }
 
 // WithRetentionBackfillLimit 允许集成测试覆盖单轮回填日行上限，以验证回填未完成时的删除水位闸门。

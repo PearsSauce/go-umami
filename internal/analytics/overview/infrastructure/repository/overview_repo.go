@@ -450,6 +450,34 @@ func (r *OverviewRepo) QuerySiteTZBitmap(ctx context.Context, websiteID uuid.UUI
 	}, nil
 }
 
+// HasDimHourlyOverflow 查询指定站点与维度在 [start, end) 窗口内是否触发过高基数溢出保护，
+// 命中时由路由层透明回落 RouteHypercoreExact 保证精确 UV 与筛选零失真。
+func (r *OverviewRepo) HasDimHourlyOverflow(
+	ctx context.Context,
+	websiteID uuid.UUID,
+	dimType int16,
+	start, end time.Time,
+) (bool, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return false, err
+	}
+	var overflow bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM analytics_dim_hourly_overflow
+			WHERE website_id = $1
+			  AND dim_type = $2
+			  AND utc_hour >= $3
+			  AND utc_hour < $4
+		)
+	`, websiteID, dimType, start.UTC(), end.UTC()).Scan(&overflow); err != nil {
+		return false, fmt.Errorf("query dim_hourly_overflow: %w", err)
+	}
+	return overflow, nil
+}
+
 // QueryUTCHourlySplice 读取全站 UTC 小时位图或单维小时位图，按查看者整点时区（含 DST）归并自然日精确 UV。
 func (r *OverviewRepo) QueryUTCHourlySplice(
 	ctx context.Context,

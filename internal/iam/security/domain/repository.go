@@ -30,3 +30,9 @@ type Repository interface {
 	InsertStepUpTicket(ctx context.Context, id, userID uuid.UUID, scene, tokenHash, method string, expiresAt, createdAt time.Time) error
 	ConsumeStepUpTicket(ctx context.Context, userID uuid.UUID, scene, tokenHash string, now time.Time) (int64, error)
 }
+
+// SecurityPurger 定义保留期 GC 按批次清理过期或已消费 Step-Up 二次确认票据的事务内仓储契约。
+type SecurityPurger interface {
+	PurgeExpiredStepUpTicketsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error)
+	CountExpiredStepUpTickets(ctx context.Context, cutoff time.Time) (int64, error)
+}

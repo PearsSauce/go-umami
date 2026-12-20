@@ -59,6 +59,7 @@ func (c *FlushTelemetry) Handle(ctx context.Context, batch []teledomain.ErrorRec
 
 	flushed := 0
 	err := database.RunTx(ctx, c.tx, func(txCtx context.Context) error {
+		eventItems := make([]teledomain.ErrorEventBatchItem, 0, len(batch))
 		for _, k := range keys {
 			b := grouped[k]
 			first := b.records[0]
@@ -97,12 +98,17 @@ func (c *FlushTelemetry) Handle(ctx context.Context, batch []teledomain.ErrorRec
 				return err
 			}
 			for _, rec := range b.records {
-				if err := c.repo.InsertErrorEvent(txCtx, issue.ID, rec); err != nil {
-					return err
-				}
-				flushed++
+				eventItems = append(eventItems, teledomain.ErrorEventBatchItem{
+					IssueID: issue.ID,
+					Record:  rec,
+				})
 			}
 		}
+		copied, err := c.repo.CopyErrorEvents(txCtx, eventItems)
+		if err != nil {
+			return err
+		}
+		flushed = int(copied)
 		return nil
 	})
 	if err != nil {

@@ -18,11 +18,30 @@ import (
 	"umami-go/shared/infrastructure/database"
 )
 
+const rollupBatchChunkSize = 1000
+
 // RollupRepo 实现全时区精确位图、永久总计基线与访问摘要仓储；每个方法首行必须通过 inTx(ctx) 取事务守卫（规范 §4.2）。
-type RollupRepo struct{}
+type RollupRepo struct {
+	dimLimits map[int16]int
+}
 
 func NewRollupRepo() *RollupRepo {
 	return &RollupRepo{}
+}
+
+// WithDimCardinalityLimits 允许测试覆盖单站单小时各维度基数上限，以验证高基数溢出保护与查询精确回落。
+func (r *RollupRepo) WithDimCardinalityLimits(limits map[int16]int) *RollupRepo {
+	r.dimLimits = limits
+	return r
+}
+
+func (r *RollupRepo) dimCardinalityLimit(dimType int16) int {
+	if r != nil && r.dimLimits != nil {
+		if lim, ok := r.dimLimits[dimType]; ok {
+			return lim
+		}
+	}
+	return rollupdomain.DimHourlyCardinalityLimit(dimType)
 }
 
 func inTx(ctx context.Context) (*db.Queries, database.Transaction, error) {
@@ -77,6 +96,15 @@ func (r *RollupRepo) MergeSiteTZDaily(ctx context.Context, websiteID uuid.UUID, 
 		existing[row.LocalDay.Format("2006-01-02")] = row
 	}
 
+	reportTZs := make([]string, 0, len(deltas))
+	localDays := make([]time.Time, 0, len(deltas))
+	uvBMs := make([][]byte, 0, len(deltas))
+	pvs := make([]int64, 0, len(deltas))
+	evs := make([]int64, 0, len(deltas))
+	visitsList := make([]int64, 0, len(deltas))
+	bouncesList := make([]int64, 0, len(deltas))
+	durList := make([]int64, 0, len(deltas))
+
 	for _, d := range deltas {
 		merged := d.Bitmap.Clone()
 		pv := d.Pageviews
@@ -109,20 +137,28 @@ func (r *RollupRepo) MergeSiteTZDaily(ctx context.Context, websiteID uuid.UUID, 
 		if encErr != nil {
 			return encErr
 		}
-		if err := q.UpsertSiteTZDaily(ctx, db.UpsertSiteTZDailyParams{
-			WebsiteID:        websiteID,
-			ReportTimezone:   d.ReportTimezone,
-			LocalDay:         d.LocalDay,
-			UvBm:             raw,
-			Pageviews:        pv,
-			Events:           ev,
-			Visits:           visits,
-			Bounces:          bounces,
-			TotalDurationSec: durSec,
-			UpdatedAt:        now,
-		}); err != nil {
-			return fmt.Errorf("upsert site_tz_uv_daily: %w", err)
-		}
+		reportTZs = append(reportTZs, d.ReportTimezone)
+		localDays = append(localDays, d.LocalDay)
+		uvBMs = append(uvBMs, raw)
+		pvs = append(pvs, pv)
+		evs = append(evs, ev)
+		visitsList = append(visitsList, visits)
+		bouncesList = append(bouncesList, bounces)
+		durList = append(durList, durSec)
+	}
+	if err := q.UpsertSiteTZDailyBatch(ctx, db.UpsertSiteTZDailyBatchParams{
+		Column1:  websiteID,
+		Column2:  reportTZs,
+		Column3:  localDays,
+		Column4:  uvBMs,
+		Column5:  pvs,
+		Column6:  evs,
+		Column7:  visitsList,
+		Column8:  bouncesList,
+		Column9:  durList,
+		Column10: now,
+	}); err != nil {
+		return fmt.Errorf("upsert site_tz_uv_daily batch: %w", err)
 	}
 	return nil
 }
@@ -154,6 +190,10 @@ func (r *RollupRepo) MergeUTCHourly(ctx context.Context, websiteID uuid.UUID, de
 		existing[row.UtcHour.UTC().Unix()] = row
 	}
 
+	utcHours := make([]time.Time, 0, len(deltas))
+	uvBMs := make([][]byte, 0, len(deltas))
+	pvs := make([]int64, 0, len(deltas))
+	evs := make([]int64, 0, len(deltas))
 	for _, d := range deltas {
 		merged := d.Bitmap.Clone()
 		pv := d.Pageviews
@@ -171,20 +211,28 @@ func (r *RollupRepo) MergeUTCHourly(ctx context.Context, websiteID uuid.UUID, de
 		if encErr != nil {
 			return encErr
 		}
-		if err := q.UpsertUTCHourly(ctx, db.UpsertUTCHourlyParams{
-			WebsiteID: websiteID,
-			UtcHour:   d.UTCHour.UTC(),
-			UvBm:      raw,
-			Pageviews: pv,
-			Events:    ev,
-			UpdatedAt: now,
-		}); err != nil {
-			return fmt.Errorf("upsert cagg_uv_hourly: %w", err)
-		}
+		utcHours = append(utcHours, d.UTCHour.UTC())
+		uvBMs = append(uvBMs, raw)
+		pvs = append(pvs, pv)
+		evs = append(evs, ev)
+	}
+	if err := q.UpsertUTCHourlyBatch(ctx, db.UpsertUTCHourlyBatchParams{
+		Column1: websiteID,
+		Column2: utcHours,
+		Column3: uvBMs,
+		Column4: pvs,
+		Column5: evs,
+		Column6: now,
+	}); err != nil {
+		return fmt.Errorf("upsert cagg_uv_hourly batch: %w", err)
 	}
 	return nil
 }
 
+// MergeDimHourly 以批量锁读 + 高基数上限护栏 + 批量 UNNEST 写入合并维度小时位图：
+// 1. 消除逐行 GetDimHourlyForUpdate + UpsertDimHourly 的 2N 往返开销；
+// 2. 单站单小时高基数维度触达上限时优先保留高频维度值并将长尾溢出记入 analytics_dim_hourly_overflow，
+//    避免恶意扫描打爆维表，同时令查询侧命中溢出窗口时透明回落原表保持 100% 精确 UV。
 func (r *RollupRepo) MergeDimHourly(ctx context.Context, websiteID uuid.UUID, deltas []rollupdomain.DimHourlyDelta) error {
 	q, _, err := inTx(ctx)
 	if err != nil {
@@ -204,42 +252,221 @@ func (r *RollupRepo) MergeDimHourly(ctx context.Context, websiteID uuid.UUID, de
 		return deltas[i].Key.DimValue < deltas[j].Key.DimValue
 	})
 
+	type hourDimKey struct {
+		hourUnix int64
+		dimType  int16
+	}
+	type dimLookupKey struct {
+		hourUnix int64
+		dimType  int16
+		dimValue string
+	}
+
+	hourSet := make(map[int64]time.Time)
 	for _, d := range deltas {
-		merged := d.Bitmap.Clone()
-		pv := d.Pageviews
-		ev := d.Events
-		prev, err := q.GetDimHourlyForUpdate(ctx, db.GetDimHourlyForUpdateParams{
+		u := d.Key.UTCHour.UTC()
+		hourSet[u.Unix()] = u
+	}
+	distinctHours := make([]time.Time, 0, len(hourSet))
+	for _, h := range hourSet {
+		distinctHours = append(distinctHours, h)
+	}
+	sort.Slice(distinctHours, func(i, j int) bool { return distinctHours[i].Before(distinctHours[j]) })
+
+	countRows, err := q.ListDimHourlyCounts(ctx, db.ListDimHourlyCountsParams{
+		WebsiteID: websiteID,
+		Column2:   distinctHours,
+	})
+	if err != nil {
+		return fmt.Errorf("list dim_uv_hourly counts: %w", err)
+	}
+	existingCounts := make(map[hourDimKey]int, len(countRows))
+	for _, row := range countRows {
+		existingCounts[hourDimKey{hourUnix: row.UtcHour.UTC().Unix(), dimType: row.DimType}] = int(row.ValueCount)
+	}
+
+	existing := make(map[dimLookupKey]db.ListDimHourlyForUpdateRow, len(deltas))
+	for start := 0; start < len(deltas); start += rollupBatchChunkSize {
+		end := start + rollupBatchChunkSize
+		if end > len(deltas) {
+			end = len(deltas)
+		}
+		chunk := deltas[start:end]
+		cHours := make([]time.Time, len(chunk))
+		cTypes := make([]int16, len(chunk))
+		cVals := make([]string, len(chunk))
+		for i, d := range chunk {
+			cHours[i] = d.Key.UTCHour.UTC()
+			cTypes[i] = d.Key.DimType
+			cVals[i] = d.Key.DimValue
+		}
+		rows, lErr := q.ListDimHourlyForUpdate(ctx, db.ListDimHourlyForUpdateParams{
 			WebsiteID: websiteID,
-			UtcHour:   d.Key.UTCHour.UTC(),
-			DimType:   d.Key.DimType,
-			DimValue:  d.Key.DimValue,
+			Column2:   cHours,
+			Column3:   cTypes,
+			Column4:   cVals,
 		})
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("select dim_uv_hourly for update: %w", err)
+		if lErr != nil {
+			return fmt.Errorf("list dim_uv_hourly for update: %w", lErr)
 		}
-		if err == nil {
-			prevBM, decErr := decodeBitmap(prev.UvBm)
-			if decErr != nil {
-				return decErr
+		for _, row := range rows {
+			existing[dimLookupKey{
+				hourUnix: row.UtcHour.UTC().Unix(),
+				dimType:  row.DimType,
+				dimValue: row.DimValue,
+			}] = row
+		}
+	}
+
+	// 按 (utc_hour, dim_type) 评估基数护栏：已存在键无条件合并更新，新增键在剩余配额内按流量降序优先保留。
+	grouped := make(map[hourDimKey][]rollupdomain.DimHourlyDelta)
+	groupOrder := make([]hourDimKey, 0)
+	for _, d := range deltas {
+		gk := hourDimKey{hourUnix: d.Key.UTCHour.UTC().Unix(), dimType: d.Key.DimType}
+		if _, seen := grouped[gk]; !seen {
+			groupOrder = append(groupOrder, gk)
+		}
+		grouped[gk] = append(grouped[gk], d)
+	}
+
+	toWrite := make([]rollupdomain.DimHourlyDelta, 0, len(deltas))
+	overflowAcc := make(map[hourDimKey]int64)
+	for _, gk := range groupOrder {
+		items := grouped[gk]
+		limit := r.dimCardinalityLimit(gk.dimType)
+		if limit <= 0 {
+			toWrite = append(toWrite, items...)
+			continue
+		}
+		var newItems []rollupdomain.DimHourlyDelta
+		for _, d := range items {
+			lk := dimLookupKey{hourUnix: gk.hourUnix, dimType: gk.dimType, dimValue: d.Key.DimValue}
+			if _, exists := existing[lk]; exists {
+				toWrite = append(toWrite, d)
+			} else {
+				newItems = append(newItems, d)
 			}
-			merged.Or(prevBM)
-			pv += prev.Pageviews
-			ev += prev.Events
 		}
-		raw, encErr := encodeBitmap(merged)
-		if encErr != nil {
-			return encErr
+		remaining := limit - existingCounts[gk]
+		if remaining < 0 {
+			remaining = 0
 		}
-		if err := q.UpsertDimHourly(ctx, db.UpsertDimHourlyParams{
-			WebsiteID: websiteID,
-			UtcHour:   d.Key.UTCHour.UTC(),
-			DimType:   d.Key.DimType,
-			DimValue:  d.Key.DimValue,
-			UvBm:      raw,
-			Pageviews: pv,
-			Events:    ev,
+		if len(newItems) <= remaining {
+			toWrite = append(toWrite, newItems...)
+			continue
+		}
+		sort.Slice(newItems, func(i, j int) bool {
+			wi := newItems[i].Pageviews + newItems[i].Events
+			wj := newItems[j].Pageviews + newItems[j].Events
+			if wi != wj {
+				return wi > wj
+			}
+			return newItems[i].Key.DimValue < newItems[j].Key.DimValue
+		})
+		if remaining > 0 {
+			toWrite = append(toWrite, newItems[:remaining]...)
+		}
+		for _, dropped := range newItems[remaining:] {
+			w := dropped.Pageviews + dropped.Events
+			if w <= 0 {
+				w = 1
+			}
+			overflowAcc[gk] += w
+		}
+	}
+
+	sort.Slice(toWrite, func(i, j int) bool {
+		if !toWrite[i].Key.UTCHour.Equal(toWrite[j].Key.UTCHour) {
+			return toWrite[i].Key.UTCHour.Before(toWrite[j].Key.UTCHour)
+		}
+		if toWrite[i].Key.DimType != toWrite[j].Key.DimType {
+			return toWrite[i].Key.DimType < toWrite[j].Key.DimType
+		}
+		return toWrite[i].Key.DimValue < toWrite[j].Key.DimValue
+	})
+
+	for start := 0; start < len(toWrite); start += rollupBatchChunkSize {
+		end := start + rollupBatchChunkSize
+		if end > len(toWrite) {
+			end = len(toWrite)
+		}
+		chunk := toWrite[start:end]
+		cHours := make([]time.Time, len(chunk))
+		cTypes := make([]int16, len(chunk))
+		cVals := make([]string, len(chunk))
+		cBMs := make([][]byte, len(chunk))
+		cPVs := make([]int64, len(chunk))
+		cEVs := make([]int64, len(chunk))
+
+		for i, d := range chunk {
+			merged := d.Bitmap.Clone()
+			pv := d.Pageviews
+			ev := d.Events
+			lk := dimLookupKey{
+				hourUnix: d.Key.UTCHour.UTC().Unix(),
+				dimType:  d.Key.DimType,
+				dimValue: d.Key.DimValue,
+			}
+			if prev, ok := existing[lk]; ok {
+				prevBM, decErr := decodeBitmap(prev.UvBm)
+				if decErr != nil {
+					return decErr
+				}
+				merged.Or(prevBM)
+				pv += prev.Pageviews
+				ev += prev.Events
+			}
+			raw, encErr := encodeBitmap(merged)
+			if encErr != nil {
+				return encErr
+			}
+			cHours[i] = d.Key.UTCHour.UTC()
+			cTypes[i] = d.Key.DimType
+			cVals[i] = d.Key.DimValue
+			cBMs[i] = raw
+			cPVs[i] = pv
+			cEVs[i] = ev
+		}
+		if err := q.UpsertDimHourlyBatch(ctx, db.UpsertDimHourlyBatchParams{
+			Column1: websiteID,
+			Column2: cHours,
+			Column3: cTypes,
+			Column4: cVals,
+			Column5: cBMs,
+			Column6: cPVs,
+			Column7: cEVs,
 		}); err != nil {
-			return fmt.Errorf("upsert dim_uv_hourly: %w", err)
+			return fmt.Errorf("upsert dim_uv_hourly batch: %w", err)
+		}
+	}
+
+	if len(overflowAcc) > 0 {
+		ovKeys := make([]hourDimKey, 0, len(overflowAcc))
+		for k := range overflowAcc {
+			ovKeys = append(ovKeys, k)
+		}
+		sort.Slice(ovKeys, func(i, j int) bool {
+			if ovKeys[i].hourUnix != ovKeys[j].hourUnix {
+				return ovKeys[i].hourUnix < ovKeys[j].hourUnix
+			}
+			return ovKeys[i].dimType < ovKeys[j].dimType
+		})
+		ovHours := make([]time.Time, len(ovKeys))
+		ovTypes := make([]int16, len(ovKeys))
+		ovEvents := make([]int64, len(ovKeys))
+		for i, k := range ovKeys {
+			ovHours[i] = time.Unix(k.hourUnix, 0).UTC()
+			ovTypes[i] = k.dimType
+			ovEvents[i] = overflowAcc[k]
+		}
+		if err := q.UpsertDimHourlyOverflowBatch(ctx, db.UpsertDimHourlyOverflowBatchParams{
+			Column1: websiteID,
+			Column2: ovHours,
+			Column3: ovTypes,
+			Column4: ovEvents,
+			Column5: time.Now().UTC(),
+		}); err != nil {
+			return fmt.Errorf("upsert dim_hourly_overflow batch: %w", err)
 		}
 	}
 	return nil
@@ -298,39 +525,64 @@ func (r *RollupRepo) UpsertVisitSummaries(ctx context.Context, websiteID uuid.UU
 		}
 	}
 
-	for _, v := range deltas {
-		k := visitKey{startedUnix: v.StartedAt.UTC().Unix(), visitID: v.VisitID}
-		var prevPtr *rollupdomain.VisitState
-		if st, ok := existing[k]; ok {
-			prevCopy := st
-			prevPtr = &prevCopy
+	for start := 0; start < len(deltas); start += rollupBatchChunkSize {
+		end := start + rollupBatchChunkSize
+		if end > len(deltas) {
+			end = len(deltas)
 		}
-		diff := rollupdomain.ComputeVisitTransitionDelta(prevPtr, v)
-		if !v.LocalDay.IsZero() {
-			dayKey := v.LocalDay.Format("2006-01-02")
-			acc := dailyDeltas[dayKey]
-			acc.Visits += diff.Visits
-			acc.Bounces += diff.Bounces
-			acc.TotalDurationSec += diff.TotalDurationSec
-			dailyDeltas[dayKey] = acc
+		chunk := deltas[start:end]
+		cStarted := make([]time.Time, len(chunk))
+		cVisitIDs := make([]uuid.UUID, len(chunk))
+		cSeqs := make([]int32, len(chunk))
+		cFirstAt := make([]time.Time, len(chunk))
+		cEndedAt := make([]time.Time, len(chunk))
+		cPVs := make([]int32, len(chunk))
+		cEntries := make([]string, len(chunk))
+		cExits := make([]string, len(chunk))
+
+		for i, v := range chunk {
+			k := visitKey{startedUnix: v.StartedAt.UTC().Unix(), visitID: v.VisitID}
+			var prevPtr *rollupdomain.VisitState
+			if st, ok := existing[k]; ok {
+				prevCopy := st
+				prevPtr = &prevCopy
+			}
+			diff := rollupdomain.ComputeVisitTransitionDelta(prevPtr, v)
+			if !v.LocalDay.IsZero() {
+				dayKey := v.LocalDay.Format("2006-01-02")
+				acc := dailyDeltas[dayKey]
+				acc.Visits += diff.Visits
+				acc.Bounces += diff.Bounces
+				acc.TotalDurationSec += diff.TotalDurationSec
+				dailyDeltas[dayKey] = acc
+			}
+
+			firstAt := v.FirstEventAt
+			if firstAt.IsZero() {
+				firstAt = v.EndedAt
+			}
+			cStarted[i] = v.StartedAt
+			cVisitIDs[i] = v.VisitID
+			cSeqs[i] = v.SessionSeq
+			cFirstAt[i] = firstAt
+			cEndedAt[i] = v.EndedAt
+			cPVs[i] = v.Pageviews
+			cEntries[i] = v.EntryPath
+			cExits[i] = v.ExitPath
 		}
 
-		firstAt := v.FirstEventAt
-		if firstAt.IsZero() {
-			firstAt = v.EndedAt
-		}
-		if err := q.UpsertVisitSummary(ctx, db.UpsertVisitSummaryParams{
-			WebsiteID:    v.WebsiteID,
-			StartedAt:    v.StartedAt,
-			VisitID:      v.VisitID,
-			SessionSeq:   v.SessionSeq,
-			FirstEventAt: firstAt,
-			EndedAt:      v.EndedAt,
-			Pageviews:    v.Pageviews,
-			EntryPath:    v.EntryPath,
-			ExitPath:     v.ExitPath,
+		if err := q.UpsertVisitSummariesBatch(ctx, db.UpsertVisitSummariesBatchParams{
+			Column1: websiteID,
+			Column2: cStarted,
+			Column3: cVisitIDs,
+			Column4: cSeqs,
+			Column5: cFirstAt,
+			Column6: cEndedAt,
+			Column7: cPVs,
+			Column8: cEntries,
+			Column9: cExits,
 		}); err != nil {
-			return nil, fmt.Errorf("upsert visit_summary: %w", err)
+			return nil, fmt.Errorf("upsert visit_summary batch: %w", err)
 		}
 	}
 	return dailyDeltas, nil
@@ -363,6 +615,9 @@ func (r *RollupRepo) PurgeWebsiteRollups(ctx context.Context, websiteID uuid.UUI
 	} else {
 		total += n
 	}
+	if _, err := q.DeleteDimHourlyOverflowBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("delete dim_hourly_overflow by site: %w", err)
+	}
 	if n, err := q.DeleteVisitSummaryBySite(ctx, websiteID); err != nil {
 		return 0, fmt.Errorf("delete visit_summary by site: %w", err)
 	} else {
@@ -389,6 +644,9 @@ func (r *RollupRepo) PurgeExpiredDimHourlyBatch(ctx context.Context, dimCutoff t
 	})
 	if err != nil {
 		return 0, fmt.Errorf("delete expired dim_uv_hourly batch: %w", err)
+	}
+	if _, ovErr := q.DeleteExpiredDimHourlyOverflow(ctx, dimCutoff.UTC()); ovErr != nil {
+		return n, fmt.Errorf("delete expired dim_hourly_overflow: %w", ovErr)
 	}
 	return n, nil
 }

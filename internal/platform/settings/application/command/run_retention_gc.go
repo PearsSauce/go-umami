@@ -18,6 +18,7 @@ const (
 	retentionBackfillLimit    int32 = 500
 	retentionAdvisoryLockKey        = "umami.platform.retention_gc"
 	minAuthAuditRetentionDays       = 30
+	stepUpTicketRetentionDays       = 7
 )
 
 // RetentionGCService 承载四层冷热数据保留策略的 Dry-Run 预览与分批短事务清理编排（规范 §2.4 & §4.3）。
@@ -31,6 +32,7 @@ type RetentionGCService struct {
 	rollups       settingsdomain.RollupRetentionPort
 	authn         settingsdomain.AuthnRetentionPort
 	linkHits      settingsdomain.LinkHitRetentionPort
+	security      settingsdomain.SecurityRetentionPort
 	backfillLimit int32
 }
 
@@ -68,6 +70,12 @@ func (s *RetentionGCService) WithAuxiliaryPurgers(
 ) *RetentionGCService {
 	s.authn = authn
 	s.linkHits = linkHits
+	return s
+}
+
+// WithSecurityPurger 挂载过期 Step-Up 二次确认票据清理窄口，闭合全仓全部冷表生命周期治理。
+func (s *RetentionGCService) WithSecurityPurger(security settingsdomain.SecurityRetentionPort) *RetentionGCService {
+	s.security = security
 	return s
 }
 
@@ -239,6 +247,19 @@ func (s *RetentionGCService) PreviewRetentionPurge(ctx context.Context, policy s
 				return qErr
 			}
 			out.LinkHitsToDelete = lCnt
+			return nil
+		}); err != nil {
+			return out, err
+		}
+	}
+	if s.security != nil {
+		stepUpCutoff := deriveStepUpCutoff(policy.Now)
+		if err := database.RunReadTx(ctx, s.txMgr, func(txCtx context.Context) error {
+			tCnt, qErr := s.security.CountExpiredStepUpTickets(txCtx, stepUpCutoff)
+			if qErr != nil {
+				return qErr
+			}
+			out.StepUpTicketsToDelete = tCnt
 			return nil
 		}); err != nil {
 			return out, err
@@ -525,7 +546,37 @@ func (s *RetentionGCService) RunRetentionPurge(ctx context.Context, policy setti
 		}
 	}
 
+	// 10. 分批清理超期或已消费超期的 Step-Up 二次确认票据（保底保留 7 天以供安全审计）。
+	if s.security != nil {
+		stepUpCutoff := deriveStepUpCutoff(policy.Now)
+		for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
+			var n int64
+			if err := database.RunTx(ctx, s.txMgr, func(txCtx context.Context) error {
+				var dErr error
+				n, dErr = s.security.PurgeExpiredStepUpTicketsBatch(txCtx, stepUpCutoff, retentionAuxBatchSize)
+				return dErr
+			}); err != nil {
+				return rep, err
+			}
+			rep.StepUpTicketsDeleted += n
+			if n < int64(retentionAuxBatchSize) {
+				break
+			}
+			if batch == retentionMaxBatchesPerRun-1 {
+				rep.HasMore = true
+			}
+		}
+	}
+
 	return rep, nil
+}
+
+func deriveStepUpCutoff(now time.Time) time.Time {
+	nowUTC := now.UTC()
+	if nowUTC.IsZero() {
+		nowUTC = time.Now().UTC()
+	}
+	return nowUTC.AddDate(0, 0, -stepUpTicketRetentionDays)
 }
 
 func deriveAuxiliaryCutoffs(now, detailCutoff time.Time) (sessionCutoff, auditCutoff, oidcCutoff time.Time) {

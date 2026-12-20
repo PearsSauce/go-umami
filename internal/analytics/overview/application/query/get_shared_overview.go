@@ -162,17 +162,30 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 			timezoneFallback = true
 		}
 	} else {
+		dimOverflow := false
+		if len(filters) == 1 && filters[0].Op == overviewdomain.OpEq {
+			if meta, ok := builder.LookupColumn(filters[0].Column); ok && meta.DimType > 0 {
+				if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+					var oErr error
+					dimOverflow, oErr = uc.repo.HasDimHourlyOverflow(txCtx, scope.WebsiteID, meta.DimType, effectiveStart.UTC().Truncate(time.Hour), effectiveEnd.UTC())
+					return oErr
+				}); err != nil {
+					return overviewdomain.SharedOverviewResult{}, fmt.Errorf("check shared dim hourly overflow: %w", err)
+				}
+			}
+		}
 		decision, decErr := overviewdomain.ResolveOverviewRoute(overviewdomain.OverviewRouteInput{
-			SiteReportTimezone: scope.ReportTimezone,
-			ViewerTimezone:     viewerTZ,
-			Start:              effectiveStart,
-			End:                effectiveEnd,
-			Filters:            filters,
-			SessionDimCount:    sessDims,
-			EventEqualDimCount: eventEqDims,
-			HasFuzzyOrRegex:    hasFuzzyOrNeg,
-			Bounds:             bounds,
-			Coverage:           coverage,
+			SiteReportTimezone:     scope.ReportTimezone,
+			ViewerTimezone:         viewerTZ,
+			Start:                  effectiveStart,
+			End:                    effectiveEnd,
+			Filters:                filters,
+			SessionDimCount:        sessDims,
+			EventEqualDimCount:     eventEqDims,
+			HasFuzzyOrRegex:        hasFuzzyOrNeg,
+			DimCardinalityExceeded: dimOverflow,
+			Bounds:                 bounds,
+			Coverage:               coverage,
 		})
 		if decErr != nil {
 			return overviewdomain.SharedOverviewResult{}, decErr

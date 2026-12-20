@@ -22,6 +22,7 @@ var Module = fx.Module("iam.security",
 		},
 		secrepo.NewSecurityRepo,
 		func(r *secrepo.SecurityRepo) secdomain.Repository { return r },
+		func(r *secrepo.SecurityRepo) secdomain.SecurityPurger { return r },
 		func(env config.EnvConfig) (*seccrypto.TOTPAndFieldCipher, error) {
 			return seccrypto.NewTOTPAndFieldCipher(env.FieldEncryptionKey)
 		},

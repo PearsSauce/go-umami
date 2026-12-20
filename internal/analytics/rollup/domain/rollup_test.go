@@ -105,3 +105,20 @@ func TestComputeVisitTransitionDeltaAcrossBatches(t *testing.T) {
 		t.Fatalf("unexpected out-of-order delta: %+v", d4)
 	}
 }
+
+func TestDimHourlyCardinalityLimit(t *testing.T) {
+	if DimHourlyCardinalityLimit(DimURLPath) <= 0 ||
+		DimHourlyCardinalityLimit(DimReferrerDomain) <= 0 ||
+		DimHourlyCardinalityLimit(DimCity) <= 0 ||
+		DimHourlyCardinalityLimit(DimRegion) <= 0 ||
+		DimHourlyCardinalityLimit(DimUTMSource) <= 0 ||
+		DimHourlyCardinalityLimit(DimEventName) <= 0 {
+		t.Fatalf("expected positive hourly cardinality cap for high-cardinality dimensions")
+	}
+	if DimHourlyCardinalityLimit(DimBrowser) != 0 ||
+		DimHourlyCardinalityLimit(DimOS) != 0 ||
+		DimHourlyCardinalityLimit(DimDevice) != 0 ||
+		DimHourlyCardinalityLimit(DimCountry) != 0 {
+		t.Fatalf("expected unlimited (0) cap for low-cardinality dimensions")
+	}
+}

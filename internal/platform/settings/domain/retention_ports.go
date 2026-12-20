@@ -72,3 +72,9 @@ type LinkHitRetentionPort interface {
 	PurgeExpiredLinkHitsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error)
 	CountExpiredLinkHits(ctx context.Context, cutoff time.Time) (int64, error)
 }
+
+// SecurityRetentionPort 为 platform.settings 向 iam.security 声明的超期 Step-Up 二次确认票据清理窄口。
+type SecurityRetentionPort interface {
+	PurgeExpiredStepUpTicketsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error)
+	CountExpiredStepUpTickets(ctx context.Context, cutoff time.Time) (int64, error)
+}

@@ -93,7 +93,8 @@ func (w *RetentionGCWorker) RunOnce(ctx context.Context, now time.Time) (setting
 	}
 	if report.EventsDeleted > 0 || report.RollupsDeleted > 0 || report.DailyRowsFolded > 0 ||
 		report.TelemetryRows > 0 || report.VitalsRows > 0 || report.SessionSeqDeleted > 0 ||
-		report.AuthSessionsDeleted > 0 || report.AuthAuditsDeleted > 0 || report.LinkHitsDeleted > 0 {
+		report.AuthSessionsDeleted > 0 || report.AuthAuditsDeleted > 0 || report.LinkHitsDeleted > 0 ||
+		report.StepUpTicketsDeleted > 0 {
 		slog.Info("retention gc completed",
 			"detail_days", policy.DetailRetentionDays,
 			"summary_days", policy.SummaryRetentionDays,
@@ -112,6 +113,7 @@ func (w *RetentionGCWorker) RunOnce(ctx context.Context, now time.Time) (setting
 			"auth_sessions_deleted", report.AuthSessionsDeleted,
 			"auth_audits_deleted", report.AuthAuditsDeleted,
 			"link_hits_deleted", report.LinkHitsDeleted,
+			"step_up_tickets_deleted", report.StepUpTicketsDeleted,
 			"has_more", report.HasMore,
 		)
 	}

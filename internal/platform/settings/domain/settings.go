@@ -545,6 +545,7 @@ type RetentionGCPreview struct {
 	AuthSessionsToDelete    int64      `json:"auth_sessions_to_delete,omitempty"`
 	AuthAuditsToDelete      int64      `json:"auth_audits_to_delete,omitempty"`
 	LinkHitsToDelete        int64      `json:"link_hits_to_delete,omitempty"`
+	StepUpTicketsToDelete   int64      `json:"step_up_tickets_to_delete,omitempty"`
 }
 
 // RetentionGCReport 记录单次分层数据保留清理的各域执行数量，供结构化日志、管理接口与黄金测试断言。
@@ -567,6 +568,7 @@ type RetentionGCReport struct {
 	AuthSessionsDeleted     int64     `json:"auth_sessions_deleted,omitempty"`
 	AuthAuditsDeleted       int64     `json:"auth_audits_deleted,omitempty"`
 	LinkHitsDeleted         int64     `json:"link_hits_deleted,omitempty"`
+	StepUpTicketsDeleted    int64     `json:"step_up_tickets_deleted,omitempty"`
 	LockSkipped             bool      `json:"lock_skipped,omitempty"`
 	HasMore                 bool      `json:"has_more"`
 }

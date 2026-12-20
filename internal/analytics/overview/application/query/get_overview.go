@@ -107,18 +107,32 @@ func (uc *GetOverview) Handle(ctx context.Context, in GetOverviewInput) (overvie
 		}
 	}
 
+	dimOverflow := false
+	if len(in.Filters) == 1 && in.Filters[0].Op == overviewdomain.OpEq {
+		if meta, ok := builder.LookupColumn(in.Filters[0].Column); ok && meta.DimType > 0 {
+			if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
+				var oErr error
+				dimOverflow, oErr = uc.repo.HasDimHourlyOverflow(txCtx, scope.WebsiteID, meta.DimType, effectiveStart.UTC().Truncate(time.Hour), effectiveEnd.UTC())
+				return oErr
+			}); err != nil {
+				return overviewdomain.OverviewResult{}, fmt.Errorf("check dim hourly overflow: %w", err)
+			}
+		}
+	}
+
 	// 3. 统一精确 UV 路由、边界对齐、维表/小时表完整覆盖校验与归档保护（与公开分享共用唯一领域判据）。
 	decision, err := overviewdomain.ResolveOverviewRoute(overviewdomain.OverviewRouteInput{
-		SiteReportTimezone: scope.ReportTimezone,
-		ViewerTimezone:     viewerTZ,
-		Start:              effectiveStart,
-		End:                effectiveEnd,
-		Filters:            in.Filters,
-		SessionDimCount:    sessDims,
-		EventEqualDimCount: eventEqDims,
-		HasFuzzyOrRegex:    hasFuzzyOrNeg,
-		Bounds:             bounds,
-		Coverage:           coverage,
+		SiteReportTimezone:     scope.ReportTimezone,
+		ViewerTimezone:         viewerTZ,
+		Start:                  effectiveStart,
+		End:                    effectiveEnd,
+		Filters:                in.Filters,
+		SessionDimCount:        sessDims,
+		EventEqualDimCount:     eventEqDims,
+		HasFuzzyOrRegex:        hasFuzzyOrNeg,
+		DimCardinalityExceeded: dimOverflow,
+		Bounds:                 bounds,
+		Coverage:               coverage,
 	})
 	if err != nil {
 		return overviewdomain.OverviewResult{}, err

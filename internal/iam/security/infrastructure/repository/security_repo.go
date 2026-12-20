@@ -180,3 +180,27 @@ func (r *SecurityRepo) ConsumeStepUpTicket(ctx context.Context, userID uuid.UUID
 		ConsumedAt: pgtype.Timestamptz{Time: now.UTC(), Valid: true},
 	})
 }
+
+// PurgeExpiredStepUpTicketsBatch 按批次清理已过期或已消费超期的 Step-Up 二次确认票据。
+func (r *SecurityRepo) PurgeExpiredStepUpTicketsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if batchLimit <= 0 {
+		batchLimit = 5000
+	}
+	return db.New(tx).DeleteExpiredStepUpTicketsBatch(ctx, db.DeleteExpiredStepUpTicketsBatchParams{
+		ExpiresAt: cutoff.UTC(),
+		Limit:     batchLimit,
+	})
+}
+
+// CountExpiredStepUpTickets 在只读事务内预估满足留存清理条件的 Step-Up 票据行数。
+func (r *SecurityRepo) CountExpiredStepUpTickets(ctx context.Context, cutoff time.Time) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return db.New(tx).CountExpiredStepUpTickets(ctx, cutoff.UTC())
+}

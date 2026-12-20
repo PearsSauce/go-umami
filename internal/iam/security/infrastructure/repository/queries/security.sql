@@ -65,3 +65,20 @@ WHERE user_id = $1
   AND token_hash = $3
   AND consumed_at IS NULL
   AND expires_at > $4;
+
+-- name: CountExpiredStepUpTickets :one
+SELECT COUNT(*)::bigint
+FROM iam_security_stepup_tickets
+WHERE expires_at < $1
+   OR (consumed_at IS NOT NULL AND consumed_at < $1);
+
+-- name: DeleteExpiredStepUpTicketsBatch :execrows
+DELETE FROM iam_security_stepup_tickets AS target
+WHERE target.id IN (
+    SELECT src.id
+    FROM iam_security_stepup_tickets AS src
+    WHERE src.expires_at < $1
+       OR (src.consumed_at IS NOT NULL AND src.consumed_at < $1)
+    ORDER BY src.expires_at ASC
+    LIMIT $2
+);

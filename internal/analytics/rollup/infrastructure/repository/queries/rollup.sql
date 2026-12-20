@@ -23,6 +23,33 @@ SET report_timezone = EXCLUDED.report_timezone,
     visit_stats_backfilled = TRUE,
     updated_at = EXCLUDED.updated_at;
 
+-- name: UpsertSiteTZDailyBatch :exec
+INSERT INTO analytics_site_tz_uv_daily (
+    website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, visit_stats_backfilled, updated_at
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::varchar[]),
+    UNNEST($3::date[]),
+    UNNEST($4::bytea[]),
+    UNNEST($5::bigint[]),
+    UNNEST($6::bigint[]),
+    UNNEST($7::bigint[]),
+    UNNEST($8::bigint[]),
+    UNNEST($9::bigint[]),
+    TRUE,
+    $10::timestamptz
+ON CONFLICT (website_id, local_day) DO UPDATE
+SET report_timezone = EXCLUDED.report_timezone,
+    uv_bm = EXCLUDED.uv_bm,
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events,
+    visits = EXCLUDED.visits,
+    bounces = EXCLUDED.bounces,
+    total_duration_sec = EXCLUDED.total_duration_sec,
+    visit_stats_backfilled = TRUE,
+    updated_at = EXCLUDED.updated_at;
+
 -- name: ListUTCHourlyForUpdate :many
 SELECT
     utc_hour, uv_bm, pageviews, events
@@ -43,6 +70,23 @@ SET uv_bm = EXCLUDED.uv_bm,
     events = EXCLUDED.events,
     updated_at = EXCLUDED.updated_at;
 
+-- name: UpsertUTCHourlyBatch :exec
+INSERT INTO analytics_cagg_uv_hourly (
+    website_id, utc_hour, uv_bm, pageviews, events, updated_at
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::timestamptz[]),
+    UNNEST($3::bytea[]),
+    UNNEST($4::bigint[]),
+    UNNEST($5::bigint[]),
+    $6::timestamptz
+ON CONFLICT (website_id, utc_hour) DO UPDATE
+SET uv_bm = EXCLUDED.uv_bm,
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events,
+    updated_at = EXCLUDED.updated_at;
+
 -- name: GetDimHourlyForUpdate :one
 SELECT
     uv_bm, pageviews, events
@@ -52,6 +96,33 @@ WHERE website_id = $1
   AND dim_type = $3
   AND dim_value = $4
 FOR UPDATE;
+
+-- name: ListDimHourlyForUpdate :many
+SELECT
+    d.utc_hour, d.dim_type, d.dim_value, d.uv_bm, d.pageviews, d.events
+FROM analytics_dim_uv_hourly AS d
+JOIN (
+    SELECT
+        UNNEST($2::timestamptz[]) AS utc_hour,
+        UNNEST($3::smallint[]) AS dim_type,
+        UNNEST($4::text[]) AS dim_value
+) AS k
+  ON d.utc_hour = k.utc_hour
+ AND d.dim_type = k.dim_type
+ AND d.dim_value = k.dim_value
+WHERE d.website_id = $1
+ORDER BY d.utc_hour ASC, d.dim_type ASC, d.dim_value ASC
+FOR UPDATE OF d;
+
+-- name: ListDimHourlyCounts :many
+SELECT
+    utc_hour,
+    dim_type,
+    COUNT(*)::int AS value_count
+FROM analytics_dim_uv_hourly
+WHERE website_id = $1
+  AND utc_hour = ANY($2::timestamptz[])
+GROUP BY utc_hour, dim_type;
 
 -- name: UpsertDimHourly :exec
 INSERT INTO analytics_dim_uv_hourly (
@@ -63,6 +134,45 @@ ON CONFLICT (website_id, utc_hour, dim_type, dim_value) DO UPDATE
 SET uv_bm = EXCLUDED.uv_bm,
     pageviews = EXCLUDED.pageviews,
     events = EXCLUDED.events;
+
+-- name: UpsertDimHourlyBatch :exec
+INSERT INTO analytics_dim_uv_hourly (
+    website_id, utc_hour, dim_type, dim_value, uv_bm, pageviews, events
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::timestamptz[]),
+    UNNEST($3::smallint[]),
+    UNNEST($4::text[]),
+    UNNEST($5::bytea[]),
+    UNNEST($6::bigint[]),
+    UNNEST($7::bigint[])
+ON CONFLICT (website_id, utc_hour, dim_type, dim_value) DO UPDATE
+SET uv_bm = EXCLUDED.uv_bm,
+    pageviews = EXCLUDED.pageviews,
+    events = EXCLUDED.events;
+
+-- name: UpsertDimHourlyOverflowBatch :exec
+INSERT INTO analytics_dim_hourly_overflow (
+    website_id, utc_hour, dim_type, overflow_events, marked_at
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::timestamptz[]),
+    UNNEST($3::smallint[]),
+    UNNEST($4::bigint[]),
+    $5::timestamptz
+ON CONFLICT (website_id, utc_hour, dim_type) DO UPDATE
+SET overflow_events = analytics_dim_hourly_overflow.overflow_events + EXCLUDED.overflow_events,
+    marked_at = EXCLUDED.marked_at;
+
+-- name: DeleteDimHourlyOverflowBySite :execrows
+DELETE FROM analytics_dim_hourly_overflow
+WHERE website_id = $1;
+
+-- name: DeleteExpiredDimHourlyOverflow :execrows
+DELETE FROM analytics_dim_hourly_overflow
+WHERE utc_hour < $1;
 
 -- name: ListVisitSummariesForUpdate :many
 SELECT
@@ -80,6 +190,36 @@ INSERT INTO analytics_visit_summary (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
 )
+ON CONFLICT (website_id, started_at, visit_id) DO UPDATE
+SET first_event_at = LEAST(analytics_visit_summary.first_event_at, EXCLUDED.first_event_at),
+    ended_at = GREATEST(analytics_visit_summary.ended_at, EXCLUDED.ended_at),
+    pageviews = analytics_visit_summary.pageviews + EXCLUDED.pageviews,
+    entry_path = CASE
+        WHEN EXCLUDED.first_event_at < analytics_visit_summary.first_event_at THEN EXCLUDED.entry_path
+        ELSE analytics_visit_summary.entry_path
+    END,
+    exit_path = CASE
+        WHEN EXCLUDED.ended_at >= analytics_visit_summary.ended_at THEN EXCLUDED.exit_path
+        ELSE analytics_visit_summary.exit_path
+    END
+WHERE EXCLUDED.pageviews > 0
+   OR EXCLUDED.ended_at > analytics_visit_summary.ended_at
+   OR EXCLUDED.first_event_at < analytics_visit_summary.first_event_at;
+
+-- name: UpsertVisitSummariesBatch :exec
+INSERT INTO analytics_visit_summary (
+    website_id, started_at, visit_id, session_seq, first_event_at, ended_at, pageviews, entry_path, exit_path
+)
+SELECT
+    $1::uuid,
+    UNNEST($2::timestamptz[]),
+    UNNEST($3::uuid[]),
+    UNNEST($4::int4[]),
+    UNNEST($5::timestamptz[]),
+    UNNEST($6::timestamptz[]),
+    UNNEST($7::int4[]),
+    UNNEST($8::varchar[]),
+    UNNEST($9::varchar[])
 ON CONFLICT (website_id, started_at, visit_id) DO UPDATE
 SET first_event_at = LEAST(analytics_visit_summary.first_event_at, EXCLUDED.first_event_at),
     ended_at = GREATEST(analytics_visit_summary.ended_at, EXCLUDED.ended_at),

@@ -22,10 +22,17 @@ type UpsertIssueInput struct {
 	LastRelease     string
 }
 
+// ErrorEventBatchItem 表示绑定所属 issue_id 后的待批插错误样本。
+type ErrorEventBatchItem struct {
+	IssueID uuid.UUID
+	Record  ErrorRecord
+}
+
 // Repository 定义 ingest.telemetry 持久化契约；所有实现方法首行必须调用 inTx(ctx)。
 type Repository interface {
 	UpsertErrorIssue(ctx context.Context, in UpsertIssueInput) (ErrorIssue, error)
 	InsertErrorEvent(ctx context.Context, issueID uuid.UUID, rec ErrorRecord) error
+	CopyErrorEvents(ctx context.Context, items []ErrorEventBatchItem) (int64, error)
 	UpdateErrorIssueStatus(ctx context.Context, websiteID, issueID uuid.UUID, status string) (ErrorIssue, error)
 }
 

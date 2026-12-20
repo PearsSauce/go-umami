@@ -63,6 +63,20 @@ func (q *Queries) ConsumeStepUpTicket(ctx context.Context, arg ConsumeStepUpTick
 	return result.RowsAffected(), nil
 }
 
+const countExpiredStepUpTickets = `-- name: CountExpiredStepUpTickets :one
+SELECT COUNT(*)::bigint
+FROM iam_security_stepup_tickets
+WHERE expires_at < $1
+   OR (consumed_at IS NOT NULL AND consumed_at < $1)
+`
+
+func (q *Queries) CountExpiredStepUpTickets(ctx context.Context, expiresAt time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredStepUpTickets, expiresAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countUnusedRecoveryCodes = `-- name: CountUnusedRecoveryCodes :one
 SELECT COUNT(*)::bigint
 FROM iam_security_recovery_codes
@@ -74,6 +88,31 @@ func (q *Queries) CountUnusedRecoveryCodes(ctx context.Context, userID uuid.UUID
 	var column_1 int64
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const deleteExpiredStepUpTicketsBatch = `-- name: DeleteExpiredStepUpTicketsBatch :execrows
+DELETE FROM iam_security_stepup_tickets AS target
+WHERE target.id IN (
+    SELECT src.id
+    FROM iam_security_stepup_tickets AS src
+    WHERE src.expires_at < $1
+       OR (src.consumed_at IS NOT NULL AND src.consumed_at < $1)
+    ORDER BY src.expires_at ASC
+    LIMIT $2
+)
+`
+
+type DeleteExpiredStepUpTicketsBatchParams struct {
+	ExpiresAt time.Time `json:"expires_at"`
+	Limit     int32     `json:"limit"`
+}
+
+func (q *Queries) DeleteExpiredStepUpTicketsBatch(ctx context.Context, arg DeleteExpiredStepUpTicketsBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredStepUpTicketsBatch, arg.ExpiresAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteRecoveryCodesByUser = `-- name: DeleteRecoveryCodesByUser :exec
