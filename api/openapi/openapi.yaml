@@ -17,14 +17,37 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status, database, redis]
+                required: [status, database, replica, redis]
                 properties:
                   status:
                     type: string
-                    enum: [ok, draining]
+                    enum: [ok]
+                  database:
+                    type: string
+                    enum: [up]
+                  replica:
+                    type: string
+                    enum: [up, down, disabled]
+                  redis:
+                    type: string
+                    enum: [up, down, disabled]
+        "503":
+          description: 实例处于优雅摘流状态或主库不可达
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, database, replica, redis]
+                properties:
+                  status:
+                    type: string
+                    enum: [draining, degraded]
                   database:
                     type: string
                     enum: [up, down]
+                  replica:
+                    type: string
+                    enum: [up, down, disabled]
                   redis:
                     type: string
                     enum: [up, down, disabled]

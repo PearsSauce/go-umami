@@ -76,8 +76,19 @@ func (s *Spool) Stop(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-	_, err := s.FlushOnce(ctx)
-	return err
+	for len(s.queue) > 0 {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		n, err := s.FlushOnce(ctx)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			break
+		}
+	}
+	return nil
 }
 
 func (s *Spool) loop(stopCh <-chan struct{}, doneCh chan<- struct{}) {

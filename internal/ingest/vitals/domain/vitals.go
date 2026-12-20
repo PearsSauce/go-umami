@@ -25,6 +25,7 @@ var (
 	ErrUnsupportedName = errors.New("vitals: unsupported metric name")
 	ErrInvalidValue    = errors.New("vitals: invalid or out-of-range metric value")
 	ErrUnknownWebsite  = errors.New("vitals: website not found")
+	ErrRateLimited     = errors.New("vitals: rate limit exceeded")
 )
 
 // VitalInput 表示浏览器端上报的单条 Core Web Vitals 样本。

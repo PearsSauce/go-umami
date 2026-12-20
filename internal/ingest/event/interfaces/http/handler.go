@@ -89,9 +89,10 @@ func (h *Handler) Send(c *echo.Context) error {
 
 	now := time.Now().UTC()
 	clientIP := extractClientIP(c)
-	geo := h.resolveGeo(c, clientIP)
 
-	ev, filtered, err := h.prepareOne(c, env.Type, env.Payload, clientIP, geo, now)
+	// 先完成参数规范化、站点存在性校验、Bot 过滤与令牌桶限流，放行后再解析 IP 归属地，
+	// 防止无效站点探测、爬虫洪峰或超限流量消耗上游 GeoIP 并发配额。
+	ev, filtered, err := h.prepareOne(c, env.Type, env.Payload, clientIP, now)
 	if err != nil {
 		return response.FailErr(c, err)
 	}
@@ -104,6 +105,7 @@ func (h *Handler) Send(c *echo.Context) error {
 			return response.FailErr(c, apperr.New(apperr.CodeRateLimited, nil))
 		}
 	}
+	ev.ApplyGeo(h.resolveGeo(c, clientIP))
 	if err := h.buffer.Append(ev); err != nil {
 		if errors.Is(err, eventdomain.ErrWALFull) {
 			return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, err))
@@ -129,11 +131,10 @@ func (h *Handler) Batch(c *echo.Context) error {
 
 	now := time.Now().UTC()
 	clientIP := extractClientIP(c)
-	geo := h.resolveGeo(c, clientIP)
 	candidates := make([]eventdomain.NormalizedEvent, 0, len(envelopes))
 	filteredCount := 0
 	for _, env := range envelopes {
-		ev, filtered, err := h.prepareOne(c, env.Type, env.Payload, clientIP, geo, now)
+		ev, filtered, err := h.prepareOne(c, env.Type, env.Payload, clientIP, now)
 		if err != nil {
 			filteredCount++
 			continue
@@ -176,6 +177,10 @@ func (h *Handler) Batch(c *echo.Context) error {
 	}
 
 	if len(accepted) > 0 {
+		geo := h.resolveGeo(c, clientIP)
+		for i := range accepted {
+			accepted[i].ApplyGeo(geo)
+		}
 		if err := h.buffer.Append(accepted...); err != nil {
 			if errors.Is(err, eventdomain.ErrWALFull) {
 				return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, err))
@@ -196,12 +201,15 @@ func (h *Handler) prepareOne(
 	envType string,
 	p sendPayload,
 	clientIP string,
-	geo eventdomain.GeoLocation,
 	now time.Time,
 ) (eventdomain.NormalizedEvent, bool, error) {
 	siteID, err := uuid.Parse(p.Website)
 	if err != nil {
 		return eventdomain.NormalizedEvent{}, false, apperr.New(apperr.CodeInvalidRequest, err)
+	}
+	// 先过滤已知 Bot UA 再查站点，减少无意义站点存在性查询。
+	if eventdomain.IsBotUserAgent(c.Request().UserAgent()) {
+		return eventdomain.NormalizedEvent{}, true, nil
 	}
 	exists, err := h.websites.ExistsActive(c.Request().Context(), siteID)
 	if err != nil {
@@ -230,11 +238,6 @@ func (h *Handler) prepareOne(
 		Props:      p.Data,
 		ClientIP:   clientIP,
 		UserAgent:  c.Request().UserAgent(),
-		Country:    geo.Country,
-		Region:     geo.Region,
-		City:       geo.City,
-		Latitude:   geo.Latitude,
-		Longitude:  geo.Longitude,
 		Timestamp:  ts,
 		Now:        now,
 		Salt:       h.salt,

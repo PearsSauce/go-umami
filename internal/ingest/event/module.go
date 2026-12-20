@@ -66,15 +66,13 @@ var Module = fx.Module("ingest.event",
 	),
 	fx.Invoke((*eventhttp.Handler).RegisterRoutes),
 	fx.Invoke(func(lc fx.Lifecycle, flusher *eventworker.Flusher) {
-		ctx, cancel := context.WithCancel(context.Background())
 		lc.Append(fx.Hook{
 			OnStart: func(context.Context) error {
-				go flusher.Run(ctx)
+				flusher.Start()
 				return nil
 			},
-			OnStop: func(context.Context) error {
-				cancel()
-				return nil
+			OnStop: func(ctx context.Context) error {
+				return flusher.Stop(ctx)
 			},
 		})
 	}),

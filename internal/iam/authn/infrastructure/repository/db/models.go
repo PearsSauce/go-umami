@@ -60,11 +60,12 @@ type IamSession struct {
 }
 
 type IamSigningKey struct {
-	Kid          string             `json:"kid"`
-	PublicKeyPem string             `json:"public_key_pem"`
-	Status       string             `json:"status"`
-	CreatedAt    time.Time          `json:"created_at"`
-	RetiredAt    pgtype.Timestamptz `json:"retired_at"`
+	Kid           string             `json:"kid"`
+	PublicKeyPem  string             `json:"public_key_pem"`
+	Status        string             `json:"status"`
+	CreatedAt     time.Time          `json:"created_at"`
+	RetiredAt     pgtype.Timestamptz `json:"retired_at"`
+	PrivateKeyEnc string             `json:"private_key_enc"`
 }
 
 type IamUser struct {

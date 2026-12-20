@@ -379,3 +379,83 @@ func (r *SessionRepo) DeleteExpiredLogoutJTIs(ctx context.Context, now time.Time
 	}
 	return n, nil
 }
+
+// AcquireSigningKeyLock 在密钥引导与轮换事务内抢占事务级排他锁，
+// 防止多副本同时冷启动在空库上竞争创建两套活跃 ES256 密钥。
+func (r *SessionRepo) AcquireSigningKeyLock(ctx context.Context) error {
+	tx, err := database.MustTx(ctx)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '5s'"); err != nil {
+		return fmt.Errorf("set signing key lock_timeout: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtext('umami.iam.signing_keys'))"); err != nil {
+		return fmt.Errorf("acquire signing key advisory xact lock: %w", err)
+	}
+	return nil
+}
+
+func (r *SessionRepo) GetActiveSigningKey(ctx context.Context) (authndomain.SigningKeyRecord, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return authndomain.SigningKeyRecord{}, err
+	}
+	row, err := q.GetActiveSigningKey(ctx)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return authndomain.SigningKeyRecord{}, authndomain.ErrSigningKeyNotFound
+		}
+		return authndomain.SigningKeyRecord{}, fmt.Errorf("get active signing key: %w", err)
+	}
+	return authndomain.SigningKeyRecord{
+		KID:           row.Kid,
+		PublicKeyPEM:  row.PublicKeyPem,
+		PrivateKeyEnc: row.PrivateKeyEnc,
+		Status:        row.Status,
+		CreatedAt:     row.CreatedAt,
+	}, nil
+}
+
+func (r *SessionRepo) GetVerifiablePublicKeyByKID(ctx context.Context, kid string) (string, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return "", err
+	}
+	row, err := q.GetVerifiableSigningKeyByKID(ctx, kid)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return "", authndomain.ErrSigningKeyNotFound
+		}
+		return "", fmt.Errorf("get verifiable signing key: %w", err)
+	}
+	return row.PublicKeyPem, nil
+}
+
+func (r *SessionRepo) InsertSigningKey(ctx context.Context, rec authndomain.SigningKeyRecord) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.InsertSigningKey(ctx, db.InsertSigningKeyParams{
+		Kid:           rec.KID,
+		PublicKeyPem:  rec.PublicKeyPEM,
+		PrivateKeyEnc: rec.PrivateKeyEnc,
+		Status:        rec.Status,
+		CreatedAt:     rec.CreatedAt,
+	}); err != nil {
+		return fmt.Errorf("insert signing key: %w", err)
+	}
+	return nil
+}
+
+func (r *SessionRepo) DemoteActiveSigningKeysToVerifyOnly(ctx context.Context) error {
+	q, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if err := q.DemoteActiveSigningKeysToVerifyOnly(ctx); err != nil {
+		return fmt.Errorf("demote active signing keys: %w", err)
+	}
+	return nil
+}

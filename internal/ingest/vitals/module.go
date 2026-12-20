@@ -8,9 +8,11 @@ import (
 
 	vitalscmd "umami-go/internal/ingest/vitals/application/command"
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
+	vitalsratelimit "umami-go/internal/ingest/vitals/infrastructure/ratelimit"
 	vitalsrepo "umami-go/internal/ingest/vitals/infrastructure/repository"
 	vitalshttp "umami-go/internal/ingest/vitals/interfaces/http"
 	vitalsworker "umami-go/internal/ingest/vitals/interfaces/worker"
+	"umami-go/shared/infrastructure/cache"
 	"umami-go/shared/infrastructure/config"
 )
 
@@ -20,12 +22,22 @@ var Module = fx.Module("ingest.vitals",
 		vitalsrepo.NewVitalsRepo,
 		func(r *vitalsrepo.VitalsRepo) vitalsdomain.Repository { return r },
 		func(r *vitalsrepo.VitalsRepo) vitalsdomain.VitalsPurger { return r },
+		func(cacheStore cache.Store) vitalsdomain.VitalsRateLimiter {
+			return vitalsratelimit.NewVitalsLimiter(cacheStore, 50, 150)
+		},
 		vitalscmd.NewFlushVitals,
 		func(flush *vitalscmd.FlushVitals) *vitalsworker.Spool {
 			return vitalsworker.NewSpool(flush, 400*time.Millisecond)
 		},
-		func(sites vitalsdomain.WebsiteLookup, spool *vitalsworker.Spool, env config.EnvConfig) *vitalshttp.Handler {
-			return vitalshttp.NewHandler(sites, spool).WithSalt(env.IngestSalt)
+		func(
+			sites vitalsdomain.WebsiteLookup,
+			limiter vitalsdomain.VitalsRateLimiter,
+			spool *vitalsworker.Spool,
+			env config.EnvConfig,
+		) *vitalshttp.Handler {
+			return vitalshttp.NewHandler(sites, spool).
+				WithRateLimiter(limiter).
+				WithSalt(env.IngestSalt)
 		},
 	),
 	fx.Invoke((*vitalshttp.Handler).RegisterRoutes),

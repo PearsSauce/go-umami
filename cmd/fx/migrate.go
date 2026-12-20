@@ -14,6 +14,7 @@ import (
 	rollupcmd "umami-go/internal/analytics/rollup/application/command"
 	iamapikey "umami-go/internal/iam/apikey"
 	iamauthn "umami-go/internal/iam/authn"
+	authncmd "umami-go/internal/iam/authn/application/command"
 	authndomain "umami-go/internal/iam/authn/domain"
 	iamsecurity "umami-go/internal/iam/security"
 	iamteam "umami-go/internal/iam/team"
@@ -64,6 +65,22 @@ func RunStartupMigrations(pools *dbPools) error {
 		return err
 	}
 	slog.Info("embedded database migrations ready", "newly_applied", applied)
+	return nil
+}
+
+// BootstrapSigningKey 在迁移完成后、HTTP 监听启动前装载或幂等生成持久化 ES256 活跃签发密钥。
+// 先执行生产安全校验，防止 prod 模式下误用占位 FIELD_ENCRYPTION_KEY 落盘私钥密文。
+func BootstrapSigningKey(env config.EnvConfig, ensureKey *authncmd.EnsureActiveSigningKey) error {
+	if err := env.ValidateProductionSafety(); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	kid, err := ensureKey.Handle(ctx)
+	if err != nil {
+		return err
+	}
+	slog.Info("active es256 signing key ready", "kid", kid)
 	return nil
 }
 

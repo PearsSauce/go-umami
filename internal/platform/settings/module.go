@@ -41,16 +41,19 @@ var Module = fx.Module("platform.settings",
 	),
 	fx.Invoke((*settingshttp.Handler).RegisterRoutes),
 	fx.Invoke(func(lc fx.Lifecycle, store *settingscmd.SettingsStore, gcWorker *settingsworker.RetentionGCWorker) {
-		gcCtx, gcCancel := context.WithCancel(context.Background())
 		lc.Append(fx.Hook{
 			OnStart: func(_ context.Context) error {
 				store.Start()
-				go gcWorker.Run(gcCtx)
+				gcWorker.Start()
 				return nil
 			},
 			OnStop: func(ctx context.Context) error {
-				gcCancel()
-				return store.Stop(ctx)
+				gcErr := gcWorker.Stop(ctx)
+				storeErr := store.Stop(ctx)
+				if gcErr != nil {
+					return gcErr
+				}
+				return storeErr
 			},
 		})
 	}),

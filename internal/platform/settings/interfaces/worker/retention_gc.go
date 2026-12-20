@@ -3,6 +3,7 @@ package worker
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	settingsdomain "umami-go/internal/platform/settings/domain"
@@ -21,6 +22,10 @@ type RetentionGCWorker struct {
 	purger       settingsdomain.RetentionPurger
 	initialDelay time.Duration
 	interval     time.Duration
+
+	mu     sync.Mutex
+	cancel context.CancelFunc
+	doneCh chan struct{}
 }
 
 // NewRetentionGCWorker 构造数据保留期 GC Worker。
@@ -87,6 +92,44 @@ func (w *RetentionGCWorker) RunOnce(ctx context.Context, now time.Time) (setting
 		)
 	}
 	return report, nil
+}
+
+// Start 启动后台保留期 GC 协程，需配合 Stop(ctx) 确保在途清理事务在连接池关闭前安全退出。
+func (w *RetentionGCWorker) Start() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.cancel != nil {
+		return
+	}
+	loopCtx, cancel := context.WithCancel(context.Background())
+	doneCh := make(chan struct{})
+	w.cancel = cancel
+	w.doneCh = doneCh
+	go func() {
+		defer close(doneCh)
+		w.Run(loopCtx)
+	}()
+}
+
+// Stop 取消后台保留期 GC 循环并阻塞等待当前批次安全退出。
+func (w *RetentionGCWorker) Stop(ctx context.Context) error {
+	w.mu.Lock()
+	cancel := w.cancel
+	doneCh := w.doneCh
+	w.cancel = nil
+	w.doneCh = nil
+	w.mu.Unlock()
+
+	if cancel == nil {
+		return nil
+	}
+	cancel()
+	select {
+	case <-doneCh:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // Run 在 Fx 生命周期内后台周期运行，进程优雅停机时随 ctx 取消立即退出。

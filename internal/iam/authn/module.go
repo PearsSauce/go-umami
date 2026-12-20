@@ -1,10 +1,15 @@
 package authn
 
 import (
+	"context"
+	"crypto/ecdsa"
+	"time"
+
 	"github.com/labstack/echo/v5"
 	"go.uber.org/fx"
 
 	authncmd "umami-go/internal/iam/authn/application/command"
+	authnquery "umami-go/internal/iam/authn/application/query"
 	authndomain "umami-go/internal/iam/authn/domain"
 	authncrypto "umami-go/internal/iam/authn/infrastructure/crypto"
 	"umami-go/internal/iam/authn/infrastructure/oidc"
@@ -19,14 +24,26 @@ var Module = fx.Module("iam.authn",
 	fx.Provide(
 		authncrypto.NewArgon2idHasher,
 		func(h *authncrypto.Argon2idHasher) authndomain.PasswordHasher { return h },
-		func() (*authncrypto.ES256Signer, error) {
-			return authncrypto.NewEphemeralES256Signer("default-k1")
-		},
-		func(s *authncrypto.ES256Signer) authndomain.TokenSigner { return s },
 		authnrepo.NewSessionRepo,
 		func(r *authnrepo.SessionRepo) authndomain.SessionRepository { return r },
+		func(r *authnrepo.SessionRepo) authndomain.SigningKeyRepository { return r },
 		func(r *authnrepo.SessionRepo) authndomain.OIDCRepository { return r },
 		func(r *authnrepo.SessionRepo) authndomain.AuthAuditRepository { return r },
+		func(env config.EnvConfig) (*authncrypto.SigningKeyCipher, error) {
+			return authncrypto.NewSigningKeyCipher(env.FieldEncryptionKey)
+		},
+		func(c *authncrypto.SigningKeyCipher) authndomain.SigningKeyCipher { return c },
+		authnquery.NewGetVerifyPublicKey,
+		func(verifyKey *authnquery.GetVerifyPublicKey) *authncrypto.ES256Signer {
+			return authncrypto.NewDeferredES256Signer(func(kid string) (*ecdsa.PublicKey, bool) {
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+				defer cancel()
+				return verifyKey.Handle(ctx, kid)
+			})
+		},
+		func(s *authncrypto.ES256Signer) authndomain.TokenSigner { return s },
+		func(s *authncrypto.ES256Signer) authndomain.SigningKeyActivator { return s },
+		authncmd.NewEnsureActiveSigningKey,
 		func(env config.EnvConfig) (*oidc.FieldCipher, error) {
 			return oidc.NewFieldCipher(env.FieldEncryptionKey)
 		},

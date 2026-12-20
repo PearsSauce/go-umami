@@ -140,22 +140,7 @@ func NormalizeEvent(in RawCollectInput) (NormalizedEvent, error) {
 		eventType = EventTypeCustom
 	}
 
-	country := strings.ToUpper(strings.TrimSpace(in.Country))
-	if len(country) != 2 {
-		country = ""
-	}
-	region := truncate(strings.TrimSpace(in.Region), 100)
-	city := truncate(strings.TrimSpace(in.City), 100)
-	var lat, lng *float64
-	if in.Latitude != nil && in.Longitude != nil {
-		lv, gv := *in.Latitude, *in.Longitude
-		if lv >= -90 && lv <= 90 && gv >= -180 && gv <= 180 && (lv != 0 || gv != 0) {
-			latVal, lngVal := lv, gv
-			lat, lng = &latVal, &lngVal
-		}
-	}
-
-	return NormalizedEvent{
+	ev := NormalizedEvent{
 		EventID:        idgen.MustNewV7(),
 		WebsiteID:      in.WebsiteID,
 		SaltPeriod:     saltPeriod,
@@ -174,18 +159,43 @@ func NormalizeEvent(in RawCollectInput) (NormalizedEvent, error) {
 		Device:         device,
 		Screen:         truncate(strings.TrimSpace(in.Screen), 20),
 		Language:       truncate(strings.TrimSpace(in.Language), 35),
-		Country:        country,
-		Region:         region,
-		City:           city,
-		Latitude:       lat,
-		Longitude:      lng,
 		UTMSource:      utmSource,
 		UTMMedium:      utmMedium,
 		UTMCampaign:    utmCampaign,
 		EventName:      eventName,
 		Props:          cleanProps,
 		CreatedAt:      eventTime,
-	}, nil
+	}
+	ev.ApplyGeo(GeoLocation{
+		Country:   in.Country,
+		Region:    in.Region,
+		City:      in.City,
+		Latitude:  in.Latitude,
+		Longitude: in.Longitude,
+	})
+	return ev, nil
+}
+
+// ApplyGeo 对已通过参数校验、Bot 过滤与限流的事件回填规范化地理归属地字段，
+// 使公开采集入口得以把外部 GeoIP 查询延迟到放行之后，阻断异常流量放大上游请求。
+func (e *NormalizedEvent) ApplyGeo(geo GeoLocation) {
+	country := strings.ToUpper(strings.TrimSpace(geo.Country))
+	if len(country) != 2 {
+		country = ""
+	}
+	e.Country = country
+	e.Region = truncate(strings.TrimSpace(geo.Region), 100)
+	e.City = truncate(strings.TrimSpace(geo.City), 100)
+	e.Latitude = nil
+	e.Longitude = nil
+	if geo.Latitude != nil && geo.Longitude != nil {
+		lv, gv := *geo.Latitude, *geo.Longitude
+		if lv >= -90 && lv <= 90 && gv >= -180 && gv <= 180 && (lv != 0 || gv != 0) {
+			latVal, lngVal := lv, gv
+			e.Latitude = &latVal
+			e.Longitude = &lngVal
+		}
+	}
 }
 
 // MonthSaltPeriod 返回事件时间对应的月轮换盐周期（UTC 当月 1 日零点）。

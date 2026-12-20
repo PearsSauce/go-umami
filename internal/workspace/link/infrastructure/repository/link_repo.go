@@ -154,6 +154,31 @@ func (r *LinkRepo) IncrementLinkHitCount(ctx context.Context, linkID uuid.UUID) 
 	return db.New(tx).IncrementLinkHitCount(ctx, linkID)
 }
 
+func (r *LinkRepo) IncrementLinkHitCountBy(ctx context.Context, linkID uuid.UUID, delta int64) error {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return err
+	}
+	if delta <= 0 {
+		return nil
+	}
+	return db.New(tx).IncrementLinkHitCountBy(ctx, db.IncrementLinkHitCountByParams{
+		ID:       linkID,
+		HitCount: delta,
+	})
+}
+
+func (r *LinkRepo) ListExistingLinkIDs(ctx context.Context, linkIDs []uuid.UUID) ([]uuid.UUID, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(linkIDs) == 0 {
+		return []uuid.UUID{}, nil
+	}
+	return db.New(tx).ListExistingLinkIDs(ctx, linkIDs)
+}
+
 func (r *LinkRepo) InsertLinkHit(ctx context.Context, hit linkdomain.LinkHit) error {
 	tx, err := inTx(ctx)
 	if err != nil {
@@ -167,6 +192,30 @@ func (r *LinkRepo) InsertLinkHit(ctx context.Context, hit linkdomain.LinkHit) er
 		UserAgent:      hit.UserAgent,
 		CreatedAt:      hit.CreatedAt.UTC(),
 	})
+}
+
+// CopyLinkHits 在单事务内以 pgx CopyFrom 批量写入短链与像素访问留痕。
+func (r *LinkRepo) CopyLinkHits(ctx context.Context, hits []linkdomain.LinkHit) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if len(hits) == 0 {
+		return 0, nil
+	}
+	rows := make([][]any, 0, len(hits))
+	for _, h := range hits {
+		rows = append(rows, []any{
+			h.ID,
+			h.LinkID,
+			h.WebsiteID,
+			h.ReferrerDomain,
+			h.UserAgent,
+			h.CreatedAt.UTC(),
+		})
+	}
+	cols := []string{"id", "link_id", "website_id", "referrer_domain", "user_agent", "created_at"}
+	return tx.CopyFrom(ctx, pgx.Identifier{"workspace_link_hits"}, cols, pgx.CopyFromRows(rows))
 }
 
 func (r *LinkRepo) ListLinkHits(ctx context.Context, websiteID, linkID uuid.UUID, limit int32) ([]linkdomain.LinkHit, error) {

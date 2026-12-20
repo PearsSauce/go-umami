@@ -3,6 +3,7 @@ package http
 import (
 	"encoding/json"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
@@ -17,15 +18,22 @@ import (
 	"umami-go/shared/infrastructure/http/response"
 )
 
-// Handler 注册泳道 1 扩展 Core Web Vitals 公开采集端点 POST /api/vitals（32 KiB 硬限、无同步库写事务）。
+// Handler 注册泳道 1 扩展 Core Web Vitals 公开采集端点 POST /api/vitals（32 KiB 硬限、站点令牌桶限流、无同步库写事务）。
 type Handler struct {
-	sites vitalsdomain.WebsiteLookup
-	spool *vitalsworker.Spool
-	salt  string
+	sites   vitalsdomain.WebsiteLookup
+	spool   *vitalsworker.Spool
+	limiter vitalsdomain.VitalsRateLimiter
+	salt    string
 }
 
 func NewHandler(sites vitalsdomain.WebsiteLookup, spool *vitalsworker.Spool) *Handler {
 	return &Handler{sites: sites, spool: spool}
+}
+
+// WithRateLimiter 挂载单站点令牌桶限流器，防止异常客户端性能指标洪峰打满内存 Spool。
+func (h *Handler) WithRateLimiter(limiter vitalsdomain.VitalsRateLimiter) *Handler {
+	h.limiter = limiter
+	return h
 }
 
 // WithSalt 绑定与事件采集一致的月度会话派生盐值，使匿名浏览器性能样本与会话口径一致。
@@ -80,30 +88,6 @@ func (h *Handler) ReportVitals(c *echo.Context) error {
 	if err != nil {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, err))
 	}
-	active, err := h.sites.ExistsActive(c.Request().Context(), siteID)
-	if err != nil {
-		return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
-	}
-	if !active {
-		return response.FailErr(c, apperr.New(apperr.CodeNotFound, vitalsdomain.ErrUnknownWebsite))
-	}
-
-	now := time.Now().UTC()
-	ua := strings.TrimSpace(c.Request().UserAgent())
-	clientIP := strings.TrimSpace(c.RealIP())
-
-	sessID, err := uuid.Parse(strings.TrimSpace(req.SessionID))
-	if err != nil {
-		if clientIP != "" || ua != "" {
-			sessID = clientinfo.DeriveSessionID(siteID, clientIP, ua, clientinfo.MonthSaltPeriod(now), h.salt)
-		} else {
-			sessID = idgen.MustNewV7()
-		}
-	}
-	var uaBrowser, uaDevice string
-	if ua != "" {
-		uaBrowser, _, uaDevice = clientinfo.ParseUserAgent(ua)
-	}
 
 	items := req.Metrics
 	if len(items) == 0 && strings.TrimSpace(req.Metric) != "" {
@@ -119,6 +103,40 @@ func (h *Handler) ReportVitals(c *echo.Context) error {
 	}
 	if len(items) == 0 || len(items) > vitalsdomain.MaxVitalsPerRequest {
 		return response.FailErr(c, apperr.New(apperr.CodeInvalidRequest, vitalsdomain.ErrInvalidPayload))
+	}
+
+	now := time.Now().UTC()
+	if h.limiter != nil {
+		if allowed, retrySec := h.limiter.Allow(siteID, len(items), now); !allowed {
+			if retrySec > 0 {
+				c.Response().Header().Set("Retry-After", strconv.Itoa(retrySec))
+			}
+			return response.FailErr(c, apperr.New(apperr.CodeRateLimited, vitalsdomain.ErrRateLimited))
+		}
+	}
+
+	active, err := h.sites.ExistsActive(c.Request().Context(), siteID)
+	if err != nil {
+		return response.FailErr(c, apperr.New(apperr.CodeInternal, err))
+	}
+	if !active {
+		return response.FailErr(c, apperr.New(apperr.CodeNotFound, vitalsdomain.ErrUnknownWebsite))
+	}
+
+	ua := strings.TrimSpace(c.Request().UserAgent())
+	clientIP := strings.TrimSpace(c.RealIP())
+
+	sessID, err := uuid.Parse(strings.TrimSpace(req.SessionID))
+	if err != nil {
+		if clientIP != "" || ua != "" {
+			sessID = clientinfo.DeriveSessionID(siteID, clientIP, ua, clientinfo.MonthSaltPeriod(now), h.salt)
+		} else {
+			sessID = idgen.MustNewV7()
+		}
+	}
+	var uaBrowser, uaDevice string
+	if ua != "" {
+		uaBrowser, _, uaDevice = clientinfo.ParseUserAgent(ua)
 	}
 
 	records := make([]vitalsdomain.VitalRecord, 0, len(items))

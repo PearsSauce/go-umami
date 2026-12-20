@@ -41,6 +41,16 @@ UPDATE workspace_links
 SET hit_count = hit_count + 1
 WHERE id = $1;
 
+-- name: IncrementLinkHitCountBy :exec
+UPDATE workspace_links
+SET hit_count = hit_count + $2
+WHERE id = $1;
+
+-- name: ListExistingLinkIDs :many
+SELECT id
+FROM workspace_links
+WHERE id = ANY($1::uuid[]);
+
 -- name: InsertLinkHit :exec
 INSERT INTO workspace_link_hits (
     id, link_id, website_id, referrer_domain, user_agent, created_at

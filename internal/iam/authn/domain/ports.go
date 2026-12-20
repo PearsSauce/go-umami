@@ -27,6 +27,9 @@ var (
 	ErrOIDCIdentityConflict   = errors.New("authn: oidc external identity already linked")
 	ErrOIDCUserDisabled       = errors.New("authn: oidc linked local user is disabled")
 	ErrOIDCProviderError      = errors.New("authn: oidc upstream provider error")
+	ErrSigningKeyNotReady     = errors.New("authn: active signing key not initialized")
+	ErrSigningKeyNotFound     = errors.New("authn: signing key not found")
+	ErrSigningKeyCorrupted    = errors.New("authn: persisted signing key failed decryption or integrity check")
 )
 
 const (
@@ -222,4 +225,39 @@ type OIDCRepository interface {
 	DeleteExpiredOIDCTransactions(ctx context.Context, now time.Time) (int64, error)
 	ConsumeLogoutJTI(ctx context.Context, jti, issuer string, expiresAt, now time.Time) (bool, error)
 	DeleteExpiredLogoutJTIs(ctx context.Context, now time.Time) (int64, error)
+}
+
+const (
+	SigningKeyStatusActive     = "active"
+	SigningKeyStatusVerifyOnly = "verify_only"
+	SigningKeyStatusRetired    = "retired"
+)
+
+// SigningKeyRecord 表示持久化在 iam_signing_keys 中的 ES256 密钥对元数据与加密私钥。
+type SigningKeyRecord struct {
+	KID           string
+	PublicKeyPEM  string
+	PrivateKeyEnc string
+	Status        string
+	CreatedAt     time.Time
+}
+
+// SigningKeyRepository 负责 ES256 签发密钥的持久化与跨副本验签公钥读取；所有方法必须在事务内调用。
+type SigningKeyRepository interface {
+	AcquireSigningKeyLock(ctx context.Context) error
+	GetActiveSigningKey(ctx context.Context) (SigningKeyRecord, error)
+	GetVerifiablePublicKeyByKID(ctx context.Context, kid string) (string, error)
+	InsertSigningKey(ctx context.Context, rec SigningKeyRecord) error
+	DemoteActiveSigningKeysToVerifyOnly(ctx context.Context) error
+}
+
+// SigningKeyCipher 抽象部署期主密钥对持久化私钥字节的对称认证加密（AES-256-GCM）。
+type SigningKeyCipher interface {
+	EncryptBytes(plain []byte) (string, error)
+	DecryptBytes(encoded string) ([]byte, error)
+}
+
+// SigningKeyActivator 抽象将已持久化的 P-256 活跃签发密钥装配到运行期签名器的动作。
+type SigningKeyActivator interface {
+	ActivateKeyPEM(kid string, pkcs8DER []byte) error
 }

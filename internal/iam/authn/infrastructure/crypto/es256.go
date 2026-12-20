@@ -19,9 +19,10 @@ import (
 )
 
 const (
-	positiveKeyCacheTTL = 60 * time.Second
-	negativeKeyCacheTTL = 30 * time.Second
-	es256CoordBytes     = 32
+	positiveKeyCacheTTL   = 60 * time.Second
+	negativeKeyCacheTTL   = 30 * time.Second
+	es256CoordBytes       = 32
+	maxPubKeyCacheEntries = 2048
 )
 
 // PublicKeyResolver 按 kid 拉取验签公钥；允许挂接配置源或数据库密钥表。
@@ -68,6 +69,16 @@ func NewES256Signer(activeKID string, activeKey *ecdsa.PrivateKey, resolver Publ
 	return s, nil
 }
 
+// NewDeferredES256Signer 构造延迟装载活跃私钥的 ES256 签名器，供组合根在数据库迁移完成后装载持久化密钥。
+// 在 ActivateKey 完成前调用 SignAccessToken 会明确返回 ErrSigningKeyNotReady，防止静默退化为随机临时密钥。
+func NewDeferredES256Signer(resolver PublicKeyResolver) *ES256Signer {
+	return &ES256Signer{
+		resolver:    resolver,
+		pubKeyCache: make(map[string]cachedPubKey),
+		nowFn:       func() time.Time { return time.Now().UTC() },
+	}
+}
+
 // NewEphemeralES256Signer 生成开发与本地测试用临时 P-256 密钥对。
 func NewEphemeralES256Signer(kid string) (*ES256Signer, error) {
 	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -75,6 +86,42 @@ func NewEphemeralES256Signer(kid string) (*ES256Signer, error) {
 		return nil, fmt.Errorf("generate P-256 key: %w", err)
 	}
 	return NewES256Signer(kid, priv, nil)
+}
+
+// ActivateKey 装载或切换当前活跃签发密钥；若已有旧活跃密钥，同步缓存其公钥以保障切换瞬间旧票平稳验签。
+func (s *ES256Signer) ActivateKey(kid string, key *ecdsa.PrivateKey) error {
+	if strings.TrimSpace(kid) == "" || key == nil || key.Curve != elliptic.P256() {
+		return errors.New("es256: invalid activation key")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.activeKey != nil && s.activeKID != "" && s.activeKID != kid {
+		s.pubKeyCache[s.activeKID] = cachedPubKey{
+			key:       &s.activeKey.PublicKey,
+			found:     true,
+			expiresAt: s.nowFn().Add(positiveKeyCacheTTL),
+		}
+	}
+	s.activeKID = kid
+	s.activeKey = key
+	delete(s.pubKeyCache, kid)
+	return nil
+}
+
+// ActivateKeyPEM 解析 PKCS#8 P-256 私钥字节并设为当前活跃签发密钥，供应用层用例无加密细节依赖地装配。
+func (s *ES256Signer) ActivateKeyPEM(kid string, pkcs8DER []byte) error {
+	priv, err := ParseP256PrivateKeyPKCS8(pkcs8DER)
+	if err != nil {
+		return err
+	}
+	return s.ActivateKey(kid, priv)
+}
+
+// ActiveKID 返回当前活跃签发密钥的 kid，未装载时返回空串。
+func (s *ES256Signer) ActiveKID() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.activeKID
 }
 
 // RotateKey 轮换当前活跃签发密钥，同时保留历史公钥供未过期令牌平滑验签。
@@ -110,6 +157,9 @@ func (s *ES256Signer) SignAccessToken(claims authndomain.TokenClaims) (string, e
 	kid := s.activeKID
 	priv := s.activeKey
 	s.mu.RUnlock()
+	if priv == nil || strings.TrimSpace(kid) == "" {
+		return "", authndomain.ErrSigningKeyNotReady
+	}
 
 	headerJSON, err := json.Marshal(jwtHeader{Alg: "ES256", Typ: "JWT", KID: kid})
 	if err != nil {
@@ -188,7 +238,7 @@ func (s *ES256Signer) VerifyAccessToken(raw string, now time.Time) (authndomain.
 
 func (s *ES256Signer) resolvePublicKey(kid string, now time.Time) (*ecdsa.PublicKey, bool) {
 	s.mu.RLock()
-	if kid == s.activeKID {
+	if s.activeKey != nil && kid == s.activeKID {
 		pub := &s.activeKey.PublicKey
 		s.mu.RUnlock()
 		return pub, true
@@ -211,6 +261,16 @@ func (s *ES256Signer) resolvePublicKey(kid string, now time.Time) (*ecdsa.Public
 		ttl = positiveKeyCacheTTL
 	}
 	s.mu.Lock()
+	if len(s.pubKeyCache) >= maxPubKeyCacheEntries {
+		for k, entry := range s.pubKeyCache {
+			if !now.Before(entry.expiresAt) {
+				delete(s.pubKeyCache, k)
+			}
+		}
+		if len(s.pubKeyCache) >= maxPubKeyCacheEntries {
+			s.pubKeyCache = make(map[string]cachedPubKey)
+		}
+	}
 	s.pubKeyCache[kid] = cachedPubKey{
 		key:       pub,
 		found:     found && pub != nil,

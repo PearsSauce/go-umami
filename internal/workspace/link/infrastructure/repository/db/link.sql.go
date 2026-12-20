@@ -153,6 +153,22 @@ func (q *Queries) IncrementLinkHitCount(ctx context.Context, id uuid.UUID) error
 	return err
 }
 
+const incrementLinkHitCountBy = `-- name: IncrementLinkHitCountBy :exec
+UPDATE workspace_links
+SET hit_count = hit_count + $2
+WHERE id = $1
+`
+
+type IncrementLinkHitCountByParams struct {
+	ID       uuid.UUID `json:"id"`
+	HitCount int64     `json:"hit_count"`
+}
+
+func (q *Queries) IncrementLinkHitCountBy(ctx context.Context, arg IncrementLinkHitCountByParams) error {
+	_, err := q.db.Exec(ctx, incrementLinkHitCountBy, arg.ID, arg.HitCount)
+	return err
+}
+
 const insertLinkHit = `-- name: InsertLinkHit :exec
 INSERT INTO workspace_link_hits (
     id, link_id, website_id, referrer_domain, user_agent, created_at
@@ -180,6 +196,32 @@ func (q *Queries) InsertLinkHit(ctx context.Context, arg InsertLinkHitParams) er
 		arg.CreatedAt,
 	)
 	return err
+}
+
+const listExistingLinkIDs = `-- name: ListExistingLinkIDs :many
+SELECT id
+FROM workspace_links
+WHERE id = ANY($1::uuid[])
+`
+
+func (q *Queries) ListExistingLinkIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, listExistingLinkIDs, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listLinkHits = `-- name: ListLinkHits :many

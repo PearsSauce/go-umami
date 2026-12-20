@@ -24,15 +24,13 @@ var Module = fx.Module("analytics.rollup",
 		},
 	),
 	fx.Invoke(func(lc fx.Lifecycle, runner *rollupworker.Runner) {
-		ctx, cancel := context.WithCancel(context.Background())
 		lc.Append(fx.Hook{
 			OnStart: func(context.Context) error {
-				go runner.Run(ctx)
+				runner.Start()
 				return nil
 			},
-			OnStop: func(context.Context) error {
-				cancel()
-				return nil
+			OnStop: func(ctx context.Context) error {
+				return runner.Stop(ctx)
 			},
 		})
 	}),

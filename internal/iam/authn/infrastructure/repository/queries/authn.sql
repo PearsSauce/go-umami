@@ -135,3 +135,28 @@ INSERT INTO iam_auth_audit (
 ) VALUES (
     $1, $2, $3, $4, $5, $6, $7, $8, $9
 );
+
+-- name: GetActiveSigningKey :one
+SELECT kid, public_key_pem, private_key_enc, status, created_at, retired_at
+FROM iam_signing_keys
+WHERE status = 'active'
+ORDER BY created_at DESC
+LIMIT 1;
+
+-- name: GetVerifiableSigningKeyByKID :one
+SELECT kid, public_key_pem, status
+FROM iam_signing_keys
+WHERE kid = $1
+  AND status IN ('active', 'verify_only');
+
+-- name: InsertSigningKey :exec
+INSERT INTO iam_signing_keys (
+    kid, public_key_pem, private_key_enc, status, created_at
+) VALUES (
+    $1, $2, $3, $4, $5
+);
+
+-- name: DemoteActiveSigningKeysToVerifyOnly :exec
+UPDATE iam_signing_keys
+SET status = 'verify_only'
+WHERE status = 'active';

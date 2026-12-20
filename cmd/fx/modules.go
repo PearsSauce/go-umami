@@ -24,6 +24,7 @@ import (
 	ingesttelemetry "umami-go/internal/ingest/telemetry"
 	ingestvitals "umami-go/internal/ingest/vitals"
 	platformhealth "umami-go/internal/platform/health"
+	healthdomain "umami-go/internal/platform/health/domain"
 	platformmcp "umami-go/internal/platform/mcp"
 	platformsettings "umami-go/internal/platform/settings"
 	platformwebembed "umami-go/internal/platform/webembed"
@@ -82,6 +83,7 @@ var AllModules = fx.Options(
 		NewMCPAnalyticsReaderAdapter,
 		NewSettingsStepUpVerifierAdapter,
 		NewRetentionPurgerAdapter,
+		NewHealthDatabasePingerAdapter,
 	),
 
 	// 1. iam 域：用户与团队表为被引用根，必须排在 authn、apikey 与 workspace 之前。
@@ -114,8 +116,9 @@ var AllModules = fx.Options(
 	platformmcp.Module,
 	platformwebembed.Module,
 
-	// 6. 启动期按 AllModules 顺序执行内嵌迁移并按需引导首任管理员，随后暴露 HTTP 服务。
+	// 6. 启动期按 AllModules 顺序执行内嵌迁移、装载持久化 ES256 签名密钥并按需引导首任管理员，随后暴露 HTTP 服务。
 	fx.Invoke(RunStartupMigrations),
+	fx.Invoke(BootstrapSigningKey),
 	fx.Invoke(BootstrapAdminAndDemo),
 	fx.Invoke(RegisterHTTPServerLifecycle),
 )
@@ -214,8 +217,37 @@ func NewReplicaTransactionManager(pools *dbPools) database.ReplicaTransactionMan
 	return database.NewPoolManager(pools.primary, pools.replica)
 }
 
+type healthDBPinger struct {
+	pools *dbPools
+}
+
+func (p *healthDBPinger) PingPrimary(ctx context.Context) error {
+	if p == nil || p.pools == nil || p.pools.primary == nil {
+		return fmt.Errorf("primary pool uninitialized")
+	}
+	return p.pools.primary.Ping(ctx)
+}
+
+func (p *healthDBPinger) PingReplica(ctx context.Context) (bool, error) {
+	if p == nil || p.pools == nil || p.pools.replica == nil {
+		return false, nil
+	}
+	return true, p.pools.replica.Ping(ctx)
+}
+
+// NewHealthDatabasePingerAdapter 将组合根数据库连接池绑定至 platform.health 只读探测窄口。
+func NewHealthDatabasePingerAdapter(pools *dbPools) healthdomain.DatabasePinger {
+	return &healthDBPinger{pools: pools}
+}
+
 // RegisterHTTPServerLifecycle 使用 Echo v5 标准 http.Server 启动与优雅停机，并显式设置连接超时防慢连接耗尽资源。
-func RegisterHTTPServerLifecycle(lc fx.Lifecycle, e *echo.Echo, env config.EnvConfig) {
+// 停机时先将健康探针置为 draining（503），再停止接客与排空在途 HTTP 请求，随后按 Fx LIFO 顺序排空后台协程与关闭连接池。
+func RegisterHTTPServerLifecycle(
+	lc fx.Lifecycle,
+	e *echo.Echo,
+	env config.EnvConfig,
+	drainCtrl healthdomain.DrainStateController,
+) {
 	readHeaderTimeout := env.HTTPReadHeaderTimeout
 	if readHeaderTimeout <= 0 {
 		readHeaderTimeout = 10 * time.Second
@@ -251,6 +283,9 @@ func RegisterHTTPServerLifecycle(lc fx.Lifecycle, e *echo.Echo, env config.EnvCo
 			return nil
 		},
 		OnStop: func(ctx context.Context) error {
+			if drainCtrl != nil {
+				drainCtrl.MarkDraining()
+			}
 			return srv.Shutdown(ctx)
 		},
 	})

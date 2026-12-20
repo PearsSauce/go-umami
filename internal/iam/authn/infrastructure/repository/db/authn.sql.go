@@ -183,6 +183,48 @@ func (q *Queries) DeleteExpiredOIDCTransactions(ctx context.Context, expiresAt t
 	return result.RowsAffected(), nil
 }
 
+const demoteActiveSigningKeysToVerifyOnly = `-- name: DemoteActiveSigningKeysToVerifyOnly :exec
+UPDATE iam_signing_keys
+SET status = 'verify_only'
+WHERE status = 'active'
+`
+
+func (q *Queries) DemoteActiveSigningKeysToVerifyOnly(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, demoteActiveSigningKeysToVerifyOnly)
+	return err
+}
+
+const getActiveSigningKey = `-- name: GetActiveSigningKey :one
+SELECT kid, public_key_pem, private_key_enc, status, created_at, retired_at
+FROM iam_signing_keys
+WHERE status = 'active'
+ORDER BY created_at DESC
+LIMIT 1
+`
+
+type GetActiveSigningKeyRow struct {
+	Kid           string             `json:"kid"`
+	PublicKeyPem  string             `json:"public_key_pem"`
+	PrivateKeyEnc string             `json:"private_key_enc"`
+	Status        string             `json:"status"`
+	CreatedAt     time.Time          `json:"created_at"`
+	RetiredAt     pgtype.Timestamptz `json:"retired_at"`
+}
+
+func (q *Queries) GetActiveSigningKey(ctx context.Context) (GetActiveSigningKeyRow, error) {
+	row := q.db.QueryRow(ctx, getActiveSigningKey)
+	var i GetActiveSigningKeyRow
+	err := row.Scan(
+		&i.Kid,
+		&i.PublicKeyPem,
+		&i.PrivateKeyEnc,
+		&i.Status,
+		&i.CreatedAt,
+		&i.RetiredAt,
+	)
+	return i, err
+}
+
 const getSessionForRefresh = `-- name: GetSessionForRefresh :one
 SELECT
     session_no, principal_id, client_id, refresh_hash, expires_at, revoked_at
@@ -218,6 +260,26 @@ func (q *Queries) GetSessionForRefresh(ctx context.Context, arg GetSessionForRef
 		&i.ExpiresAt,
 		&i.RevokedAt,
 	)
+	return i, err
+}
+
+const getVerifiableSigningKeyByKID = `-- name: GetVerifiableSigningKeyByKID :one
+SELECT kid, public_key_pem, status
+FROM iam_signing_keys
+WHERE kid = $1
+  AND status IN ('active', 'verify_only')
+`
+
+type GetVerifiableSigningKeyByKIDRow struct {
+	Kid          string `json:"kid"`
+	PublicKeyPem string `json:"public_key_pem"`
+	Status       string `json:"status"`
+}
+
+func (q *Queries) GetVerifiableSigningKeyByKID(ctx context.Context, kid string) (GetVerifiableSigningKeyByKIDRow, error) {
+	row := q.db.QueryRow(ctx, getVerifiableSigningKeyByKID, kid)
+	var i GetVerifiableSigningKeyByKIDRow
+	err := row.Scan(&i.Kid, &i.PublicKeyPem, &i.Status)
 	return i, err
 }
 
@@ -286,6 +348,33 @@ func (q *Queries) InsertOIDCTransaction(ctx context.Context, arg InsertOIDCTrans
 		arg.CodeVerifierEnc,
 		arg.ReturnTo,
 		arg.ExpiresAt,
+		arg.CreatedAt,
+	)
+	return err
+}
+
+const insertSigningKey = `-- name: InsertSigningKey :exec
+INSERT INTO iam_signing_keys (
+    kid, public_key_pem, private_key_enc, status, created_at
+) VALUES (
+    $1, $2, $3, $4, $5
+)
+`
+
+type InsertSigningKeyParams struct {
+	Kid           string    `json:"kid"`
+	PublicKeyPem  string    `json:"public_key_pem"`
+	PrivateKeyEnc string    `json:"private_key_enc"`
+	Status        string    `json:"status"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+func (q *Queries) InsertSigningKey(ctx context.Context, arg InsertSigningKeyParams) error {
+	_, err := q.db.Exec(ctx, insertSigningKey,
+		arg.Kid,
+		arg.PublicKeyPem,
+		arg.PrivateKeyEnc,
+		arg.Status,
 		arg.CreatedAt,
 	)
 	return err

@@ -91,3 +91,59 @@ func TestES256SignVerifyRotateAndNegativeCache(t *testing.T) {
 		t.Fatalf("expected negative cache expiry after 30s (2 resolver calls), got %d", resolveHits)
 	}
 }
+
+func TestDeferredES256SignerAndSigningKeyCipher(t *testing.T) {
+	now := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	signer := NewDeferredES256Signer(nil)
+	claims := authndomain.TokenClaims{
+		SessionNo:   "sess-deferred",
+		PrincipalID: uuid.New(),
+		ClientID:    "console",
+		Role:        "admin",
+		IssuedAt:    now.Unix(),
+		ExpiresAt:   now.Add(15 * time.Minute).Unix(),
+	}
+	if _, err := signer.SignAccessToken(claims); !errors.Is(err, authndomain.ErrSigningKeyNotReady) {
+		t.Fatalf("expected ErrSigningKeyNotReady before activation, got %v", err)
+	}
+
+	cipherA, err := NewSigningKeyCipher("master-key-alpha-2026")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cipherB, err := NewSigningKeyCipher("master-key-beta-wrong")
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain := []byte("sample-pkcs8-bytes-payload")
+	enc, err := cipherA.EncryptBytes(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dec, err := cipherA.DecryptBytes(enc)
+	if err != nil || string(dec) != string(plain) {
+		t.Fatalf("decrypt round-trip mismatch: got=%q err=%v", string(dec), err)
+	}
+	if _, err := cipherB.DecryptBytes(enc); err == nil {
+		t.Fatalf("expected decryption failure under wrong master key")
+	}
+
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := signer.ActivateKey("es256-live-1", priv); err != nil {
+		t.Fatal(err)
+	}
+	if signer.ActiveKID() != "es256-live-1" {
+		t.Fatalf("unexpected active kid: %q", signer.ActiveKID())
+	}
+	tok, err := signer.SignAccessToken(claims)
+	if err != nil {
+		t.Fatalf("sign after activate failed: %v", err)
+	}
+	got, err := signer.VerifyAccessToken(tok, now.Add(time.Minute))
+	if err != nil || got.KID != "es256-live-1" {
+		t.Fatalf("verify after activate failed: got=%+v err=%v", got, err)
+	}
+}
