@@ -29,6 +29,7 @@ var Module = fx.Module("iam.authn",
 		func(r *authnrepo.SessionRepo) authndomain.SigningKeyRepository { return r },
 		func(r *authnrepo.SessionRepo) authndomain.OIDCRepository { return r },
 		func(r *authnrepo.SessionRepo) authndomain.AuthAuditRepository { return r },
+		func(r *authnrepo.SessionRepo) authndomain.AuthnPurger { return r },
 		func(env config.EnvConfig) (*authncrypto.SigningKeyCipher, error) {
 			return authncrypto.NewSigningKeyCipher(env.FieldEncryptionKey)
 		},

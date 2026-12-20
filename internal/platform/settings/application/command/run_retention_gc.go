@@ -13,18 +13,24 @@ import (
 const (
 	retentionEventBatchSize   int32 = 5000
 	retentionRollupBatchSize  int32 = 10000
+	retentionAuxBatchSize     int32 = 5000
 	retentionMaxBatchesPerRun       = 20
 	retentionBackfillLimit    int32 = 500
+	retentionAdvisoryLockKey        = "umami.platform.retention_gc"
+	minAuthAuditRetentionDays       = 30
 )
 
 // RetentionGCService 承载四层冷热数据保留策略的 Dry-Run 预览与分批短事务清理编排（规范 §2.4 & §4.3）。
 // 业务编排收归 platform.settings 应用层，避免组合根 adapters.go 越权承载业务流程与事务控制。
 type RetentionGCService struct {
 	txMgr         database.TransactionManager
+	locker        database.AdvisoryLocker
 	events        settingsdomain.EventRetentionPort
 	tele          settingsdomain.TelemetryRetentionPort
 	vitals        settingsdomain.VitalsRetentionPort
 	rollups       settingsdomain.RollupRetentionPort
+	authn         settingsdomain.AuthnRetentionPort
+	linkHits      settingsdomain.LinkHitRetentionPort
 	backfillLimit int32
 }
 
@@ -35,7 +41,7 @@ func NewRetentionGCService(
 	vitals settingsdomain.VitalsRetentionPort,
 	rollups settingsdomain.RollupRetentionPort,
 ) *RetentionGCService {
-	return &RetentionGCService{
+	svc := &RetentionGCService{
 		txMgr:         txMgr,
 		events:        events,
 		tele:          tele,
@@ -43,6 +49,26 @@ func NewRetentionGCService(
 		rollups:       rollups,
 		backfillLimit: retentionBackfillLimit,
 	}
+	if locker, ok := txMgr.(database.AdvisoryLocker); ok {
+		svc.locker = locker
+	}
+	return svc
+}
+
+// WithLocker 显式绑定跨副本分布式 advisory lock，防止多副本或手动触发并发执行保留期 GC。
+func (s *RetentionGCService) WithLocker(locker database.AdvisoryLocker) *RetentionGCService {
+	s.locker = locker
+	return s
+}
+
+// WithAuxiliaryPurgers 挂载过期认证会话/审计与短链/像素明细留痕清理窄口，防止冷表长期只增不删。
+func (s *RetentionGCService) WithAuxiliaryPurgers(
+	authn settingsdomain.AuthnRetentionPort,
+	linkHits settingsdomain.LinkHitRetentionPort,
+) *RetentionGCService {
+	s.authn = authn
+	s.linkHits = linkHits
+	return s
 }
 
 // WithBackfillLimit 允许测试覆盖单轮回填上限，以验证回填未完成时的删除水位闸门。
@@ -192,10 +218,51 @@ func (s *RetentionGCService) PreviewRetentionPurge(ctx context.Context, policy s
 		return out, err
 	}
 
+	sessionCutoff, auditCutoff, _ := deriveAuxiliaryCutoffs(policy.Now, detailCutoff)
+	if s.authn != nil {
+		if err := database.RunReadTx(ctx, s.txMgr, func(txCtx context.Context) error {
+			sCnt, aCnt, qErr := s.authn.CountExpiredAuthRecords(txCtx, sessionCutoff, auditCutoff)
+			if qErr != nil {
+				return qErr
+			}
+			out.AuthSessionsToDelete = sCnt
+			out.AuthAuditsToDelete = aCnt
+			return nil
+		}); err != nil {
+			return out, err
+		}
+	}
+	if s.linkHits != nil {
+		if err := database.RunReadTx(ctx, s.txMgr, func(txCtx context.Context) error {
+			lCnt, qErr := s.linkHits.CountExpiredLinkHits(txCtx, detailCutoff)
+			if qErr != nil {
+				return qErr
+			}
+			out.LinkHitsToDelete = lCnt
+			return nil
+		}); err != nil {
+			return out, err
+		}
+	}
+
 	return out, nil
 }
 
 func (s *RetentionGCService) RunRetentionPurge(ctx context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCReport, error) {
+	if s.locker != nil {
+		release, acquired, lockErr := s.locker.TryAcquire(ctx, retentionAdvisoryLockKey)
+		if lockErr != nil {
+			return settingsdomain.RetentionGCReport{Cutoff: policy.DetailCutoff.UTC()}, lockErr
+		}
+		if !acquired {
+			return settingsdomain.RetentionGCReport{
+				Cutoff:      policy.DetailCutoff.UTC(),
+				LockSkipped: true,
+			}, nil
+		}
+		defer release()
+	}
+
 	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, err := s.resolveEffectiveCutoffs(ctx, policy)
 	if err != nil {
 		return settingsdomain.RetentionGCReport{Cutoff: policy.DetailCutoff.UTC()}, err
@@ -414,5 +481,64 @@ func (s *RetentionGCService) RunRetentionPurge(ctx context.Context, policy setti
 		return rep, err
 	}
 
+	// 8. 分批清理过期/已撤销会话、历史认证审计（至少保底 30 天安全溯源期）与过期 OIDC 临时表记录。
+	sessionCutoff, auditCutoff, oidcCutoff := deriveAuxiliaryCutoffs(policy.Now, detailCutoff)
+	if s.authn != nil {
+		for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
+			var sessDel, auditDel int64
+			if err := database.RunTx(ctx, s.txMgr, func(txCtx context.Context) error {
+				var dErr error
+				sessDel, auditDel, dErr = s.authn.PurgeExpiredAuthRecords(txCtx, sessionCutoff, auditCutoff, oidcCutoff, retentionAuxBatchSize)
+				return dErr
+			}); err != nil {
+				return rep, err
+			}
+			rep.AuthSessionsDeleted += sessDel
+			rep.AuthAuditsDeleted += auditDel
+			if sessDel < int64(retentionAuxBatchSize) && auditDel < int64(retentionAuxBatchSize) {
+				break
+			}
+			if batch == retentionMaxBatchesPerRun-1 {
+				rep.HasMore = true
+			}
+		}
+	}
+
+	// 9. 分批清理超期短链/像素明细留痕（保留 workspace_links.hit_count 累计总计数）。
+	if s.linkHits != nil {
+		for batch := 0; batch < retentionMaxBatchesPerRun; batch++ {
+			var n int64
+			if err := database.RunTx(ctx, s.txMgr, func(txCtx context.Context) error {
+				var dErr error
+				n, dErr = s.linkHits.PurgeExpiredLinkHitsBatch(txCtx, detailCutoff, retentionAuxBatchSize)
+				return dErr
+			}); err != nil {
+				return rep, err
+			}
+			rep.LinkHitsDeleted += n
+			if n < int64(retentionAuxBatchSize) {
+				break
+			}
+			if batch == retentionMaxBatchesPerRun-1 {
+				rep.HasMore = true
+			}
+		}
+	}
+
 	return rep, nil
+}
+
+func deriveAuxiliaryCutoffs(now, detailCutoff time.Time) (sessionCutoff, auditCutoff, oidcCutoff time.Time) {
+	nowUTC := now.UTC()
+	if nowUTC.IsZero() {
+		nowUTC = time.Now().UTC()
+	}
+	minAuditFloor := nowUTC.AddDate(0, 0, -minAuthAuditRetentionDays)
+	sessionCutoff = minAuditFloor
+	auditCutoff = detailCutoff.UTC()
+	if auditCutoff.After(minAuditFloor) {
+		auditCutoff = minAuditFloor
+	}
+	oidcCutoff = nowUTC.AddDate(0, 0, -1)
+	return sessionCutoff, auditCutoff, oidcCutoff
 }

@@ -373,9 +373,12 @@ func (r *RollupRepo) PurgeWebsiteRollups(ctx context.Context, websiteID uuid.UUI
 
 // PurgeExpiredDimHourlyBatch 按单批上限清理超期维度小时位图（短事务友好）。
 func (r *RollupRepo) PurgeExpiredDimHourlyBatch(ctx context.Context, dimCutoff time.Time, batchLimit int32) (int64, error) {
-	q, _, err := inTx(ctx)
+	q, tx, err := inTx(ctx)
 	if err != nil {
 		return 0, err
+	}
+	if _, dropErr := database.DropHypertableChunks(ctx, tx, "analytics_dim_uv_hourly", dimCutoff.UTC()); dropErr != nil {
+		return 0, fmt.Errorf("drop expired dim_uv_hourly chunks: %w", dropErr)
 	}
 	if batchLimit <= 0 {
 		batchLimit = 10000
@@ -390,11 +393,14 @@ func (r *RollupRepo) PurgeExpiredDimHourlyBatch(ctx context.Context, dimCutoff t
 	return n, nil
 }
 
-// PurgeExpiredVisitSummaryBatch 按单批上限清理超期访次摘要（短事务友好）。
+// PurgeExpiredVisitSummaryBatch 按单批上限清理超期访次摘要（短事务友好）；超表模式下优先整块回收过期分片。
 func (r *RollupRepo) PurgeExpiredVisitSummaryBatch(ctx context.Context, detailCutoff time.Time, batchLimit int32) (int64, error) {
-	q, _, err := inTx(ctx)
+	q, tx, err := inTx(ctx)
 	if err != nil {
 		return 0, err
+	}
+	if _, dropErr := database.DropHypertableChunks(ctx, tx, "analytics_visit_summary", detailCutoff.UTC()); dropErr != nil {
+		return 0, fmt.Errorf("drop expired visit_summary chunks: %w", dropErr)
 	}
 	if batchLimit <= 0 {
 		batchLimit = 10000
@@ -409,11 +415,14 @@ func (r *RollupRepo) PurgeExpiredVisitSummaryBatch(ctx context.Context, detailCu
 	return n, nil
 }
 
-// PurgeExpiredUTCHourly 清理早于 hourlyCutoff 的全站 UTC 小时位图。
+// PurgeExpiredUTCHourly 清理早于 hourlyCutoff 的全站 UTC 小时位图；超表模式下优先整块回收过期分片。
 func (r *RollupRepo) PurgeExpiredUTCHourly(ctx context.Context, hourlyCutoff time.Time) (int64, error) {
-	q, _, err := inTx(ctx)
+	q, tx, err := inTx(ctx)
 	if err != nil {
 		return 0, err
+	}
+	if _, dropErr := database.DropHypertableChunks(ctx, tx, "analytics_cagg_uv_hourly", hourlyCutoff.UTC()); dropErr != nil {
+		return 0, fmt.Errorf("drop expired cagg_uv_hourly chunks: %w", dropErr)
 	}
 	n, err := q.DeleteExpiredUTCHourly(ctx, hourlyCutoff.UTC())
 	if err != nil {

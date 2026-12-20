@@ -459,3 +459,56 @@ func (r *SessionRepo) DemoteActiveSigningKeysToVerifyOnly(ctx context.Context) e
 	}
 	return nil
 }
+
+// PurgeExpiredAuthRecords 在短事务内按上限分批清理过期或已撤销会话、历史认证审计与过期 OIDC 临时记录。
+func (r *SessionRepo) PurgeExpiredAuthRecords(
+	ctx context.Context,
+	sessionCutoff, auditCutoff, oidcCutoff time.Time,
+	batchLimit int32,
+) (int64, int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	if batchLimit <= 0 {
+		batchLimit = 5000
+	}
+	sessionsDeleted, err := q.DeleteExpiredSessionsBatch(ctx, db.DeleteExpiredSessionsBatchParams{
+		RevokedAt: pgtype.Timestamptz{Time: sessionCutoff.UTC(), Valid: true},
+		Limit:     batchLimit,
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("delete expired iam_sessions batch: %w", err)
+	}
+	auditsDeleted, err := q.DeleteExpiredAuthAuditsBatch(ctx, db.DeleteExpiredAuthAuditsBatchParams{
+		CreatedAt: auditCutoff.UTC(),
+		Limit:     batchLimit,
+	})
+	if err != nil {
+		return sessionsDeleted, 0, fmt.Errorf("delete expired iam_auth_audit batch: %w", err)
+	}
+	if _, err := q.DeleteExpiredOIDCTransactions(ctx, oidcCutoff.UTC()); err != nil {
+		return sessionsDeleted, auditsDeleted, fmt.Errorf("delete expired oidc transactions: %w", err)
+	}
+	if _, err := q.DeleteExpiredLogoutJTIs(ctx, oidcCutoff.UTC()); err != nil {
+		return sessionsDeleted, auditsDeleted, fmt.Errorf("delete expired logout jtis: %w", err)
+	}
+	return sessionsDeleted, auditsDeleted, nil
+}
+
+// CountExpiredAuthRecords 在只读事务内统计满足留存清理条件的会话与认证审计行数。
+func (r *SessionRepo) CountExpiredAuthRecords(ctx context.Context, sessionCutoff, auditCutoff time.Time) (int64, int64, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	sessCount, err := q.CountExpiredSessions(ctx, pgtype.Timestamptz{Time: sessionCutoff.UTC(), Valid: true})
+	if err != nil {
+		return 0, 0, fmt.Errorf("count expired iam_sessions: %w", err)
+	}
+	auditCount, err := q.CountExpiredAuthAudits(ctx, auditCutoff.UTC())
+	if err != nil {
+		return sessCount, 0, fmt.Errorf("count expired iam_auth_audit: %w", err)
+	}
+	return sessCount, auditCount, nil
+}

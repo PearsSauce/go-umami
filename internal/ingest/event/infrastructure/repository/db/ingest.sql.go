@@ -299,6 +299,39 @@ func (q *Queries) InsertBatchWatermark(ctx context.Context, arg InsertBatchWater
 	return batch_id, err
 }
 
+const insertSessionSeqBatchNoOp = `-- name: InsertSessionSeqBatchNoOp :exec
+INSERT INTO ingest_session_seq (
+    salt_period, website_id, session_id, session_seq, created_at
+)
+SELECT
+    $1::date,
+    $2::uuid,
+    UNNEST($3::uuid[]),
+    UNNEST($4::int4[]),
+    $5::timestamptz
+ON CONFLICT (salt_period, website_id, session_id) DO NOTHING
+`
+
+type InsertSessionSeqBatchNoOpParams struct {
+	Column1 time.Time   `json:"column_1"`
+	Column2 uuid.UUID   `json:"column_2"`
+	Column3 []uuid.UUID `json:"column_3"`
+	Column4 []int32     `json:"column_4"`
+	Column5 time.Time   `json:"column_5"`
+}
+
+// 以单次 UNNEST 批量幂等写入新会话映射，消除批刷事务内逐行 INSERT 的 N+1 往返开销（通则 §3.7、§3.8）。
+func (q *Queries) InsertSessionSeqBatchNoOp(ctx context.Context, arg InsertSessionSeqBatchNoOpParams) error {
+	_, err := q.db.Exec(ctx, insertSessionSeqBatchNoOp,
+		arg.Column1,
+		arg.Column2,
+		arg.Column3,
+		arg.Column4,
+		arg.Column5,
+	)
+	return err
+}
+
 const insertSessionSeqNoOp = `-- name: InsertSessionSeqNoOp :exec
 INSERT INTO ingest_session_seq (
     salt_period, website_id, session_id, session_seq, created_at

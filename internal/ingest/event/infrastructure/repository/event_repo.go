@@ -98,16 +98,18 @@ func (r *EventRepo) ResolveSessionSeqs(ctx context.Context, keys []eventdomain.S
 		}
 		startSeq := endSeq - int32(len(missing)) + 1
 
-		for i, sid := range missing {
-			if err := q.InsertSessionSeqNoOp(ctx, db.InsertSessionSeqNoOpParams{
-				SaltPeriod: gk.saltPeriod,
-				WebsiteID:  gk.websiteID,
-				SessionID:  sid,
-				SessionSeq: startSeq + int32(i),
-				CreatedAt:  now,
-			}); err != nil {
-				return nil, fmt.Errorf("insert session_seq noop: %w", err)
-			}
+		seqVals := make([]int32, len(missing))
+		for i := range missing {
+			seqVals[i] = startSeq + int32(i)
+		}
+		if err := q.InsertSessionSeqBatchNoOp(ctx, db.InsertSessionSeqBatchNoOpParams{
+			Column1: gk.saltPeriod,
+			Column2: gk.websiteID,
+			Column3: missing,
+			Column4: seqVals,
+			Column5: now,
+		}); err != nil {
+			return nil, fmt.Errorf("insert session_seq batch noop: %w", err)
 		}
 
 		resolved, err := q.LookupSessionSeqBatch(ctx, db.LookupSessionSeqBatchParams{
@@ -419,11 +421,15 @@ func (r *EventRepo) GetMinUnprocessedWatermarkCreatedAt(ctx context.Context) (*t
 	return &u, nil
 }
 
-// PurgeExpiredWebsiteEventsBatch 在单次短事务内按批次上限清理早于 cutoff 的过期原始事件。
+// PurgeExpiredWebsiteEventsBatch 在单次短事务内按批次上限清理早于 cutoff 的过期原始事件；
+// 启用 TimescaleDB 超表时先以 drop_chunks 整块回收完整过期分片，再对边界分片做限量行级删除。
 func (r *EventRepo) PurgeExpiredWebsiteEventsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error) {
-	q, _, err := inTx(ctx)
+	q, tx, err := inTx(ctx)
 	if err != nil {
 		return 0, err
+	}
+	if _, dropErr := database.DropHypertableChunks(ctx, tx, "ingest_website_events", cutoff.UTC()); dropErr != nil {
+		return 0, fmt.Errorf("drop expired website event chunks: %w", dropErr)
 	}
 	if batchLimit <= 0 {
 		batchLimit = 5000

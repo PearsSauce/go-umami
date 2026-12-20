@@ -87,6 +87,33 @@ func (q *Queries) ConsumeOIDCTransaction(ctx context.Context, arg ConsumeOIDCTra
 	return i, err
 }
 
+const countExpiredAuthAudits = `-- name: CountExpiredAuthAudits :one
+SELECT COUNT(*)::bigint
+FROM iam_auth_audit
+WHERE created_at < $1
+`
+
+func (q *Queries) CountExpiredAuthAudits(ctx context.Context, createdAt time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredAuthAudits, createdAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countExpiredSessions = `-- name: CountExpiredSessions :one
+SELECT COUNT(*)::bigint
+FROM iam_sessions
+WHERE (revoked_at IS NOT NULL AND revoked_at < $1)
+   OR expires_at < $1
+`
+
+func (q *Queries) CountExpiredSessions(ctx context.Context, revokedAt pgtype.Timestamptz) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredSessions, revokedAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createOIDCSession = `-- name: CreateOIDCSession :exec
 INSERT INTO iam_sessions (
     session_no, principal_id, client_id, refresh_hash, expires_at, last_used_at, created_at,
@@ -157,6 +184,30 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) er
 	return err
 }
 
+const deleteExpiredAuthAuditsBatch = `-- name: DeleteExpiredAuthAuditsBatch :execrows
+DELETE FROM iam_auth_audit AS target
+WHERE target.id IN (
+    SELECT src.id
+    FROM iam_auth_audit AS src
+    WHERE src.created_at < $1
+    ORDER BY src.created_at ASC
+    LIMIT $2
+)
+`
+
+type DeleteExpiredAuthAuditsBatchParams struct {
+	CreatedAt time.Time `json:"created_at"`
+	Limit     int32     `json:"limit"`
+}
+
+func (q *Queries) DeleteExpiredAuthAuditsBatch(ctx context.Context, arg DeleteExpiredAuthAuditsBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredAuthAuditsBatch, arg.CreatedAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredLogoutJTIs = `-- name: DeleteExpiredLogoutJTIs :execrows
 DELETE FROM iam_oidc_logout_jtis
 WHERE expires_at <= $1
@@ -177,6 +228,31 @@ WHERE expires_at <= $1
 
 func (q *Queries) DeleteExpiredOIDCTransactions(ctx context.Context, expiresAt time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredOIDCTransactions, expiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteExpiredSessionsBatch = `-- name: DeleteExpiredSessionsBatch :execrows
+DELETE FROM iam_sessions AS target
+WHERE target.session_no IN (
+    SELECT src.session_no
+    FROM iam_sessions AS src
+    WHERE (src.revoked_at IS NOT NULL AND src.revoked_at < $1)
+       OR src.expires_at < $1
+    ORDER BY src.expires_at ASC
+    LIMIT $2
+)
+`
+
+type DeleteExpiredSessionsBatchParams struct {
+	RevokedAt pgtype.Timestamptz `json:"revoked_at"`
+	Limit     int32              `json:"limit"`
+}
+
+func (q *Queries) DeleteExpiredSessionsBatch(ctx context.Context, arg DeleteExpiredSessionsBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredSessionsBatch, arg.RevokedAt, arg.Limit)
 	if err != nil {
 		return 0, err
 	}

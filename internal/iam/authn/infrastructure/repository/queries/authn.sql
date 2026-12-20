@@ -160,3 +160,35 @@ INSERT INTO iam_signing_keys (
 UPDATE iam_signing_keys
 SET status = 'verify_only'
 WHERE status = 'active';
+
+-- name: CountExpiredSessions :one
+SELECT COUNT(*)::bigint
+FROM iam_sessions
+WHERE (revoked_at IS NOT NULL AND revoked_at < $1)
+   OR expires_at < $1;
+
+-- name: DeleteExpiredSessionsBatch :execrows
+DELETE FROM iam_sessions AS target
+WHERE target.session_no IN (
+    SELECT src.session_no
+    FROM iam_sessions AS src
+    WHERE (src.revoked_at IS NOT NULL AND src.revoked_at < $1)
+       OR src.expires_at < $1
+    ORDER BY src.expires_at ASC
+    LIMIT $2
+);
+
+-- name: CountExpiredAuthAudits :one
+SELECT COUNT(*)::bigint
+FROM iam_auth_audit
+WHERE created_at < $1;
+
+-- name: DeleteExpiredAuthAuditsBatch :execrows
+DELETE FROM iam_auth_audit AS target
+WHERE target.id IN (
+    SELECT src.id
+    FROM iam_auth_audit AS src
+    WHERE src.created_at < $1
+    ORDER BY src.created_at ASC
+    LIMIT $2
+);

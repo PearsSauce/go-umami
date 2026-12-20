@@ -245,6 +245,30 @@ func (r *LinkRepo) ListLinkHits(ctx context.Context, websiteID, linkID uuid.UUID
 	return out, nil
 }
 
+// PurgeExpiredLinkHitsBatch 在短事务内按上限分批清理超期短链/像素明细留痕，不改动累计 hit_count。
+func (r *LinkRepo) PurgeExpiredLinkHitsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	if batchLimit <= 0 {
+		batchLimit = 5000
+	}
+	return db.New(tx).DeleteExpiredLinkHitsBatch(ctx, db.DeleteExpiredLinkHitsBatchParams{
+		CreatedAt: cutoff.UTC(),
+		Limit:     batchLimit,
+	})
+}
+
+// CountExpiredLinkHits 在只读事务内预估早于 cutoff 的待清理短链/像素留痕行数。
+func (r *LinkRepo) CountExpiredLinkHits(ctx context.Context, cutoff time.Time) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return db.New(tx).CountExpiredLinkHits(ctx, cutoff.UTC())
+}
+
 func toDomainLink(row db.WorkspaceLink) linkdomain.Link {
 	return linkdomain.Link{
 		ID:        row.ID,

@@ -60,3 +60,15 @@ type VitalsRetentionPort interface {
 	PurgeExpiredVitals(ctx context.Context, cutoff time.Time) (int64, error)
 	CountExpiredVitals(ctx context.Context, cutoff time.Time) (int64, error)
 }
+
+// AuthnRetentionPort 为 platform.settings 向 iam.authn 声明的过期会话、认证审计与 OIDC 临时记录清理窄口。
+type AuthnRetentionPort interface {
+	PurgeExpiredAuthRecords(ctx context.Context, sessionCutoff, auditCutoff, oidcCutoff time.Time, batchLimit int32) (sessionsDeleted, auditsDeleted int64, err error)
+	CountExpiredAuthRecords(ctx context.Context, sessionCutoff, auditCutoff time.Time) (sessionsCount, auditsCount int64, err error)
+}
+
+// LinkHitRetentionPort 为 platform.settings 向 workspace.link 声明的超期短链/像素明细留痕清理窄口。
+type LinkHitRetentionPort interface {
+	PurgeExpiredLinkHitsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error)
+	CountExpiredLinkHits(ctx context.Context, cutoff time.Time) (int64, error)
+}

@@ -86,3 +86,48 @@ func TestRetentionGCWorker_ReadsDynamicRetentionDays(t *testing.T) {
 		t.Fatalf("expected 2 purger calls, got %d", purger.calls)
 	}
 }
+
+type catchUpStubPurger struct {
+	calls   atomic.Int64
+	reports []settingsdomain.RetentionGCReport
+}
+
+func (p *catchUpStubPurger) RunRetentionPurge(_ context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCReport, error) {
+	idx := int(p.calls.Add(1)) - 1
+	if idx < len(p.reports) {
+		rep := p.reports[idx]
+		rep.Cutoff = policy.DetailCutoff
+		return rep, nil
+	}
+	return settingsdomain.RetentionGCReport{Cutoff: policy.DetailCutoff}, nil
+}
+
+func (p *catchUpStubPurger) PreviewRetentionPurge(_ context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCPreview, error) {
+	return settingsdomain.RetentionGCPreview{DetailCutoff: policy.DetailCutoff}, nil
+}
+
+func TestRetentionGCWorker_AdaptiveCatchUpWhenHasMore(t *testing.T) {
+	purger := &catchUpStubPurger{
+		reports: []settingsdomain.RetentionGCReport{
+			{EventsDeleted: 100000, HasMore: true},
+			{EventsDeleted: 100000, HasMore: true},
+			{EventsDeleted: 4200, HasMore: false},
+		},
+	}
+	w := NewRetentionGCWorker(nil, purger, 10*time.Millisecond, 10*time.Second).
+		WithCatchUpInterval(15 * time.Millisecond)
+
+	w.Start()
+	deadline := time.Now().Add(2 * time.Second)
+	for purger.calls.Load() < 3 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := w.Stop(stopCtx); err != nil {
+		t.Fatalf("worker stop failed: %v", err)
+	}
+	if got := purger.calls.Load(); got != 3 {
+		t.Fatalf("expected 3 rapid catch-up calls before falling back to 10s interval, got %d", got)
+	}
+}

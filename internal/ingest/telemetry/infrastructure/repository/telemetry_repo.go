@@ -110,7 +110,7 @@ func (r *TelemetryRepo) PurgeWebsiteTelemetry(ctx context.Context, websiteID uui
 	return evRows + issueRows, nil
 }
 
-// PurgeExpiredTelemetry 在事务内清理早于 cutoff 的错误事件及未再活跃的错误问题。
+// PurgeExpiredTelemetry 在事务内清理早于 cutoff 的错误事件及未再活跃的错误问题；超表模式下优先整块回收过期分片。
 func (r *TelemetryRepo) PurgeExpiredTelemetry(ctx context.Context, cutoff time.Time) (int64, error) {
 	tx, err := inTx(ctx)
 	if err != nil {
@@ -118,6 +118,9 @@ func (r *TelemetryRepo) PurgeExpiredTelemetry(ctx context.Context, cutoff time.T
 	}
 	q := db.New(tx)
 	utcCutoff := cutoff.UTC()
+	if _, dropErr := database.DropHypertableChunks(ctx, tx, "ingest_error_events", utcCutoff); dropErr != nil {
+		return 0, fmt.Errorf("drop expired error event chunks: %w", dropErr)
+	}
 	evRows, err := q.DeleteExpiredErrorEvents(ctx, utcCutoff)
 	if err != nil {
 		return 0, fmt.Errorf("delete expired error events: %w", err)

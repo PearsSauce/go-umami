@@ -64,3 +64,18 @@ FROM workspace_link_hits
 WHERE website_id = $1 AND link_id = $2
 ORDER BY created_at DESC
 LIMIT $3;
+
+-- name: CountExpiredLinkHits :one
+SELECT COUNT(*)::bigint
+FROM workspace_link_hits
+WHERE created_at < $1;
+
+-- name: DeleteExpiredLinkHitsBatch :execrows
+DELETE FROM workspace_link_hits AS target
+WHERE target.id IN (
+    SELECT src.id
+    FROM workspace_link_hits AS src
+    WHERE src.created_at < $1
+    ORDER BY src.created_at ASC
+    LIMIT $2
+);

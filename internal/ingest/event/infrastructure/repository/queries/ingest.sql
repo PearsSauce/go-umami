@@ -21,6 +21,19 @@ INSERT INTO ingest_session_seq (
 )
 ON CONFLICT (salt_period, website_id, session_id) DO NOTHING;
 
+-- name: InsertSessionSeqBatchNoOp :exec
+-- 以单次 UNNEST 批量幂等写入新会话映射，消除批刷事务内逐行 INSERT 的 N+1 往返开销（通则 §3.7、§3.8）。
+INSERT INTO ingest_session_seq (
+    salt_period, website_id, session_id, session_seq, created_at
+)
+SELECT
+    $1::date,
+    $2::uuid,
+    UNNEST($3::uuid[]),
+    UNNEST($4::int4[]),
+    $5::timestamptz
+ON CONFLICT (salt_period, website_id, session_id) DO NOTHING;
+
 -- name: InsertBatchWatermark :one
 INSERT INTO ingest_batch_watermark (
     website_id, event_count, min_created_at, max_created_at

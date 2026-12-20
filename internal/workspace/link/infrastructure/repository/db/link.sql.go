@@ -12,6 +12,19 @@ import (
 	"github.com/google/uuid"
 )
 
+const countExpiredLinkHits = `-- name: CountExpiredLinkHits :one
+SELECT COUNT(*)::bigint
+FROM workspace_link_hits
+WHERE created_at < $1
+`
+
+func (q *Queries) CountExpiredLinkHits(ctx context.Context, createdAt time.Time) (int64, error) {
+	row := q.db.QueryRow(ctx, countExpiredLinkHits, createdAt)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createLink = `-- name: CreateLink :one
 INSERT INTO workspace_links (
     id, website_id, kind, name, slug, target_url, enabled, hit_count, created_by, created_at, updated_at
@@ -62,6 +75,30 @@ func (q *Queries) CreateLink(ctx context.Context, arg CreateLinkParams) (Workspa
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const deleteExpiredLinkHitsBatch = `-- name: DeleteExpiredLinkHitsBatch :execrows
+DELETE FROM workspace_link_hits AS target
+WHERE target.id IN (
+    SELECT src.id
+    FROM workspace_link_hits AS src
+    WHERE src.created_at < $1
+    ORDER BY src.created_at ASC
+    LIMIT $2
+)
+`
+
+type DeleteExpiredLinkHitsBatchParams struct {
+	CreatedAt time.Time `json:"created_at"`
+	Limit     int32     `json:"limit"`
+}
+
+func (q *Queries) DeleteExpiredLinkHitsBatch(ctx context.Context, arg DeleteExpiredLinkHitsBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredLinkHitsBatch, arg.CreatedAt, arg.Limit)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const deleteLink = `-- name: DeleteLink :execrows

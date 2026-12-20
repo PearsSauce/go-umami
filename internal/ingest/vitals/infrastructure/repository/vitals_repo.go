@@ -62,13 +62,17 @@ func (r *VitalsRepo) PurgeWebsiteVitals(ctx context.Context, websiteID uuid.UUID
 	return rows, nil
 }
 
-// PurgeExpiredVitals 在事务内清理早于 cutoff 的 Core Web Vitals 样本。
+// PurgeExpiredVitals 在事务内清理早于 cutoff 的 Core Web Vitals 样本；超表模式下优先整块回收过期分片。
 func (r *VitalsRepo) PurgeExpiredVitals(ctx context.Context, cutoff time.Time) (int64, error) {
 	tx, err := inTx(ctx)
 	if err != nil {
 		return 0, err
 	}
-	rows, err := db.New(tx).DeleteExpiredWebVitals(ctx, cutoff.UTC())
+	utcCutoff := cutoff.UTC()
+	if _, dropErr := database.DropHypertableChunks(ctx, tx, "ingest_web_vitals", utcCutoff); dropErr != nil {
+		return 0, fmt.Errorf("drop expired web vitals chunks: %w", dropErr)
+	}
+	rows, err := db.New(tx).DeleteExpiredWebVitals(ctx, utcCutoff)
 	if err != nil {
 		return 0, fmt.Errorf("delete expired web vitals: %w", err)
 	}

@@ -45,6 +45,7 @@ var AllModules = fx.Options(
 		NewCacheStore,
 		NewTransactionManager,
 		NewReplicaTransactionManager,
+		NewAdvisoryLocker,
 		NewEcho,
 		// 跨座窄口适配器（cmd/fx/adapters.go）。
 		NewUserCredentialAdapter,
@@ -82,7 +83,7 @@ var AllModules = fx.Options(
 		NewWebembedSiteBrandReaderAdapter,
 		NewMCPAnalyticsReaderAdapter,
 		NewSettingsStepUpVerifierAdapter,
-		NewRetentionPurgerAdapter,
+		NewProductionRetentionPurgerAdapter,
 		NewHealthDatabasePingerAdapter,
 	),
 
@@ -214,6 +215,10 @@ func NewTransactionManager(pools *dbPools) database.TransactionManager {
 }
 
 func NewReplicaTransactionManager(pools *dbPools) database.ReplicaTransactionManager {
+	return database.NewPoolManager(pools.primary, pools.replica)
+}
+
+func NewAdvisoryLocker(pools *dbPools) database.AdvisoryLocker {
 	return database.NewPoolManager(pools.primary, pools.replica)
 }
 

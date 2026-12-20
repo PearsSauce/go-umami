@@ -22,3 +22,9 @@ type Repository interface {
 	CopyLinkHits(ctx context.Context, hits []LinkHit) (int64, error)
 	ListLinkHits(ctx context.Context, websiteID, linkID uuid.UUID, limit int32) ([]LinkHit, error)
 }
+
+// LinkHitPurger 定义保留期 GC 按批次清理过期短链与追踪像素明细留痕的事务内仓储契约（不影响累计 hit_count）。
+type LinkHitPurger interface {
+	PurgeExpiredLinkHitsBatch(ctx context.Context, cutoff time.Time, batchLimit int32) (int64, error)
+	CountExpiredLinkHits(ctx context.Context, cutoff time.Time) (int64, error)
+}

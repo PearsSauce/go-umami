@@ -261,3 +261,9 @@ type SigningKeyCipher interface {
 type SigningKeyActivator interface {
 	ActivateKeyPEM(kid string, pkcs8DER []byte) error
 }
+
+// AuthnPurger 定义保留期 GC 清理过期会话、认证审计与 OIDC 临时表记录的事务内仓储契约。
+type AuthnPurger interface {
+	PurgeExpiredAuthRecords(ctx context.Context, sessionCutoff, auditCutoff, oidcCutoff time.Time, batchLimit int32) (sessionsDeleted, auditsDeleted int64, err error)
+	CountExpiredAuthRecords(ctx context.Context, sessionCutoff, auditCutoff time.Time) (sessionsCount, auditsCount int64, err error)
+}

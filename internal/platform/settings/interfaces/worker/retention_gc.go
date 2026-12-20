@@ -11,17 +11,20 @@ import (
 )
 
 const (
-	defaultInitialDelay = 2 * time.Minute
-	defaultGCInterval   = 6 * time.Hour
+	defaultInitialDelay    = 2 * time.Minute
+	defaultGCInterval      = 6 * time.Hour
+	defaultCatchUpInterval = 5 * time.Minute
 )
 
 // RetentionGCWorker 周期性根据运行期配置 default_data_retention_days 清理过期事件、汇总、错误与性能样本。
-// 每次执行均通过 config.Source 实时读取保留天数，修改运行期配置后自动按新窗口生效（通则 §10.2）。
+// 每次执行均通过 config.Source 实时读取保留天数，修改运行期配置后自动按新窗口生效（通则 §10.2）；
+// 当单轮触达批次上限（HasMore=true）时自适应缩短为 5 分钟追平间隔，避免高流量实例清理滞后。
 type RetentionGCWorker struct {
-	source       config.Source[settingsdomain.RuntimeSettings]
-	purger       settingsdomain.RetentionPurger
-	initialDelay time.Duration
-	interval     time.Duration
+	source          config.Source[settingsdomain.RuntimeSettings]
+	purger          settingsdomain.RetentionPurger
+	initialDelay    time.Duration
+	interval        time.Duration
+	catchUpInterval time.Duration
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -40,12 +43,25 @@ func NewRetentionGCWorker(
 	if interval <= 0 {
 		interval = defaultGCInterval
 	}
-	return &RetentionGCWorker{
-		source:       source,
-		purger:       purger,
-		initialDelay: initialDelay,
-		interval:     interval,
+	catchUp := defaultCatchUpInterval
+	if catchUp > interval {
+		catchUp = interval
 	}
+	return &RetentionGCWorker{
+		source:          source,
+		purger:          purger,
+		initialDelay:    initialDelay,
+		interval:        interval,
+		catchUpInterval: catchUp,
+	}
+}
+
+// WithCatchUpInterval 覆盖 HasMore 追平间隔，供单测验证自适应调度行为。
+func (w *RetentionGCWorker) WithCatchUpInterval(d time.Duration) *RetentionGCWorker {
+	if d > 0 {
+		w.catchUpInterval = d
+	}
+	return w
 }
 
 // RunOnce 立即按当前运行期配置的分层保留策略执行一轮过期数据清理与日汇总折叠。
@@ -71,8 +87,13 @@ func (w *RetentionGCWorker) RunOnce(ctx context.Context, now time.Time) (setting
 		)
 		return report, err
 	}
+	if report.LockSkipped {
+		slog.Info("retention gc skipped: advisory lock held by another worker")
+		return report, nil
+	}
 	if report.EventsDeleted > 0 || report.RollupsDeleted > 0 || report.DailyRowsFolded > 0 ||
-		report.TelemetryRows > 0 || report.VitalsRows > 0 || report.SessionSeqDeleted > 0 {
+		report.TelemetryRows > 0 || report.VitalsRows > 0 || report.SessionSeqDeleted > 0 ||
+		report.AuthSessionsDeleted > 0 || report.AuthAuditsDeleted > 0 || report.LinkHitsDeleted > 0 {
 		slog.Info("retention gc completed",
 			"detail_days", policy.DetailRetentionDays,
 			"summary_days", policy.SummaryRetentionDays,
@@ -88,6 +109,9 @@ func (w *RetentionGCWorker) RunOnce(ctx context.Context, now time.Time) (setting
 			"daily_rows_folded", report.DailyRowsFolded,
 			"telemetry_deleted", report.TelemetryRows,
 			"vitals_deleted", report.VitalsRows,
+			"auth_sessions_deleted", report.AuthSessionsDeleted,
+			"auth_audits_deleted", report.AuthAuditsDeleted,
+			"link_hits_deleted", report.LinkHitsDeleted,
 			"has_more", report.HasMore,
 		)
 	}
@@ -132,26 +156,23 @@ func (w *RetentionGCWorker) Stop(ctx context.Context) error {
 	}
 }
 
-// Run 在 Fx 生命周期内后台周期运行，进程优雅停机时随 ctx 取消立即退出。
+// Run 在 Fx 生命周期内后台周期运行，进程优雅停机时随 ctx 取消立即退出；
+// 单轮报告 HasMore=true 且未被锁跳过时，自动以较短 catchUpInterval 连续追平过期积压。
 func (w *RetentionGCWorker) Run(ctx context.Context) {
-	delayTimer := time.NewTimer(w.initialDelay)
-	defer delayTimer.Stop()
+	timer := time.NewTimer(w.initialDelay)
+	defer timer.Stop()
 
-	select {
-	case <-ctx.Done():
-		return
-	case <-delayTimer.C:
-		_, _ = w.RunOnce(ctx, time.Now().UTC())
-	}
-
-	ticker := time.NewTicker(w.interval)
-	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
-			_, _ = w.RunOnce(ctx, time.Now().UTC())
+		case <-timer.C:
+			rep, err := w.RunOnce(ctx, time.Now().UTC())
+			nextWait := w.interval
+			if err == nil && rep.HasMore && !rep.LockSkipped && w.catchUpInterval > 0 {
+				nextWait = w.catchUpInterval
+			}
+			timer.Reset(nextWait)
 		}
 	}
 }

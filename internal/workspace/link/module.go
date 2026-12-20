@@ -21,6 +21,7 @@ var Module = fx.Module("workspace.link",
 	fx.Provide(
 		linkrepo.NewLinkRepo,
 		func(r *linkrepo.LinkRepo) linkdomain.Repository { return r },
+		func(r *linkrepo.LinkRepo) linkdomain.LinkHitPurger { return r },
 		linkcmd.NewFlushLinkHits,
 		func(flush *linkcmd.FlushLinkHits) *linkworker.HitSpool {
 			return linkworker.NewHitSpool(flush, 300*time.Millisecond)
