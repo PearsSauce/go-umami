@@ -151,7 +151,25 @@ For integration tests, set `TEST_TIMESCALE_DATABASE_URL` to a dedicated PostgreS
 
 ---
 
-Startup, explicit migrations and offline imports share a target database preflight. The `status` field is `ready`, `degraded` or `blocked`. Plain PostgreSQL and pending hypertable conversions allow degraded operation. Read-only targets, inconsistent migration history, incompatible structures and automatic retention that bypasses application watermarks block writes. Startup applies safe pending migrations. Imports with `--apply-schema=false` require the target to be current.
+Startup, explicit migrations and offline imports share a target database preflight. The `status` field is `ready`, `degraded` or `blocked`. Plain PostgreSQL and pending hypertable conversions allow degraded operation. Read-only targets, inconsistent migration history, incompatible structures and automatic retention that bypasses application watermarks block writes. Startup applies safe pending migrations. Imports with `--apply-schema=false` require the target to be current. Migration 007 starts measuring existing backfill wait times at upgrade.
+
+### Runtime monitoring and report coverage
+
+Admins can open Settings → Runtime status to view the four queues, pool usage, replica lag, rollups, backfills, cleanup and compression failures. Samples update every 15 seconds. Queue counters start when the process starts. Alert changes are logged. The public drain probe stays separate.
+
+`GET /v1/platform/health/admin/runtime` requires an interactive admin session. To scrape each instance with Prometheus, set a dedicated `METRICS_BEARER_TOKEN`, use HTTPS and load the [alert rules](deploy/prometheus/umami.rules.yml) through `rule_files`. Route notifications by `severity` in Alertmanager.
+
+```yaml
+scrape_configs:
+  - job_name: umami
+    scheme: https
+    metrics_path: /v1/platform/health/admin/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/umami_metrics
+    static_configs:
+      - targets: ["analytics.example.com"]
+```
 
 Retention, funnels, attribution, goals and journeys return `coverage`. A `history_gap` suppresses incomplete results and CSV export. When only `lookback_coverage` has a gap, attribution keeps verified conversions and exposes `source_status` to distinguish unknown, direct and known channels in CSV and MCP results.
 
@@ -245,6 +263,7 @@ Full copy-ready reference: [.env.optional.example](./.env.optional.example). All
 | `INGEST_WAL_SYNC_ON_APPEND` | `false` | Sync each main event batch to disk before acknowledging it. This reduces exposure to power loss at the cost of request latency. The default uses buffered writes. |
 | `SPOOL_DIR` | Empty | Vitals, telemetry and link hits default to memory. Set a private, persistent directory per instance (e.g. `/data/spool`) to journal unacknowledged records in separate local files. Synchronous disk commits add latency. Allow for peak disk usage. |
 | `VITALS_SPOOL_CAPACITY`, `TELEMETRY_SPOOL_CAPACITY`, `LINK_HITS_SPOOL_CAPACITY` | `4096` each | Per-queue limits of 1–65536 records. Shrinking preserves existing backlog. Full link queues count drops while redirects continue. |
+| `METRICS_BEARER_TOKEN` | Empty | Dedicated random Prometheus token. Scraping is disabled below 32 bytes. |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | Enable read-only `/api/websites/*` Umami ecosystem compatibility endpoints |
 | `MCP_ENABLED` | `true` | Enable read-only stateless Streamable HTTP MCP endpoint (`POST /mcp`) for AI Agents |
 | `MCP_RATE_LIMIT_PER_MIN` | `60` | Per-API-Key rate limit on `/mcp` (`10`..`600` requests/min) |

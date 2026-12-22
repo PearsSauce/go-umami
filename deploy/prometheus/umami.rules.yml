@@ -1,0 +1,15 @@
+groups:
+  - name: umami-runtime
+    rules:
+      - alert: UmamiRuntimeAlert
+        expr: umami_runtime_alert == 1
+        annotations:
+          summary: 'Umami {{ $labels.instance }} · {{ $labels.source }} · {{ $labels.code }}'
+          description: 'Open Settings → Runtime status for the queue or database signal.'
+      - alert: UmamiRuntimeUnavailable
+        expr: (up{job="umami"} == 0) or (time() - umami_runtime_sample_timestamp_seconds{job="umami"} > 60)
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: 'Umami {{ $labels.instance }} · no fresh runtime sample'

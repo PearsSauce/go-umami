@@ -1,0 +1,1 @@
+import{_ as e,g as t,h as n}from"./elements-BoiLgJY-.js";import{ha as r,va as i}from"./index-AXpGUJuT.js";var a=i(r(),1);function o(){!t.current&&n();let[r]=(0,a.useState)(e.current);return r}export{o as t};

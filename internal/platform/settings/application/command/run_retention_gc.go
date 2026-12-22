@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,16 +25,17 @@ const (
 // RetentionGCService 承载四层冷热数据保留策略的 Dry-Run 预览与分批短事务清理编排（规范 §2.4 & §4.3）。
 // 业务编排收归 platform.settings 应用层，避免组合根 adapters.go 越权承载业务流程与事务控制。
 type RetentionGCService struct {
-	txMgr         database.TransactionManager
-	locker        database.AdvisoryLocker
-	events        settingsdomain.EventRetentionPort
-	tele          settingsdomain.TelemetryRetentionPort
-	vitals        settingsdomain.VitalsRetentionPort
-	rollups       settingsdomain.RollupRetentionPort
-	authn         settingsdomain.AuthnRetentionPort
-	linkHits      settingsdomain.LinkHitRetentionPort
-	security      settingsdomain.SecurityRetentionPort
-	backfillLimit int32
+	consecutiveFailures atomic.Uint64
+	txMgr               database.TransactionManager
+	locker              database.AdvisoryLocker
+	events              settingsdomain.EventRetentionPort
+	tele                settingsdomain.TelemetryRetentionPort
+	vitals              settingsdomain.VitalsRetentionPort
+	rollups             settingsdomain.RollupRetentionPort
+	authn               settingsdomain.AuthnRetentionPort
+	linkHits            settingsdomain.LinkHitRetentionPort
+	security            settingsdomain.SecurityRetentionPort
+	backfillLimit       int32
 }
 
 func NewRetentionGCService(
@@ -281,7 +283,19 @@ func (s *RetentionGCService) PreviewRetentionPurge(ctx context.Context, policy s
 	return out, nil
 }
 
+func (s *RetentionGCService) ConsecutiveFailures() uint64 { return s.consecutiveFailures.Load() }
+
 func (s *RetentionGCService) RunRetentionPurge(ctx context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCReport, error) {
+	report, err := s.runRetentionPurge(ctx, policy)
+	if err != nil {
+		s.consecutiveFailures.Add(1)
+	} else if !report.LockSkipped {
+		s.consecutiveFailures.Store(0)
+	}
+	return report, err
+}
+
+func (s *RetentionGCService) runRetentionPurge(ctx context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCReport, error) {
 	if s.locker != nil {
 		release, acquired, lockErr := s.locker.TryAcquire(ctx, retentionAdvisoryLockKey)
 		if lockErr != nil {

@@ -384,3 +384,19 @@ sql:
               import: "time"
               type: "Time"
               pointer: true
+
+  - engine: "postgresql"
+    schema:
+      - "internal/iam/user/infrastructure/repository/migrations"
+      - "internal/iam/team/infrastructure/repository/migrations"
+      - "internal/workspace/website/infrastructure/repository/migrations"
+      - "internal/ingest/event/infrastructure/repository/migrations"
+      - "internal/analytics/rollup/infrastructure/repository/migrations"
+      - "internal/platform/health/infrastructure/repository/catalog.sql"
+    queries: "internal/platform/health/infrastructure/repository/queries"
+    gen:
+      go:
+        package: "db"
+        out: "internal/platform/health/infrastructure/repository/db"
+        sql_package: "pgx/v5"
+        omit_unused_structs: true

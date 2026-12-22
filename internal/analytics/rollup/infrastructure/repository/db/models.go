@@ -25,6 +25,7 @@ type AnalyticsDailyBackfill struct {
 	NextAt     time.Time `json:"next_at"`
 	Pending    bool      `json:"pending"`
 	HistoryGap bool      `json:"history_gap"`
+	QueuedAt   time.Time `json:"queued_at"`
 }
 
 type AnalyticsDimHourlyOverflow struct {

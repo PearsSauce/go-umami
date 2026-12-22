@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	eventcmd "umami-go/internal/ingest/event/application/command"
@@ -21,9 +22,10 @@ type Flusher struct {
 	batchSize int
 	interval  time.Duration
 
-	mu     sync.Mutex
-	cancel context.CancelFunc
-	doneCh chan struct{}
+	successes, failures atomic.Uint64
+	mu                  sync.Mutex
+	cancel              context.CancelFunc
+	doneCh              chan struct{}
 }
 
 func NewFlusher(buffer eventdomain.EventBuffer, flushUC *eventcmd.FlushEvents, batchSize int, interval time.Duration) *Flusher {
@@ -44,19 +46,26 @@ func NewFlusher(buffer eventdomain.EventBuffer, flushUC *eventcmd.FlushEvents, b
 // FlushOnce 执行单次批刷，供周期循环、优雅停机排空与集成测试直接调用。
 func (f *Flusher) FlushOnce(ctx context.Context) (int64, error) {
 	batch, ack, err := f.buffer.DequeueBatch(f.batchSize)
-	if err != nil || len(batch) == 0 {
+	if err != nil {
+		f.failures.Add(1)
+		return 0, err
+	}
+	if len(batch) == 0 {
 		return 0, err
 	}
 	n, err := f.flushUC.Handle(ctx, batch)
 	if err != nil {
+		f.failures.Add(1)
 		if r, ok := f.buffer.(releaser); ok {
 			r.ReleaseInFlight()
 		}
 		return 0, err
 	}
 	if err := ack(); err != nil {
+		f.failures.Add(1)
 		return n, err
 	}
+	f.successes.Add(1)
 	return n, nil
 }
 
@@ -139,4 +148,8 @@ func (f *Flusher) Run(ctx context.Context) {
 	drainCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_ = f.drainPending(drainCtx)
+}
+
+func (f *Flusher) FlushCounts() (successes, failures uint64) {
+	return f.successes.Load(), f.failures.Load()
 }

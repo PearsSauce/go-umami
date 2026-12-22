@@ -23,10 +23,11 @@ import (
 var Module = fx.Module("ingest.event",
 	fx.Provide(
 		eventrepo.NewEventRepo,
+		func(w *eventwal.RingWAL) eventdomain.EventBuffer { return w },
 		func(r *eventrepo.EventRepo) eventdomain.EventRepository { return r },
 		func(r *eventrepo.EventRepo) eventdomain.WatermarkReader { return r },
 		func(r *eventrepo.EventRepo) eventdomain.EventPurger { return r },
-		func(lc fx.Lifecycle, env config.EnvConfig) (eventdomain.EventBuffer, error) {
+		func(lc fx.Lifecycle, env config.EnvConfig) (*eventwal.RingWAL, error) {
 			w, err := eventwal.OpenWithOptions(env.IngestWALPath, eventwal.DefaultMaxBytes,
 				eventwal.Options{SyncOnAppend: env.IngestWALSyncOnAppend})
 			if err != nil {

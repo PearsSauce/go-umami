@@ -73,3 +73,40 @@ export function runPlatformRetention(token: string, stepUpTicket?: string): Prom
   );
 }
 
+
+export interface RuntimeHealth {
+  sampled_at: string;
+  database_status: "ready" | "degraded" | "blocked" | "unknown";
+  timescale_version?: string;
+  replica_configured: boolean;
+  replica_lag_seconds: number | null;
+  gc_consecutive_failures: number;
+  alerts: { code: string; source: string; level: "critical" | "warning" }[];
+  pools: { name: string; acquired: number; capacity: number }[];
+  backlog: {
+    pending_batches: number;
+    rollup_seconds: number;
+    pending_backfills: number;
+    backfill_seconds: number;
+    failed_compression_jobs: number;
+  } | null;
+  queues: {
+    name: string;
+    persistent: boolean;
+    pending: number;
+    oldest_seconds: number;
+    capacity?: number;
+    used_bytes?: number;
+    capacity_bytes?: number;
+    flush_failures: number;
+    flush_successes: number;
+    failure_ratio_5m: number;
+    rejected: number;
+    dropped: number;
+    stopped: boolean;
+  }[];
+}
+
+export function getRuntimeHealth(token: string, signal: AbortSignal) {
+  return requestJson<RuntimeHealth>("/v1/platform/health/admin/runtime", { signal }, token);
+}

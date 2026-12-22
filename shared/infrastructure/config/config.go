@@ -41,6 +41,7 @@ type EnvConfig struct {
 	RedisKeyPrefix          string
 	IngestWALPath           string
 	IngestWALSyncOnAppend   bool
+	MetricsBearerToken      string
 	SpoolDir                string
 	VitalsSpoolCapacity     int
 	TelemetrySpoolCapacity  int
@@ -290,6 +291,7 @@ func LoadEnv() EnvConfig {
 		RedisKeyPrefix:          redisKeyPrefix,
 		IngestWALPath:           walPath,
 		IngestWALSyncOnAppend:   walSync,
+		MetricsBearerToken:      strings.TrimSpace(os.Getenv("METRICS_BEARER_TOKEN")),
 		SpoolDir:                strings.TrimSpace(os.Getenv("SPOOL_DIR")),
 		VitalsSpoolCapacity:     int(parseEnvInt32("VITALS_SPOOL_CAPACITY", 4096, 1, 65536)),
 		TelemetrySpoolCapacity:  int(parseEnvInt32("TELEMETRY_SPOOL_CAPACITY", 4096, 1, 65536)),

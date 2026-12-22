@@ -6,6 +6,40 @@ info:
     控制台端点遵循 /v1/<域>/<座>/{admin|me}/... 面分离与 200 业务本体响应约定；
     公开采集端点（/api/send、/api/batch 等）归属公开协议面。
 paths:
+  /v1/platform/health/admin/runtime:
+    get:
+      operationId: getRuntimeHealth
+      summary: 查看当前实例采集队列、数据库和历史回填状态（管理员会话）
+      responses:
+        "200":
+          description: 最近一次采样结果，数据库查询不可用时 backlog 为 null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sampled_at, queues, pools, backlog, database_status, alerts]
+                properties:
+                  sampled_at: { type: string, format: date-time }
+                  database_status: { type: string, enum: [ready, degraded, blocked, unknown] }
+                  queues: { type: array, items: { type: object } }
+                  pools: { type: array, items: { type: object } }
+                  backlog: { type: [object, "null"] }
+                  alerts: { type: array, items: { type: object } }
+        "401": { description: 需要登录 }
+        "403": { description: 需要管理员会话 }
+        "503": { description: 等待首次采样 }
+  /v1/platform/health/admin/metrics:
+    get:
+      operationId: getRuntimeMetrics
+      summary: 使用独立的 Bearer 令牌抓取 Prometheus 指标
+      responses:
+        "200":
+          description: Prometheus 文本格式
+          content:
+            text/plain:
+              schema: { type: string }
+        "401": { description: 指标访问未启用或令牌无效 }
+        "503": { description: 等待首次采样 }
   /v1/health/drain:
     get:
       operationId: getHealthDrain

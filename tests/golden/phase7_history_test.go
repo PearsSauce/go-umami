@@ -264,10 +264,10 @@ func TestPhase7UpgradeBackfillPG18(t *testing.T) {
 	// 仅在隔离 schema 恢复旧版缺少日行的状态，重跑新增迁移以验证存量登记。
 	if _, err := f.pool.Exec(ctx, `DELETE FROM analytics_site_tz_uv_daily;
  DROP TABLE analytics_daily_backfill;
- DELETE FROM schema_migrations WHERE version='analytics.rollup/006_daily_backfill.sql'`); err != nil {
+ DELETE FROM schema_migrations WHERE version IN ('analytics.rollup/006_daily_backfill.sql','analytics.rollup/007_backfill_queued_at.sql')`); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := database.RunEmbeddedMigrations(ctx, f.pool, fxapp.OrderedSeatMigrations()); err != nil || n != 1 {
+	if n, err := database.RunEmbeddedMigrations(ctx, f.pool, fxapp.OrderedSeatMigrations()); err != nil || n != 2 {
 		t.Fatalf("upgrade: %d %v", n, err)
 	}
 	fxapp.WithRetentionBackfillLimit(f.purge, 1)

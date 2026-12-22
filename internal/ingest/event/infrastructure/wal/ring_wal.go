@@ -11,6 +11,8 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	eventdomain "umami-go/internal/ingest/event/domain"
 )
@@ -51,6 +53,7 @@ type walEntry struct {
 // RingWAL 实现本地磁盘持久化缓冲，隔离 HTTP 采集入口与数据库写入（规范 §4.3）。
 // 只有整批写完才发布到队列。压缩前重启可能重放已落库事件，必须保留事件 ID 供写库去重。
 type RingWAL struct {
+	rejected   atomic.Uint64
 	mu         sync.Mutex
 	file       walFile
 	lock       *os.File
@@ -192,7 +195,12 @@ func (w *RingWAL) rollbackAppend(cause error) error {
 }
 
 // Append 将一批规范化事件追加到 WAL 文件与内存消费队列；超出 maxBytes 时拒绝写入。
-func (w *RingWAL) Append(events ...eventdomain.NormalizedEvent) error {
+func (w *RingWAL) Append(events ...eventdomain.NormalizedEvent) (err error) {
+	defer func() {
+		if err != nil {
+			w.rejected.Add(uint64(len(events)))
+		}
+	}()
 	if len(events) == 0 {
 		return nil
 	}
@@ -452,4 +460,17 @@ func (w *RingWAL) Close() error {
 		<-compacting
 	}
 	return errors.Join(file.Close(), lock.Close())
+}
+
+// Stats 只读取已提交到队列的状态。旧帧没有接收时间，按事件时间估算等待时长。
+func (w *RingWAL) Stats() (pending int, used, capacity int64, oldest time.Time, rejected uint64, stopped bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.queue) > 0 {
+		oldest = w.queue[0].event.ReceivedAt
+		if oldest.IsZero() {
+			oldest = w.queue[0].event.CreatedAt
+		}
+	}
+	return len(w.queue), w.usedBytes, w.maxBytes, oldest, w.rejected.Load(), w.file == nil || w.writeErr != nil
 }

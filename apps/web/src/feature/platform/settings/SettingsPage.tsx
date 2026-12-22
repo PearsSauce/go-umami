@@ -1,9 +1,11 @@
 import { Tabs } from "@heroui/react";
-import { type ReactNode, useState } from "react";
+import { lazy, type ReactNode, Suspense, useState } from "react";
 
 import type { PublicSiteSettings, StepUpTicketResponse, SystemRole } from "../../../shared/apiClient";
 import { FORM_READING_MAX_WIDTH_CLASS } from "../../../shared/layoutWidth";
 import { PlatformSettingsPanel } from "./PlatformSettingsPanel";
+
+const RuntimePanel = lazy(() => import("../health/RuntimePanel").then((m) => ({ default: m.RuntimePanel })));
 
 export interface SettingsPageProps {
   token: string;
@@ -48,6 +50,9 @@ export function SettingsPage({
                 <Tabs.Indicator />
               </Tabs.Tab>
             )}
+            {userRole === "admin" && (
+              <Tabs.Tab id="runtime">运行状态<Tabs.Indicator /></Tabs.Tab>
+            )}
           </Tabs.List>
         </Tabs.ListContainer>
 
@@ -69,6 +74,11 @@ export function SettingsPage({
               latestStepUp={latestStepUp}
               onSiteSettingsSaved={onSiteSettingsSaved}
             />
+          </Tabs.Panel>
+        )}
+        {userRole === "admin" && (
+          <Tabs.Panel id="runtime" className="pt-5">
+            <Suspense fallback={null}><RuntimePanel token={token} /></Suspense>
           </Tabs.Panel>
         )}
       </Tabs>

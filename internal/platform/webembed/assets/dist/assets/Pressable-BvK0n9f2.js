@@ -1,0 +1,1 @@
+import{Gr as e,Ir as t,ha as n,na as r,pa as i,ta as a,va as o}from"./index-AXpGUJuT.js";var s=o(n(),1),c=s.forwardRef(({children:n,...o},c)=>{c=a(c);let{pressProps:l}=t({...o,ref:c}),{focusableProps:u}=e(o,c),d=s.Children.only(n);(0,s.useEffect)(()=>{},[c,o.isDisabled]);let f=d.props.ref;return s.cloneElement(d,{...r(l,u,d.props),ref:i(f,c)})});export{c as t};

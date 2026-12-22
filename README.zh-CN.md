@@ -151,7 +151,25 @@ BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
 
 ---
 
-服务启动、显式迁移与离线导入共用目标库预检。输出中的 `status` 分为 `ready`、`degraded` 和 `blocked`。普通 PostgreSQL 或后装扩展尚未补迁时可降级运行。只读目标、迁移历史损坏、不可兼容的结构和绕过业务水位的自动清理策略会阻止写入。启动时会自动应用安全的待执行迁移，离线导入使用 `--apply-schema=false` 时要求迁移已经完成。
+服务启动、显式迁移与离线导入共用目标库预检。输出中的 `status` 分为 `ready`、`degraded` 和 `blocked`。普通 PostgreSQL 或后装扩展尚未补迁时可降级运行。只读目标、迁移历史损坏、不可兼容的结构和绕过业务水位的自动清理策略会阻止写入。启动时会自动应用安全的待执行迁移，离线导入使用 `--apply-schema=false` 时要求迁移已经完成。历史回填等待时间由新增迁移 007 记录，存量任务从升级时开始计时。
+
+### 运行状态与数据覆盖
+
+管理员在“设置 → 运行状态”查看四路队列、数据库连接占用、复制延迟、汇总与回填积压、清理及压缩任务告警。每 15 秒采样，队列计数从进程启动开始。主事件容量按字节统计，其他队列按记录数统计。运行状态与恢复写入结构化日志，公开的 `/v1/health/drain` 仅用于连通性和摘流探测。
+
+`GET /v1/platform/health/admin/runtime` 仅接受管理员会话。Prometheus 使用独立的 `METRICS_BEARER_TOKEN` 抓取 `/v1/platform/health/admin/metrics`，通过 HTTPS 传输。每个实例分别抓取。可将 [告警规则](deploy/prometheus/umami.rules.yml) 加入 Prometheus 的 `rule_files`，由现有 Alertmanager 根据 `severity` 分发通知。
+
+```yaml
+scrape_configs:
+  - job_name: umami
+    scheme: https
+    metrics_path: /v1/platform/health/admin/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/umami_metrics
+    static_configs:
+      - targets: ["analytics.example.com"]
+```
 
 留存、漏斗、归因、转化目标和路径流向会返回 `coverage`。出现 `history_gap` 时，控制台提示历史缺口并禁用当前报表导出。仅归因回溯期缺失时，已确认的转化总数仍可使用。此时 `lookback_coverage` 为 `history_gap`，CSV 和 MCP 按 `source_status` 区分已知来源、直接访问和来源未知。
 
@@ -245,6 +263,7 @@ Umami Go 内置基于官方 Go MCP SDK 的无状态 **Streamable HTTP MCP** 入�
 | `INGEST_WAL_SYNC_ON_APPEND` | `false` | 启用后，主事件每批写入均在返回成功前执行一次磁盘同步。可降低掉电风险，代价是增加请求延迟。默认使用系统缓冲写入。 |
 | `SPOOL_DIR` | 空 | Vitals、前端错误及短链队列默认使用内存。设置独占的持久目录（容器可用 `/data/spool`）后，每路以本地事务同步写入独立文件。重启时重试未确认记录。请限制目录权限，预留峰值磁盘空间，同步写入会增加延迟。 |
 | `VITALS_SPOOL_CAPACITY`、`TELEMETRY_SPOOL_CAPACITY`、`LINK_HITS_SPOOL_CAPACITY` | 各 `4096` | 各队列容量为 1～65536 条。缩容会保留旧积压，满载时短链仍跳转并累计丢弃数。 |
+| `METRICS_BEARER_TOKEN` | 空 | Prometheus 专用随机令牌，至少 32 字节。未配置或不足时拒绝抓取。 |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | 是否开启只读 `/api/websites/*` Umami 生态兼容接口 |
 | `MCP_ENABLED` | `true` | 是否开启面向 AI Agent 的只读无状态 MCP 入口（`POST /mcp`） |
 | `MCP_RATE_LIMIT_PER_MIN` | `60` | `/mcp` 端点单 API Key 每分钟请求限流上限（`10`..`600`） |
