@@ -11,7 +11,7 @@ import (
 	"umami-go/shared/infrastructure/database"
 )
 
-// FlushTelemetry 将泳道 3 内存队列中的错误批次按 (website_id, fingerprint) 合并后在单事务内原子入库（规范 §4.3）。
+// FlushTelemetry 将泳道 3 队列中的错误批次按 (website_id, fingerprint) 合并后在单事务内原子入库（规范 §4.3）。
 type FlushTelemetry struct {
 	tx    database.TransactionManager
 	repo  teledomain.Repository

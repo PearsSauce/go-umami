@@ -2,7 +2,6 @@ package telemetry
 
 import (
 	"context"
-	"time"
 
 	"go.uber.org/fx"
 
@@ -26,8 +25,8 @@ var Module = fx.Module("ingest.telemetry",
 			return teleratelimit.NewRedisErrorLimiter(cacheStore, 20, 60)
 		},
 		telecmd.NewFlushTelemetry,
-		func(flush *telecmd.FlushTelemetry) *teleworker.Spool {
-			return teleworker.NewSpool(flush, 400*time.Millisecond)
+		func(flush *telecmd.FlushTelemetry, env config.EnvConfig) (*teleworker.Spool, error) {
+			return teleworker.OpenSpool(flush, 0, env.SpoolDir, env.TelemetrySpoolCapacity)
 		},
 		func(sites teledomain.WebsiteLookup, limiter teledomain.ErrorRateLimiter, spool *teleworker.Spool, env config.EnvConfig) *telehttp.Handler {
 			return telehttp.NewHandler(sites, limiter, spool).WithSalt(env.IngestSalt)

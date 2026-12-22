@@ -71,3 +71,22 @@ func TestTrustedProxyConfigLoading(t *testing.T) {
 			disabled.TrustedProxyDisabled, disabled.TrustedProxyCIDRs)
 	}
 }
+
+func TestSpoolStorageSettings(t *testing.T) {
+	t.Setenv("SPOOL_DIR", "")
+	t.Setenv("VITALS_SPOOL_CAPACITY", "0")
+	t.Setenv("TELEMETRY_SPOOL_CAPACITY", "65537")
+	t.Setenv("LINK_HITS_SPOOL_CAPACITY", "invalid")
+	got := LoadEnv()
+	if got.SpoolDir != "" || got.VitalsSpoolCapacity != 4096 || got.TelemetrySpoolCapacity != 4096 || got.LinkHitsSpoolCapacity != 4096 {
+		t.Fatal("spool defaults changed")
+	}
+	t.Setenv("SPOOL_DIR", " /data/spools ")
+	t.Setenv("VITALS_SPOOL_CAPACITY", "1")
+	t.Setenv("TELEMETRY_SPOOL_CAPACITY", "4098")
+	t.Setenv("LINK_HITS_SPOOL_CAPACITY", "65536")
+	got = LoadEnv()
+	if got.SpoolDir != "/data/spools" || got.VitalsSpoolCapacity != 1 || got.TelemetrySpoolCapacity != 4098 || got.LinkHitsSpoolCapacity != 65536 {
+		t.Fatal("spool configuration lost")
+	}
+}

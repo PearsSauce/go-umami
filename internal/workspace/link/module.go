@@ -2,7 +2,6 @@ package link
 
 import (
 	"context"
-	"time"
 
 	"go.uber.org/fx"
 
@@ -13,6 +12,7 @@ import (
 	linkhttp "umami-go/internal/workspace/link/interfaces/http"
 	linkworker "umami-go/internal/workspace/link/interfaces/worker"
 	"umami-go/shared/infrastructure/cache"
+	"umami-go/shared/infrastructure/config"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -23,8 +23,8 @@ var Module = fx.Module("workspace.link",
 		func(r *linkrepo.LinkRepo) linkdomain.Repository { return r },
 		func(r *linkrepo.LinkRepo) linkdomain.LinkHitPurger { return r },
 		linkcmd.NewFlushLinkHits,
-		func(flush *linkcmd.FlushLinkHits) *linkworker.HitSpool {
-			return linkworker.NewHitSpool(flush, 300*time.Millisecond)
+		func(flush *linkcmd.FlushLinkHits, env config.EnvConfig) (*linkworker.HitSpool, error) {
+			return linkworker.OpenHitSpool(flush, 0, env.SpoolDir, env.LinkHitsSpoolCapacity)
 		},
 		func(s *linkworker.HitSpool) linkdomain.HitRecorder { return s },
 		func(

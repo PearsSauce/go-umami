@@ -41,6 +41,10 @@ type EnvConfig struct {
 	RedisKeyPrefix          string
 	IngestWALPath           string
 	IngestWALSyncOnAppend   bool
+	SpoolDir                string
+	VitalsSpoolCapacity     int
+	TelemetrySpoolCapacity  int
+	LinkHitsSpoolCapacity   int
 	IngestSalt              string
 	FieldEncryptionKey      string
 	CORSAllowedOrigins      []string
@@ -286,6 +290,10 @@ func LoadEnv() EnvConfig {
 		RedisKeyPrefix:          redisKeyPrefix,
 		IngestWALPath:           walPath,
 		IngestWALSyncOnAppend:   walSync,
+		SpoolDir:                strings.TrimSpace(os.Getenv("SPOOL_DIR")),
+		VitalsSpoolCapacity:     int(parseEnvInt32("VITALS_SPOOL_CAPACITY", 4096, 1, 65536)),
+		TelemetrySpoolCapacity:  int(parseEnvInt32("TELEMETRY_SPOOL_CAPACITY", 4096, 1, 65536)),
+		LinkHitsSpoolCapacity:   int(parseEnvInt32("LINK_HITS_SPOOL_CAPACITY", 4096, 1, 65536)),
 		IngestSalt:              ingestSalt,
 		FieldEncryptionKey:      fieldKey,
 		CORSAllowedOrigins:      origins,

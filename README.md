@@ -241,6 +241,8 @@ Full copy-ready reference: [.env.optional.example](./.env.optional.example). All
 | `LISTEN_ADDR` | `:8080` | HTTP listen address for direct binary execution (`:8080` inside container) |
 | `INGEST_WAL_PATH` | `./data/lane1.wal` | Main event WAL path (`/data/lane1.wal` in the container). Use a separate persistent volume or path per instance. Keep the adjacent `.lock` file in place while running. |
 | `INGEST_WAL_SYNC_ON_APPEND` | `false` | Sync each main event batch to disk before acknowledging it. This reduces exposure to power loss at the cost of request latency. The default uses buffered writes. |
+| `SPOOL_DIR` | Empty | Vitals, telemetry and link hits default to memory. Set a private, persistent directory per instance (e.g. `/data/spool`) to journal unacknowledged records in separate local files. Synchronous disk commits add latency. Allow for peak disk usage. |
+| `VITALS_SPOOL_CAPACITY`, `TELEMETRY_SPOOL_CAPACITY`, `LINK_HITS_SPOOL_CAPACITY` | `4096` each | Per-queue limits of 1–65536 records. Shrinking preserves existing backlog. Full link queues count drops while redirects continue. |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | Enable read-only `/api/websites/*` Umami ecosystem compatibility endpoints |
 | `MCP_ENABLED` | `true` | Enable read-only stateless Streamable HTTP MCP endpoint (`POST /mcp`) for AI Agents |
 | `MCP_RATE_LIMIT_PER_MIN` | `60` | Per-API-Key rate limit on `/mcp` (`10`..`600` requests/min) |

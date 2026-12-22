@@ -2,7 +2,6 @@ package vitals
 
 import (
 	"context"
-	"time"
 
 	"go.uber.org/fx"
 
@@ -26,8 +25,8 @@ var Module = fx.Module("ingest.vitals",
 			return vitalsratelimit.NewVitalsLimiter(cacheStore, 50, 150)
 		},
 		vitalscmd.NewFlushVitals,
-		func(flush *vitalscmd.FlushVitals) *vitalsworker.Spool {
-			return vitalsworker.NewSpool(flush, 400*time.Millisecond)
+		func(flush *vitalscmd.FlushVitals, env config.EnvConfig) (*vitalsworker.Spool, error) {
+			return vitalsworker.OpenSpool(flush, 0, env.SpoolDir, env.VitalsSpoolCapacity)
 		},
 		func(
 			sites vitalsdomain.WebsiteLookup,

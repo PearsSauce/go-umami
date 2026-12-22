@@ -213,7 +213,7 @@ func (c *ManageLinks) HandleDeleteLink(ctx context.Context, actorID, websiteID, 
 }
 
 // HandleHitAndResolve 解析启用状态的短链/像素并记录命中留痕。
-// 生产装配挂载 HitRecorder 后热路径零写事务：优先命中短缓存或只读事务解析，命中事件非阻塞入队异步批刷；
+// 生产装配挂载 HitRecorder 后热路径零写事务：优先命中短缓存或只读事务解析，命中事件入队后异步批刷，队列拒绝不阻断跳转；
 // 未挂载 HitRecorder 时回落单事务同步记录，兼容直接构造用例的确定性测试。
 func (c *ManageLinks) HandleHitAndResolve(
 	ctx context.Context,
@@ -242,7 +242,7 @@ func (c *ManageLinks) HandleHitAndResolve(
 			CreatedAt:      time.Now().UTC(),
 		}
 		if !c.hitRecorder.Enqueue(hit) {
-			slog.Warn("link hit spool full, dropping hit telemetry without disrupting redirect",
+			slog.Warn("link hit spool rejected telemetry, redirect unaffected",
 				"link_id", found.ID,
 				"kind", found.Kind,
 			)

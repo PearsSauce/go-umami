@@ -11,6 +11,7 @@ require (
 	github.com/labstack/echo/v5 v5.5.0
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/redis/go-redis/v9 v9.24.1
+	go.etcd.io/bbolt v1.5.1
 	go.uber.org/fx v1.24.0
 	golang.org/x/crypto v0.61.0
 )
