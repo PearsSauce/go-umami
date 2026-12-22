@@ -50,7 +50,8 @@ func TestPhase7SpoolReplayPG18(t *testing.T) {
 	defer cleanup()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	defer cancel()
-	owner, site := seedP0UserAndSite(t, ctx, manager, userrepo.NewUserRepo(), websiterepo.NewWebsiteRepo(), "replay", "replay.example.com", "UTC")
+	wRepo := websiterepo.NewWebsiteRepo()
+	owner, site := seedP0UserAndSite(t, ctx, manager, userrepo.NewUserRepo(), wRepo, "replay", "replay.example.com", "UTC")
 	linkID := uuid.New()
 	if _, err := pool.Exec(ctx, `INSERT INTO workspace_links (id, website_id, kind, name, slug, created_by, created_at, updated_at)
         VALUES ($1,$2,'pixel','p','replay',$3,NOW(),NOW())`, linkID, site, owner); err != nil {
@@ -138,7 +139,7 @@ func TestPhase7SpoolReplayPG18(t *testing.T) {
 			for _, i := range indices {
 				batch = append(batch, vitals[i])
 			}
-			return vitalscmd.NewFlushVitals(m, vitalsrepo.NewVitalsRepo()).Handle(ctx, batch)
+			return vitalscmd.NewFlushVitals(m, vitalsrepo.NewVitalsRepo(), wRepo).Handle(ctx, batch)
 		}, snapshot(`SELECT count(*), count(DISTINCT id), string_agg(xmin::text, ',' ORDER BY id)
 			FROM ingest_web_vitals WHERE website_id=$1`), nil)
 	})
@@ -148,7 +149,7 @@ func TestPhase7SpoolReplayPG18(t *testing.T) {
 			for _, i := range indices {
 				batch = append(batch, events[i])
 			}
-			return telecmd.NewFlushTelemetry(m, telerepo.NewTelemetryRepo()).Handle(ctx, batch)
+			return telecmd.NewFlushTelemetry(m, telerepo.NewTelemetryRepo(), wRepo).Handle(ctx, batch)
 		}, snapshot(`SELECT (SELECT count(*) FROM ingest_error_events WHERE website_id=$1),
 			sum(occurrences)::bigint, string_agg(xmin::text, ',' ORDER BY id)
 			FROM ingest_error_issues WHERE website_id=$1`), func() {
@@ -179,8 +180,9 @@ func TestPhase7TelemetryBatchRollbackPG18(t *testing.T) {
 	pool, manager, cleanup := openP0TestSchema(t, "p7_bad_sample")
 	defer cleanup()
 	ctx := t.Context()
-	_, site := seedP0UserAndSite(t, ctx, manager, userrepo.NewUserRepo(), websiterepo.NewWebsiteRepo(), "rollback", "rollback.example.com", "UTC")
-	queue := teleworker.NewSpool(telecmd.NewFlushTelemetry(manager, telerepo.NewTelemetryRepo()), time.Hour)
+	wRepo := websiterepo.NewWebsiteRepo()
+	_, site := seedP0UserAndSite(t, ctx, manager, userrepo.NewUserRepo(), wRepo, "rollback", "rollback.example.com", "UTC")
+	queue := teleworker.NewSpool(telecmd.NewFlushTelemetry(manager, telerepo.NewTelemetryRepo(), wRepo), time.Hour)
 	for i := range 3 {
 		rec := teledomain.ErrorRecord{
 			ID: uuid.New(), WebsiteID: site, SessionID: uuid.New(), OccurredAt: time.Now().UTC(),

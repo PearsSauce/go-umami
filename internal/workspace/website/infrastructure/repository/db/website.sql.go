@@ -236,6 +236,45 @@ func (q *Queries) GetWebsiteByShareID(ctx context.Context, shareID pgtype.Text) 
 	return i, err
 }
 
+const getWebsiteForUpdate = `-- name: GetWebsiteForUpdate :one
+SELECT
+    id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
+FROM workspace_websites
+WHERE id = $1 AND deleted_at IS NULL
+FOR UPDATE
+`
+
+type GetWebsiteForUpdateRow struct {
+	ID             uuid.UUID          `json:"id"`
+	UserID         uuid.UUID          `json:"user_id"`
+	TeamID         pgtype.UUID        `json:"team_id"`
+	Name           string             `json:"name"`
+	Domain         string             `json:"domain"`
+	ShareID        pgtype.Text        `json:"share_id"`
+	ReportTimezone string             `json:"report_timezone"`
+	ResetAt        pgtype.Timestamptz `json:"reset_at"`
+	CreatedAt      time.Time          `json:"created_at"`
+	UpdatedAt      time.Time          `json:"updated_at"`
+}
+
+func (q *Queries) GetWebsiteForUpdate(ctx context.Context, id uuid.UUID) (GetWebsiteForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getWebsiteForUpdate, id)
+	var i GetWebsiteForUpdateRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.TeamID,
+		&i.Name,
+		&i.Domain,
+		&i.ShareID,
+		&i.ReportTimezone,
+		&i.ResetAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getWebsiteLifecycleByID = `-- name: GetWebsiteLifecycleByID :one
 SELECT
     id, report_timezone, reset_at, deleted_at
@@ -386,45 +425,6 @@ func (q *Queries) ListVisibleWebsites(ctx context.Context, arg ListVisibleWebsit
 	return items, nil
 }
 
-const listWebsiteLifecyclesByIDs = `-- name: ListWebsiteLifecyclesByIDs :many
-SELECT
-    id, report_timezone, reset_at, deleted_at
-FROM workspace_websites
-WHERE id = ANY($1::uuid[])
-`
-
-type ListWebsiteLifecyclesByIDsRow struct {
-	ID             uuid.UUID          `json:"id"`
-	ReportTimezone string             `json:"report_timezone"`
-	ResetAt        pgtype.Timestamptz `json:"reset_at"`
-	DeletedAt      pgtype.Timestamptz `json:"deleted_at"`
-}
-
-func (q *Queries) ListWebsiteLifecyclesByIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]ListWebsiteLifecyclesByIDsRow, error) {
-	rows, err := q.db.Query(ctx, listWebsiteLifecyclesByIDs, dollar_1)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []ListWebsiteLifecyclesByIDsRow{}
-	for rows.Next() {
-		var i ListWebsiteLifecyclesByIDsRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.ReportTimezone,
-			&i.ResetAt,
-			&i.DeletedAt,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 const listWebsitesByTeam = `-- name: ListWebsitesByTeam :many
 SELECT
     id, user_id, team_id, name, domain, share_id, report_timezone, reset_at, created_at, updated_at
@@ -526,6 +526,39 @@ func (q *Queries) ListWebsitesByUser(ctx context.Context, arg ListWebsitesByUser
 			&i.CreatedAt,
 			&i.UpdatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockActiveWebsiteResets = `-- name: LockActiveWebsiteResets :many
+SELECT id, reset_at
+FROM workspace_websites
+WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL
+ORDER BY id
+FOR SHARE
+`
+
+type LockActiveWebsiteResetsRow struct {
+	ID      uuid.UUID          `json:"id"`
+	ResetAt pgtype.Timestamptz `json:"reset_at"`
+}
+
+func (q *Queries) LockActiveWebsiteResets(ctx context.Context, dollar_1 []uuid.UUID) ([]LockActiveWebsiteResetsRow, error) {
+	rows, err := q.db.Query(ctx, lockActiveWebsiteResets, dollar_1)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockActiveWebsiteResetsRow{}
+	for rows.Next() {
+		var i LockActiveWebsiteResetsRow
+		if err := rows.Scan(&i.ID, &i.ResetAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

@@ -111,10 +111,9 @@ func (uc *DeleteWebsite) WithCacheInvalidator(inv websitedomain.WebsiteCacheInva
 }
 
 func (uc *DeleteWebsite) Handle(ctx context.Context, in DeleteWebsiteInput) error {
-	now := time.Now().UTC()
 	var prevShareID string
 	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-		cur, err := uc.repo.FindByID(txCtx, in.WebsiteID)
+		cur, err := uc.repo.FindByIDForUpdate(txCtx, in.WebsiteID)
 		if err != nil {
 			return err
 		}
@@ -122,7 +121,7 @@ func (uc *DeleteWebsite) Handle(ctx context.Context, in DeleteWebsiteInput) erro
 			return err
 		}
 		prevShareID = cur.ShareID
-		return uc.repo.SoftDelete(txCtx, in.WebsiteID, now)
+		return uc.repo.SoftDelete(txCtx, in.WebsiteID, time.Now().UTC())
 	}); err != nil {
 		return fmt.Errorf("delete website: %w", err)
 	}
@@ -168,11 +167,10 @@ func (uc *ResetWebsite) WithCacheInvalidator(inv websitedomain.WebsiteCacheInval
 }
 
 func (uc *ResetWebsite) Handle(ctx context.Context, in ResetWebsiteInput) (websitedomain.Website, error) {
-	now := time.Now().UTC()
 	var updated websitedomain.Website
 
 	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
-		cur, err := uc.repo.FindByID(txCtx, in.WebsiteID)
+		cur, err := uc.repo.FindByIDForUpdate(txCtx, in.WebsiteID)
 		if err != nil {
 			return err
 		}
@@ -184,7 +182,8 @@ func (uc *ResetWebsite) Handle(ctx context.Context, in ResetWebsiteInput) (websi
 				return purgeErr
 			}
 		}
-		updated, err = uc.repo.ResetTimestamp(txCtx, in.WebsiteID, now)
+		// 水位在取得站点锁并清理后采样，避免排队等待的重置请求用旧时间覆盖新水位。
+		updated, err = uc.repo.ResetTimestamp(txCtx, in.WebsiteID, time.Now().UTC())
 		return err
 	}); err != nil {
 		return websitedomain.Website{}, fmt.Errorf("reset website: %w", err)

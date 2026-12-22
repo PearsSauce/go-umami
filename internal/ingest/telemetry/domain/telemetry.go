@@ -40,9 +40,9 @@ var (
 	reHexAddr     = regexp.MustCompile(`(?i)\b0x[0-9a-f]+\b`)
 	reQueryHash   = regexp.MustCompile(`[?#][^\s)\]:]+`)
 	reBuildHashJS = regexp.MustCompile(`([.-])[0-9a-fA-F]{6,32}(\.(?:m?js|cjs|css))`)
-	reLineCol      = regexp.MustCompile(`:\d+:\d+`)
-	reLongDigits   = regexp.MustCompile(`\b\d{4,}\b`)
-	reMultiSpaces  = regexp.MustCompile(`\s+`)
+	reLineCol     = regexp.MustCompile(`:\d+:\d+`)
+	reLongDigits  = regexp.MustCompile(`\b\d{4,}\b`)
+	reMultiSpaces = regexp.MustCompile(`\s+`)
 )
 
 // ErrorInput 表示公开采集口收到的单条客户端异常原始载荷。
@@ -81,6 +81,7 @@ type ErrorRecord struct {
 	Device          string
 	Metadata        []byte
 	OccurredAt      time.Time
+	ReceivedAt      time.Time
 }
 
 // ErrorIssue 表示按 (website_id, fingerprint) 聚类的错误问题聚合根。
@@ -220,6 +221,7 @@ func BuildErrorRecord(in ErrorInput, now time.Time) (ErrorRecord, error) {
 		Device:          truncateString(strings.TrimSpace(in.Device), 32),
 		Metadata:        meta,
 		OccurredAt:      occurredAt,
+		ReceivedAt:      now.UTC(),
 	}, nil
 }
 

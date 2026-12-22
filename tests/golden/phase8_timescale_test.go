@@ -171,8 +171,9 @@ func seedCompressedBatches(t *testing.T, f *historyFixture, day time.Time) {
 		MetricName: "LCP", Rating: "good", MetricValue: 200}}
 	errs := []teledomain.ErrorRecord{{ID: uuid.New(), WebsiteID: f.site, SessionID: s1, OccurredAt: old,
 		Fingerprint: "test", Name: "Error", Message: "sample", Metadata: []byte("{}")}}
-	v := vitalscmd.NewFlushVitals(f.tx, vitalsrepo.NewVitalsRepo())
-	e := telecmd.NewFlushTelemetry(f.tx, telerepo.NewTelemetryRepo())
+	wRepo := websiterepo.NewWebsiteRepo()
+	v := vitalscmd.NewFlushVitals(f.tx, vitalsrepo.NewVitalsRepo(), wRepo)
+	e := telecmd.NewFlushTelemetry(f.tx, telerepo.NewTelemetryRepo(), wRepo)
 	flush := func(multiplier int) {
 		t.Helper()
 		if n, err := f.flush.Handle(ctx, events); err != nil || n != int64(multiplier*len(events)) {

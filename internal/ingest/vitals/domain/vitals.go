@@ -54,6 +54,7 @@ type VitalRecord struct {
 	Device         string
 	Browser        string
 	CreatedAt      time.Time
+	ReceivedAt     time.Time
 }
 
 // ClassifyRating 按 Web Vitals 官方标准在服务端独立判定评级（good / needs-improvement / poor），
@@ -170,6 +171,7 @@ func BuildVitalRecord(in VitalInput, now time.Time) (VitalRecord, error) {
 		Device:         device,
 		Browser:        browser,
 		CreatedAt:      createdAt,
+		ReceivedAt:     now.UTC(),
 	}, nil
 }
 

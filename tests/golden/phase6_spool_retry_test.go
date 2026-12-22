@@ -37,8 +37,8 @@ func (db *offlineSpoolDB) Begin(ctx context.Context) (database.Transaction, erro
 
 func TestSpoolsRetainBatchDuringOutage(t *testing.T) {
 	db := &offlineSpoolDB{err: errors.New("database offline")}
-	v := vitalsworker.NewSpool(vitalscmd.NewFlushVitals(db, nil), time.Hour)
-	e := teleworker.NewSpool(telecmd.NewFlushTelemetry(db, nil), time.Hour)
+	v := vitalsworker.NewSpool(vitalscmd.NewFlushVitals(db, nil, nil), time.Hour)
+	e := teleworker.NewSpool(telecmd.NewFlushTelemetry(db, nil, nil), time.Hour)
 	l := linkworker.NewHitSpool(linkcmd.NewFlushLinkHits(db, nil), time.Hour)
 	for range 10 {
 		if !v.Enqueue(vitalsdomain.VitalRecord{ID: uuid.New()}) ||
@@ -67,9 +67,10 @@ func TestSpoolIsolatesInvalidRecordAfterRecoveryPG18(t *testing.T) {
 	pool, manager, cleanup := openP0TestSchema(t, "spool_recovery")
 	defer cleanup()
 	ctx := t.Context()
-	_, site := seedP0UserAndSite(t, ctx, manager, userrepo.NewUserRepo(), websiterepo.NewWebsiteRepo(), "spool", "spool.example.com", "UTC")
+	wRepo := websiterepo.NewWebsiteRepo()
+	_, site := seedP0UserAndSite(t, ctx, manager, userrepo.NewUserRepo(), wRepo, "spool", "spool.example.com", "UTC")
 	db := &offlineSpoolDB{TransactionManager: manager, err: errors.New("offline")}
-	q := vitalsworker.NewSpool(vitalscmd.NewFlushVitals(db, vitalsrepo.NewVitalsRepo()), time.Hour)
+	q := vitalsworker.NewSpool(vitalscmd.NewFlushVitals(db, vitalsrepo.NewVitalsRepo(), wRepo), time.Hour)
 	records := make([]vitalsdomain.VitalRecord, 11)
 	for i := range records {
 		records[i] = vitalsdomain.VitalRecord{

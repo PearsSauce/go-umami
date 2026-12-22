@@ -68,6 +68,8 @@ var AllModules = fx.Options(
 		NewAuthMiddleware,
 		NewCachedWebsiteLookupAdapter,
 		NewWebsiteLifecycleAdapter,
+		NewVitalsWebsiteLifecycleAdapter,
+		NewTelemetryWebsiteLifecycleAdapter,
 		NewEventRateLimitAdapter,
 		NewTelemetryWebsiteLookupAdapter,
 		NewVitalsWebsiteLookupAdapter,

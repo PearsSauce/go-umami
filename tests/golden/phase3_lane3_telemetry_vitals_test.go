@@ -111,10 +111,10 @@ func TestPhase3Lane3TelemetryAndVitalsEndToEndPG18(t *testing.T) {
 
 	// 配置可确定触发的站点令牌桶（burst=3, rate=1/s）验证泳道 3 内存限流防错误风暴。
 	limiter := teledomain.NewTokenBucketLimiter(0.01, 3)
-	teleSpool := teleworker.NewSpool(telecmd.NewFlushTelemetry(txMgr, teleRepo), time.Minute)
+	teleSpool := teleworker.NewSpool(telecmd.NewFlushTelemetry(txMgr, teleRepo, wRepo), time.Minute)
 	telehttp.NewHandler(fxapp.NewTelemetryWebsiteLookupAdapter(siteLookup), limiter, teleSpool).RegisterRoutes(e)
 
-	vitSpool := vitalsworker.NewSpool(vitalscmd.NewFlushVitals(txMgr, vitRepo), time.Minute)
+	vitSpool := vitalsworker.NewSpool(vitalscmd.NewFlushVitals(txMgr, vitRepo, wRepo), time.Minute)
 	vitalshttp.NewHandler(fxapp.NewVitalsWebsiteLookupAdapter(siteLookup), vitSpool).RegisterRoutes(e)
 
 	expAccess := fxapp.NewExperienceWebsiteAccessAdapter(wRepo, tRepo)

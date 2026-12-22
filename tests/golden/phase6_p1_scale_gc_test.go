@@ -569,7 +569,7 @@ func TestP1VitalsAndTelemetryCopyFromBatchFlushPG18(t *testing.T) {
 		}
 		vitalsBatch = append(vitalsBatch, rec)
 	}
-	vFlushed, err := vitalscmd.NewFlushVitals(txMgr, vRepo).Handle(ctx, vitalsBatch)
+	vFlushed, err := vitalscmd.NewFlushVitals(txMgr, vRepo, wRepo).Handle(ctx, vitalsBatch)
 	if err != nil || vFlushed != 100 {
 		t.Fatalf("FlushVitals CopyFrom expected 100, got %d err=%v", vFlushed, err)
 	}
@@ -595,7 +595,7 @@ func TestP1VitalsAndTelemetryCopyFromBatchFlushPG18(t *testing.T) {
 		}
 		teleBatch = append(teleBatch, rec)
 	}
-	tFlushed, err := telecmd.NewFlushTelemetry(txMgr, tlRepo).Handle(ctx, teleBatch)
+	tFlushed, err := telecmd.NewFlushTelemetry(txMgr, tlRepo, wRepo).Handle(ctx, teleBatch)
 	if err != nil || tFlushed != 50 {
 		t.Fatalf("FlushTelemetry CopyFrom expected 50, got %d err=%v", tFlushed, err)
 	}

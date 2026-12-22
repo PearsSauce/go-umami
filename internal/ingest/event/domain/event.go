@@ -93,6 +93,7 @@ type NormalizedEvent struct {
 	EventName      string          `json:"event_name,omitempty"`
 	Props          json.RawMessage `json:"props,omitempty"`
 	CreatedAt      time.Time       `json:"created_at"`
+	ReceivedAt     time.Time       `json:"received_at,omitzero"`
 }
 
 // NormalizeEvent 在领域层执行全部无 I/O 纯判据校验与字段规范化（通则 §2.1）。
@@ -165,6 +166,7 @@ func NormalizeEvent(in RawCollectInput) (NormalizedEvent, error) {
 		EventName:      eventName,
 		Props:          cleanProps,
 		CreatedAt:      eventTime,
+		ReceivedAt:     now,
 	}
 	ev.ApplyGeo(GeoLocation{
 		Country:   in.Country,

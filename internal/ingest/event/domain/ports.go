@@ -75,15 +75,9 @@ type RollupSourceEvent struct {
 	CreatedAt      time.Time
 }
 
-// WebsiteLifecycleState 描述批刷落库前所需的站点有效性与重置水位状态。
-type WebsiteLifecycleState struct {
-	Active  bool
-	ResetAt *time.Time
-}
-
-// WebsiteLifecycleReader 为 ingest.event 批刷用例向 workspace.website 声明的生命周期窄口（通则 §1.8）。
+// WebsiteLifecycleReader 在批刷事务提交前锁定活动站点，返回各站点最近重置时间。
 type WebsiteLifecycleReader interface {
-	ListLifecyclesByIDs(ctx context.Context, websiteIDs []uuid.UUID) (map[uuid.UUID]WebsiteLifecycleState, error)
+	LockActiveWebsiteResets(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]time.Time, error)
 }
 
 // SiteBatchInsertStats 记录幂等落库后单个站点的真实净新增事件数与时间边界。

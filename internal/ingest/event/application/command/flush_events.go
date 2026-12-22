@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	eventdomain "umami-go/internal/ingest/event/domain"
+	"umami-go/shared/common/ingest"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -46,30 +47,14 @@ func (uc *FlushEvents) Handle(ctx context.Context, events []eventdomain.Normaliz
 	if err := database.RunTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		activeEvents := events
 		if uc.lifecycles != nil {
-			siteIDSet := make(map[uuid.UUID]struct{}, len(events))
-			siteIDs := make([]uuid.UUID, 0, len(events))
-			for _, ev := range events {
-				if _, ok := siteIDSet[ev.WebsiteID]; !ok {
-					siteIDSet[ev.WebsiteID] = struct{}{}
-					siteIDs = append(siteIDs, ev.WebsiteID)
-				}
-			}
-			states, err := uc.lifecycles.ListLifecyclesByIDs(txCtx, siteIDs)
+			var err error
+			activeEvents, err = ingest.FilterBatch(txCtx, events, uc.lifecycles.LockActiveWebsiteResets,
+				func(ev *eventdomain.NormalizedEvent) (uuid.UUID, time.Time, time.Time) {
+					return ev.WebsiteID, ev.CreatedAt, ev.ReceivedAt
+				})
 			if err != nil {
-				return fmt.Errorf("load website lifecycles: %w", err)
+				return err
 			}
-			filtered := make([]eventdomain.NormalizedEvent, 0, len(events))
-			for _, ev := range events {
-				st, ok := states[ev.WebsiteID]
-				if !ok || !st.Active {
-					continue
-				}
-				if st.ResetAt != nil && ev.CreatedAt.UTC().Before(st.ResetAt.UTC()) {
-					continue
-				}
-				filtered = append(filtered, ev)
-			}
-			activeEvents = filtered
 		}
 		if len(activeEvents) == 0 {
 			return nil

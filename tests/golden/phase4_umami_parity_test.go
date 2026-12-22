@@ -52,8 +52,8 @@ import (
 	settingsdomain "umami-go/internal/platform/settings/domain"
 	settingsworker "umami-go/internal/platform/settings/interfaces/worker"
 	websitecmd "umami-go/internal/workspace/website/application/command"
-	websitedomain "umami-go/internal/workspace/website/domain"
 	websitequery "umami-go/internal/workspace/website/application/query"
+	websitedomain "umami-go/internal/workspace/website/domain"
 	websiterepo "umami-go/internal/workspace/website/infrastructure/repository"
 	websitehttp "umami-go/internal/workspace/website/interfaces/http"
 	"umami-go/shared/common/idgen"
@@ -572,13 +572,13 @@ func TestPhase4UmamiParityRateLimitEventDataGoalsJourneyCompatResetAndRetentionP
 	errRec, _ := teledomain.BuildErrorRecord(teledomain.ErrorInput{
 		WebsiteID: siteA.ID, URLPath: "/pricing", Name: "TypeError", Message: "boom",
 	}, now)
-	if _, err := telecmd.NewFlushTelemetry(txMgr, teleRepo).Handle(ctx, []teledomain.ErrorRecord{errRec}); err != nil {
+	if _, err := telecmd.NewFlushTelemetry(txMgr, teleRepo, wRepo).Handle(ctx, []teledomain.ErrorRecord{errRec}); err != nil {
 		t.Fatal(err)
 	}
 	vitRec, _ := vitalsdomain.BuildVitalRecord(vitalsdomain.VitalInput{
 		WebsiteID: siteA.ID, URLPath: "/", MetricName: "LCP", MetricValue: 1200,
 	}, now)
-	if _, err := vitalscmd.NewFlushVitals(txMgr, vitRepo).Handle(ctx, []vitalsdomain.VitalRecord{vitRec}); err != nil {
+	if _, err := vitalscmd.NewFlushVitals(txMgr, vitRepo, wRepo).Handle(ctx, []vitalsdomain.VitalRecord{vitRec}); err != nil {
 		t.Fatal(err)
 	}
 

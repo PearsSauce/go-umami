@@ -371,28 +371,17 @@ func (a *websiteTimezoneAdapter) GetWebsiteRollupMeta(ctx context.Context, websi
 	}, nil
 }
 
-type websiteLifecycleAdapter struct {
-	sites websitedomain.Repository
-}
-
-// NewWebsiteLifecycleAdapter 将 workspace.website 生命周期状态绑定至 ingest.event 批刷过滤窄口。
+// 三个批刷用例均须在各自写事务中锁定站点。采集入口的缓存只校验接收时的状态。
 func NewWebsiteLifecycleAdapter(sites websitedomain.Repository) eventdomain.WebsiteLifecycleReader {
-	return &websiteLifecycleAdapter{sites: sites}
+	return sites
 }
 
-func (a *websiteLifecycleAdapter) ListLifecyclesByIDs(ctx context.Context, websiteIDs []uuid.UUID) (map[uuid.UUID]eventdomain.WebsiteLifecycleState, error) {
-	rows, err := a.sites.ListLifecyclesByIDs(ctx, websiteIDs)
-	if err != nil {
-		return nil, err
-	}
-	out := make(map[uuid.UUID]eventdomain.WebsiteLifecycleState, len(rows))
-	for id, lc := range rows {
-		out[id] = eventdomain.WebsiteLifecycleState{
-			Active:  lc.IsActive(),
-			ResetAt: lc.ResetAt,
-		}
-	}
-	return out, nil
+func NewVitalsWebsiteLifecycleAdapter(sites websitedomain.Repository) vitalsdomain.WebsiteLifecycleReader {
+	return sites
+}
+
+func NewTelemetryWebsiteLifecycleAdapter(sites websitedomain.Repository) teledomain.WebsiteLifecycleReader {
+	return sites
 }
 
 type websiteAccessAdapter struct {

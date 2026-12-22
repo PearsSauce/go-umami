@@ -75,6 +75,22 @@ func (r *WebsiteRepo) FindByID(ctx context.Context, id uuid.UUID) (websitedomain
 	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
 }
 
+// FindByIDForUpdate 在授权、清理之前锁定当前站点，确保在途批刷只能在清理之前提交或在清理之后复查。
+func (r *WebsiteRepo) FindByIDForUpdate(ctx context.Context, id uuid.UUID) (websitedomain.Website, error) {
+	q, err := inTx(ctx)
+	if err != nil {
+		return websitedomain.Website{}, err
+	}
+	row, err := q.GetWebsiteForUpdate(ctx, id)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return websitedomain.Website{}, websitedomain.ErrWebsiteNotFound
+		}
+		return websitedomain.Website{}, fmt.Errorf("lock website for update: %w", err)
+	}
+	return mapWebsite(row.ID, row.UserID, row.TeamID, row.Name, row.Domain, row.ShareID, row.ReportTimezone, row.ResetAt, row.CreatedAt, row.UpdatedAt), nil
+}
+
 // FindLifecycleByID 查询包含软删除与重置时间的站点生命周期元数据，供汇总引擎避免因单站软删阻塞全站批次。
 func (r *WebsiteRepo) FindLifecycleByID(ctx context.Context, id uuid.UUID) (websitedomain.WebsiteLifecycle, error) {
 	q, err := inTx(ctx)
@@ -91,22 +107,23 @@ func (r *WebsiteRepo) FindLifecycleByID(ctx context.Context, id uuid.UUID) (webs
 	return mapWebsiteLifecycle(row.ID, row.ReportTimezone, row.ResetAt, row.DeletedAt), nil
 }
 
-// ListLifecyclesByIDs 批量查询站点生命周期元数据，供泳道 1 批刷过滤已软删除站点与早于 reset_at 的残留事件。
-func (r *WebsiteRepo) ListLifecyclesByIDs(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]websitedomain.WebsiteLifecycle, error) {
+// LockActiveWebsiteResets 按 ID 顺序持有共享行锁至批刷提交，避免读取水位后站点被并发重置或删除。
+// 缺失或软删站点不返回，活动站点未重置时返回零时间。
+func (r *WebsiteRepo) LockActiveWebsiteResets(ctx context.Context, ids []uuid.UUID) (map[uuid.UUID]time.Time, error) {
 	q, err := inTx(ctx)
 	if err != nil {
 		return nil, err
 	}
 	if len(ids) == 0 {
-		return map[uuid.UUID]websitedomain.WebsiteLifecycle{}, nil
+		return nil, nil
 	}
-	rows, err := q.ListWebsiteLifecyclesByIDs(ctx, ids)
+	rows, err := q.LockActiveWebsiteResets(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("list website lifecycles: %w", err)
+		return nil, fmt.Errorf("lock active website resets: %w", err)
 	}
-	out := make(map[uuid.UUID]websitedomain.WebsiteLifecycle, len(rows))
+	out := make(map[uuid.UUID]time.Time, len(rows))
 	for _, row := range rows {
-		out[row.ID] = mapWebsiteLifecycle(row.ID, row.ReportTimezone, row.ResetAt, row.DeletedAt)
+		out[row.ID] = row.ResetAt.Time.UTC()
 	}
 	return out, nil
 }
