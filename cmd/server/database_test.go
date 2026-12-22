@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"strings"
 	"testing"
-
-	"umami-go/shared/infrastructure/database"
 )
 
 func TestDatabaseCommandRequiresExplicitApply(t *testing.T) {
@@ -32,19 +30,5 @@ func TestDatabaseCommandConnectionErrors(t *testing.T) {
 			out.Len() != 0 || !strings.Contains(stderr.String(), "DATABASE_URL") || strings.Contains(stderr.String(), "secret") {
 			t.Errorf("unexpected database error response, exit=%d stderr=%q", status, stderr.String())
 		}
-	}
-}
-
-func TestMigrationBlocker(t *testing.T) {
-	if migrationBlocker(database.UpgradeReport{ReadOnly: true}) == nil {
-		t.Fatal("read-only database accepted")
-	}
-	report := database.UpgradeReport{Tables: []database.UpgradeTable{{Action: "convert"}}}
-	if err := migrationBlocker(report); err != nil {
-		t.Fatalf("separate TimescaleDB repair should remain possible: %v", err)
-	}
-	report.Tables[0].Problem = "missing primary key"
-	if migrationBlocker(report) == nil {
-		t.Fatal("unexpected table shape accepted")
 	}
 }

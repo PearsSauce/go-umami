@@ -4,13 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// UpgradeReport 描述当前连接的实际能力。历史迁移登记不能证明当时已安装扩展。
+const (
+	UpgradeReady    = "ready"
+	UpgradeDegraded = "degraded"
+	UpgradeBlocked  = "blocked"
+)
+
+// UpgradeReport 描述当前连接的实际能力。Status 表示业务可用性，Ready 保留 db check 的维护验收语义。
 type UpgradeReport struct {
 	Database         string         `json:"database"`
 	Schema           string         `json:"schema"`
@@ -23,56 +30,72 @@ type UpgradeReport struct {
 	Tables           []UpgradeTable `json:"tables"`
 	Applied          []string       `json:"repaired,omitempty"`
 	Ready            bool           `json:"ready"`
+	Status           string         `json:"status"`
 }
 
 type UpgradeTable struct {
-	Name        string `json:"name"`
-	TimeColumn  string `json:"time_column"`
-	ChunkDays   int    `json:"target_chunk_days"`
-	Hypertable  bool   `json:"hypertable"`
-	Compression bool   `json:"compression"`
-	Policy      bool   `json:"seven_day_policy"`
-	HeapBytes   int64  `json:"heap_bytes,omitempty"`
-	Action      string `json:"action"`
-	Problem     string `json:"problem,omitempty"`
+	Name          string `json:"name"`
+	TimeColumn    string `json:"time_column"`
+	ChunkDays     int    `json:"target_chunk_days"`
+	Hypertable    bool   `json:"hypertable"`
+	Compression   bool   `json:"compression"`
+	Policy        bool   `json:"seven_day_policy"`
+	HeapBytes     int64  `json:"heap_bytes,omitempty"`
+	Action        string `json:"action"`
+	Problem       string `json:"problem,omitempty"`
+	RepairProblem string `json:"repair_problem,omitempty"`
 }
 
 // 表名、分区列及压缩参数来自各座已发布的迁移。命令行只能选择清单中的完整表名。
 type timescaleTarget struct {
-	name, column         string
-	days                 int
-	segment, order       string
-	lockSQL, compressSQL string
+	name, column                    string
+	createVersion, expandKeyVersion string
+	keyColumns                      []string
+	days                            int
+	segment, order                  string
+	lockSQL, compressSQL            string
 }
 
 var timescaleTargets = []timescaleTarget{
 	{
 		name: "ingest_website_events", column: "created_at", days: 1,
-		segment: "website_id", order: "created_at DESC,session_seq",
+		createVersion: "ingest.event/001_ingest_events.sql",
+		keyColumns:    []string{"website_id", "created_at", "event_id"},
+		segment:       "website_id", order: "created_at DESC,session_seq",
 		lockSQL: "LOCK TABLE ONLY ingest_website_events IN ACCESS EXCLUSIVE MODE",
 		compressSQL: `ALTER TABLE ingest_website_events SET (timescaledb.compress,
 			timescaledb.compress_segmentby='website_id', timescaledb.compress_orderby='created_at DESC, session_seq ASC')`,
 	},
 	{
 		name: "ingest_web_vitals", column: "created_at", days: 7,
-		segment: "website_id,metric_name", order: "created_at DESC",
+		createVersion: "ingest.vitals/001_vitals_tables.sql", expandKeyVersion: "ingest.vitals/002_vitals_hypertable.sql",
+		keyColumns: []string{"website_id", "created_at", "id"},
+		segment:    "website_id,metric_name", order: "created_at DESC",
 		lockSQL: "LOCK TABLE ONLY ingest_web_vitals IN ACCESS EXCLUSIVE MODE",
 		compressSQL: `ALTER TABLE ingest_web_vitals SET (timescaledb.compress,
 			timescaledb.compress_segmentby='website_id, metric_name', timescaledb.compress_orderby='created_at DESC')`,
 	},
 	{
 		name: "ingest_error_events", column: "occurred_at", days: 7,
-		segment: "website_id,issue_id", order: "occurred_at DESC",
+		createVersion: "ingest.telemetry/001_telemetry_tables.sql", expandKeyVersion: "ingest.telemetry/002_telemetry_hypertable.sql",
+		keyColumns: []string{"website_id", "occurred_at", "id"},
+		segment:    "website_id,issue_id", order: "occurred_at DESC",
 		lockSQL: "LOCK TABLE ONLY ingest_error_events IN ACCESS EXCLUSIVE MODE",
 		compressSQL: `ALTER TABLE ingest_error_events SET (timescaledb.compress,
 			timescaledb.compress_segmentby='website_id, issue_id', timescaledb.compress_orderby='occurred_at DESC')`,
 	},
 	{name: "analytics_dim_uv_hourly", column: "utc_hour", days: 7,
-		lockSQL: "LOCK TABLE ONLY analytics_dim_uv_hourly IN ACCESS EXCLUSIVE MODE"},
+		createVersion: "analytics.rollup/001_rollup_tables.sql",
+		keyColumns:    []string{"website_id", "utc_hour", "dim_type", "dim_value"},
+		lockSQL:       "LOCK TABLE ONLY analytics_dim_uv_hourly IN ACCESS EXCLUSIVE MODE"},
 	{name: "analytics_cagg_uv_hourly", column: "utc_hour", days: 30,
-		lockSQL: "LOCK TABLE ONLY analytics_cagg_uv_hourly IN ACCESS EXCLUSIVE MODE"},
+		createVersion: "analytics.rollup/001_rollup_tables.sql",
+		keyColumns:    []string{"website_id", "utc_hour"},
+		lockSQL:       "LOCK TABLE ONLY analytics_cagg_uv_hourly IN ACCESS EXCLUSIVE MODE"},
 	{name: "analytics_visit_summary", column: "started_at", days: 7,
-		lockSQL: "LOCK TABLE ONLY analytics_visit_summary IN ACCESS EXCLUSIVE MODE"},
+		createVersion: "analytics.rollup/001_rollup_tables.sql",
+		keyColumns:    []string{"website_id", "started_at", "visit_id"},
+		lockSQL:       "LOCK TABLE ONLY analytics_visit_summary IN ACCESS EXCLUSIVE MODE"},
 }
 
 func (spec timescaleTarget) parents() []string {
@@ -83,14 +106,105 @@ func (spec timescaleTarget) parents() []string {
 }
 
 func CheckDatabaseUpgrade(ctx context.Context, pool *pgxpool.Pool, seats []SeatMigrations) (UpgradeReport, error) {
-	var report UpgradeReport
-	err := pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+	return checkUpgrade(ctx, pool, seats)
+}
+
+// 预检复用已持迁移锁的连接，避免仅有一个连接的维护命令等待自己释放连接。
+func checkUpgrade(ctx context.Context, db interface {
+	BeginTx(context.Context, pgx.TxOptions) (pgx.Tx, error)
+}, seats []SeatMigrations) (UpgradeReport, error) {
+	report := UpgradeReport{Status: UpgradeBlocked}
+	err := pgx.BeginTxFunc(ctx, db, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
 			return err
 		}
 		return inspectUpgrade(ctx, tx, seats, &report)
 	})
+	if err != nil {
+		report.Status, report.Ready = UpgradeBlocked, false
+	}
 	return report, err
+}
+
+// PrepareDatabase 统一启动、显式迁移和导入的写入前检查。先取得会话锁再读目录，
+// 防止等待其他升级期间依赖旧快照。仅执行内嵌迁移，存量超表由管理员另行转换。
+func PrepareDatabase(ctx context.Context, pool *pgxpool.Pool, seats []SeatMigrations, applySchema bool) (UpgradeReport, int, error) {
+	if !applySchema {
+		report, err := CheckDatabaseUpgrade(ctx, pool, seats)
+		if err == nil {
+			err = report.writeBlocker(false)
+		}
+		return report, 0, err
+	}
+	var applied int
+	report := UpgradeReport{Status: UpgradeBlocked}
+	err := withMigrationLock(ctx, pool, func(conn *pgxpool.Conn) error {
+		var err error
+		report, err = checkUpgrade(ctx, conn, seats)
+		if err != nil {
+			return err
+		}
+		if err := report.writeBlocker(true); err != nil {
+			return err
+		}
+		if len(report.Pending) == 0 {
+			return nil
+		}
+		applied, err = runMigrations(ctx, conn, seats)
+		if err != nil {
+			return err
+		}
+		report, err = checkUpgrade(ctx, conn, seats)
+		if err != nil {
+			return err
+		}
+		return report.writeBlocker(false)
+	})
+	return report, applied, err
+}
+
+// 写入业务数据必须等迁移全部完成。补迁所需的 DDL 权限只针对显式补迁检查。
+func (r UpgradeReport) writeBlocker(allowPending bool) error {
+	if r.ReadOnly {
+		return errors.New("database is read-only")
+	}
+	for _, t := range r.Tables {
+		if t.Problem != "" {
+			return fmt.Errorf("check %s: %s", t.Name, t.Problem)
+		}
+	}
+	if !allowPending && len(r.Pending) > 0 {
+		return errors.New("apply pending schema migrations before writing to the database")
+	}
+	return nil
+}
+
+func (r *UpgradeReport) assess() {
+	r.Status, r.Ready = UpgradeBlocked, false
+	if r.writeBlocker(false) != nil {
+		return
+	}
+	r.Status, r.Ready = UpgradeReady, true
+	if r.TimescaleVersion == "" {
+		r.Status = UpgradeDegraded
+	}
+	for _, t := range r.Tables {
+		if t.Action != "none" {
+			r.Status, r.Ready = UpgradeDegraded, false
+			return
+		}
+	}
+}
+
+// Warning 为可降级模式提供运维提示，不把连接串与查询错误带入运行日志。
+func (r UpgradeReport) Warning() string {
+	if r.Status != UpgradeDegraded {
+		return ""
+	}
+	if r.TimescaleVersion == "" {
+		return "running on PostgreSQL without TimescaleDB, hypertable compression is unavailable"
+	}
+	return "TimescaleDB maintenance pending, run umami-server db check --require-timescale"
 }
 
 func inspectUpgrade(ctx context.Context, tx pgx.Tx, seats []SeatMigrations, report *UpgradeReport) error {
@@ -124,61 +238,75 @@ func inspectUpgrade(ctx context.Context, tx pgx.Tx, seats []SeatMigrations, repo
 	if err != nil {
 		return err
 	}
-	if len(report.Pending) > 0 {
-		return nil
-	}
+	// 即使还有其他座待升级，也必须在第一条 DDL 前核验已经存在的表与自动清理策略。
 	report.Tables = make([]UpgradeTable, 0, len(timescaleTargets))
-	ready := !report.ReadOnly
 	for _, spec := range timescaleTargets {
 		t, err := inspectTarget(ctx, tx, report, spec)
 		if err != nil {
 			return fmt.Errorf("inspect %s: %w", spec.name, err)
 		}
 		report.Tables = append(report.Tables, t)
-		ready = ready && t.Problem == "" && t.Action == "none"
 	}
-	report.Ready = ready
+	report.assess()
 	return nil
 }
 
 // 只接受当前 schema 的实体表；唯一索引的 INCLUDE 列不能代替真正的分区键。
 func inspectTarget(ctx context.Context, tx pgx.Tx, r *UpgradeReport, spec timescaleTarget) (UpgradeTable, error) {
 	t := UpgradeTable{Name: spec.name, TimeColumn: spec.column, ChunkDays: spec.days, Action: "none"}
+	createPending := slices.Contains(r.Pending, spec.createVersion)
+	// Vitals 与错误明细在 002 迁移前的主键仅包含 id。仅允许这两项已知的过渡结构。
+	expandPending := spec.expandKeyVersion != "" && slices.Contains(r.Pending, spec.expandKeyVersion)
 	var shape, uniqueOK, owner bool
+	var primaryKey []string
 	err := tx.QueryRow(ctx, `
 		SELECT c.relkind = 'r' AND NOT c.relispartition AND c.relpersistence = 'p'
-		       AND a.attnotnull AND a.atttypid = 'timestamptz'::regtype,
-		       EXISTS (SELECT FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary)
-		       AND NOT EXISTS (
+		       AND a.attnum IS NOT NULL AND a.attnotnull AND a.atttypid = 'timestamptz'::regtype,
+		       ARRAY(
+		           SELECT col.attname::text
+		           FROM pg_index pk
+		           CROSS JOIN LATERAL unnest(pk.indkey) WITH ORDINALITY k(attnum,pos)
+		           JOIN pg_attribute col ON col.attrelid=pk.indrelid AND col.attnum=k.attnum
+		           WHERE pk.indrelid=c.oid AND pk.indisprimary AND k.pos <= pk.indnkeyatts
+		           ORDER BY k.pos
+		       ),
+		       NOT EXISTS (
 		           SELECT FROM pg_index i WHERE i.indrelid=c.oid AND i.indisunique AND
-		           (NOT i.indisvalid OR NOT EXISTS (
+		           (NOT i.indisvalid OR (NOT (i.indisprimary AND $4::boolean) AND NOT EXISTS (
 		               SELECT FROM unnest(i.indkey) WITH ORDINALITY k(attnum,pos)
 		               WHERE k.pos <= i.indnkeyatts AND k.attnum=a.attnum
-		           ))
+		           )))
 		       ),
 		       pg_has_role(c.relowner, 'USAGE') AND has_schema_privilege(n.oid,'CREATE'),
 		       pg_total_relation_size(c.oid)
 		FROM pg_class c JOIN pg_namespace n ON c.relnamespace=n.oid
-		JOIN pg_attribute a ON a.attrelid=c.oid AND a.attname=$3 AND NOT a.attisdropped
-		WHERE n.nspname=$1 AND c.relname=$2`, r.Schema, spec.name, spec.column).Scan(&shape, &uniqueOK, &owner, &t.HeapBytes)
+		LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attname=$3 AND NOT a.attisdropped
+		WHERE n.nspname=$1 AND c.relname=$2`, r.Schema, spec.name, spec.column, expandPending).Scan(&shape, &primaryKey, &uniqueOK, &owner, &t.HeapBytes)
 	if errors.Is(err, pgx.ErrNoRows) {
-		t.Problem = "missing relation or time column"
+		if createPending {
+			t.Action = "migrate"
+		} else {
+			t.Problem = "missing relation or time column"
+		}
 		return t, nil
 	}
 	if err != nil {
 		return t, err
 	}
+	legacyKey := expandPending && slices.Equal(primaryKey, []string{"id"})
 	switch {
+	case createPending:
+		t.Problem = "existing table without corresponding migration history"
 	case !shape:
 		t.Problem = "expected a permanent table with a non-null timestamptz partition key"
-	case !uniqueOK:
-		t.Problem = "missing primary key or incompatible unique index"
+	case !uniqueOK || (!slices.Equal(primaryKey, spec.keyColumns) && !legacyKey):
+		t.Problem = "missing or incompatible primary key or unique index"
 	case r.TimescaleVersion != "":
 		if err := inspectTimescale(ctx, tx, r.Schema, spec, &t); err != nil {
 			return t, err
 		}
 		if t.Action != "none" && !owner {
-			t.Problem = "repair requires table ownership and CREATE on the schema"
+			t.RepairProblem = "repair requires table ownership and CREATE on the schema"
 		} else if t.Action == "convert" {
 			for _, parent := range spec.parents() {
 				var canLock bool
@@ -188,7 +316,7 @@ func inspectTarget(ctx context.Context, tx pgx.Tx, r *UpgradeReport, spec timesc
 					return t, err
 				}
 				if !canLock {
-					t.Problem = "missing parent table or insufficient lock privileges on " + parent
+					t.RepairProblem = "missing parent table or insufficient lock privileges on " + parent
 					break
 				}
 			}
@@ -259,7 +387,7 @@ func inspectTimescale(ctx context.Context, tx pgx.Tx, schema string, spec timesc
 // RepairTimescale 只补齐历史条件迁移跳过的能力，不重跑修改主键的旧迁移。
 // 共享启动迁移的会话锁。逐表提交，失败时保留已经验收过的表，重试从当前目录状态继续。
 func RepairTimescale(ctx context.Context, pool *pgxpool.Pool, seats []SeatMigrations, table string) (UpgradeReport, error) {
-	var report UpgradeReport
+	report := UpgradeReport{Status: UpgradeBlocked}
 	if table != "" {
 		found := false
 		for _, spec := range timescaleTargets {
@@ -273,21 +401,21 @@ func RepairTimescale(ctx context.Context, pool *pgxpool.Pool, seats []SeatMigrat
 		}
 	}
 	err := withMigrationLock(ctx, pool, func(conn *pgxpool.Conn) error {
-		if err := migrationTx(ctx, conn, func(tx pgx.Tx) error { return inspectUpgrade(ctx, tx, seats, &report) }); err != nil {
+		var err error
+		report, err = checkUpgrade(ctx, conn, seats)
+		if err != nil {
 			return err
 		}
-		if report.ReadOnly {
-			return errors.New("database is read-only")
-		}
-		if len(report.Pending) > 0 {
-			return errors.New("apply pending schema migrations before TimescaleDB repair")
+		// --table 缩小变更范围，不能绕过其他目标已有的危险自动清理策略。
+		if err := report.writeBlocker(false); err != nil {
+			return err
 		}
 		if report.TimescaleVersion == "" {
 			return errors.New("TimescaleDB extension is not installed in the target database")
 		}
 		for _, t := range report.Tables {
-			if (table == "" || table == t.Name) && t.Problem != "" {
-				return fmt.Errorf("cannot repair %s: %s", t.Name, t.Problem)
+			if (table == "" || table == t.Name) && t.RepairProblem != "" {
+				return fmt.Errorf("cannot repair %s: %s", t.Name, t.RepairProblem)
 			}
 		}
 		for i, spec := range timescaleTargets {
@@ -315,13 +443,7 @@ func RepairTimescale(ctx context.Context, pool *pgxpool.Pool, seats []SeatMigrat
 			report.Tables[i] = verified
 			report.Applied = append(report.Applied, spec.name)
 		}
-		report.Ready = true
-		for _, t := range report.Tables {
-			if t.Action != "none" || t.Problem != "" {
-				report.Ready = false
-				break
-			}
-		}
+		report.assess()
 		return nil
 	})
 	return report, err
@@ -355,6 +477,9 @@ func repairTarget(ctx context.Context, tx pgx.Tx, r *UpgradeReport, spec timesca
 	}
 	if current.Problem != "" {
 		return errors.New(current.Problem)
+	}
+	if current.RepairProblem != "" {
+		return errors.New(current.RepairProblem)
 	}
 	if !current.Hypertable {
 		if !convert {

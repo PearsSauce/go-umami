@@ -93,21 +93,9 @@ func databaseCommand(args []string, out, stderr io.Writer) int {
 	case "timescale":
 		report, err = database.RepairTimescale(ctx, pool, seats, table)
 	case "migrate":
-		report, err = database.CheckDatabaseUpgrade(ctx, pool, seats)
-		if err == nil {
-			err = migrationBlocker(report)
-		}
-		if err == nil {
-			var count int
-			count, err = database.RunEmbeddedMigrations(ctx, pool, seats)
-			_, _ = fmt.Fprintf(stderr, "applied migrations: %d\n", count)
-			if err == nil {
-				report, err = database.CheckDatabaseUpgrade(ctx, pool, seats)
-				if err == nil {
-					err = migrationBlocker(report)
-				}
-			}
-		}
+		var count int
+		report, count, err = database.PrepareDatabase(ctx, pool, seats, true)
+		_, _ = fmt.Fprintf(stderr, "applied migrations: %d\n", count)
 	case "check":
 		report, err = database.CheckDatabaseUpgrade(ctx, pool, seats)
 		if err == nil && require && report.TimescaleVersion == "" {
@@ -119,6 +107,9 @@ func databaseCommand(args []string, out, stderr io.Writer) int {
 		}
 	}
 	if report.Database != "" {
+		if warning := report.Warning(); warning != "" {
+			_, _ = fmt.Fprintln(stderr, warning)
+		}
 		if encErr := json.NewEncoder(out).Encode(report); encErr != nil {
 			_, _ = fmt.Fprintln(stderr, "cannot write upgrade report")
 			return 1
@@ -129,16 +120,4 @@ func databaseCommand(args []string, out, stderr io.Writer) int {
 		return 1
 	}
 	return 0
-}
-
-func migrationBlocker(report database.UpgradeReport) error {
-	if report.ReadOnly {
-		return errors.New("database is read-only")
-	}
-	for _, t := range report.Tables {
-		if t.Problem != "" {
-			return fmt.Errorf("check %s: %s", t.Name, t.Problem)
-		}
-	}
-	return nil
 }

@@ -188,6 +188,26 @@ COPY public.website_event (event_id, website_id, session_id, visit_id, created_a
 	}
 	defer src.Close()
 
+	// 即使禁止自动建表，导入也必须在重映射用户或写入断点之前拦截不兼容的目标库。
+	if _, err := dstPool.Exec(ctx, "CREATE UNIQUE INDEX incompatible_import_id ON ingest_web_vitals (id)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, apply := range []bool{false, true} {
+		if _, err := RunWithSource(ctx, src, dstPool, Options{ApplySchema: apply, CheckpointFile: cpPath}, Report{}); err == nil ||
+			!strings.Contains(err.Error(), "unique index") {
+			t.Fatalf("unsafe import, apply=%v err=%v", apply, err)
+		}
+	}
+	var users int
+	if err := dstPool.QueryRow(ctx, "SELECT count(*) FROM iam_users").Scan(&users); err != nil || users != 1 {
+		t.Fatalf("users changed before preflight: count=%d err=%v", users, err)
+	}
+	if _, err := os.Stat(cpPath); !os.IsNotExist(err) {
+		t.Fatalf("unexpected checkpoint before preflight: %v", err)
+	}
+	if _, err := dstPool.Exec(ctx, "DROP INDEX incompatible_import_id"); err != nil {
+		t.Fatal(err)
+	}
 	rep1, err := RunWithSource(ctx, src, dstPool, Options{
 		DefaultTimezone: "Asia/Shanghai",
 		MergeUsers:      true,
@@ -198,7 +218,7 @@ COPY public.website_event (event_id, website_id, session_id, visit_id, created_a
 	if err != nil {
 		t.Fatalf("RunWithSource pg .sql.gz failed: %v", err)
 	}
-	if rep1.SourceSchema.Dialect != DialectSQLDumpPG || rep1.SourceSchema.DetectedVersion != "umami-v3" {
+	if rep1.TargetStatus != database.UpgradeDegraded || rep1.SourceSchema.Dialect != DialectSQLDumpPG || rep1.SourceSchema.DetectedVersion != "umami-v3" {
 		t.Fatalf("unexpected pg dump schema: %+v", rep1.SourceSchema)
 	}
 	if rep1.MergedUsers != 1 || rep1.MigratedUsers != 1 || rep1.MigratedWebsites != 1 ||

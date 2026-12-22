@@ -56,22 +56,17 @@ func OrderedSeatMigrations() []database.SeatMigrations {
 	}
 }
 
-// RunStartupMigrations 在组合根启动阶段按序执行内嵌迁移并校验历史 SHA-256 校验和。
+// RunStartupMigrations 必须在引导账号、后台任务及 HTTP 监听启动前完成安全检查。
 func RunStartupMigrations(pools *dbPools) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	seats := OrderedSeatMigrations()
-	applied, err := database.RunEmbeddedMigrations(ctx, pools.primary, seats)
+	report, applied, err := database.PrepareDatabase(ctx, pools.primary, OrderedSeatMigrations(), true)
 	if err != nil {
 		return err
 	}
-	slog.Info("embedded database migrations ready", "newly_applied", applied)
-	// 条件迁移已登记时，后装扩展不会触发转换。启动只提示，存量数据搬迁由维护命令显式执行。
-	report, err := database.CheckDatabaseUpgrade(ctx, pools.primary, seats)
-	if err != nil {
-		slog.Warn("database capability check failed, run umami-server db check", "error", err)
-	} else if !report.Ready {
-		slog.Warn("database requires maintenance, run umami-server db check", "timescale_version", report.TimescaleVersion)
+	slog.Info("embedded database migrations ready", "newly_applied", applied, "status", report.Status)
+	if report.Status == database.UpgradeDegraded {
+		slog.Warn(report.Warning(), "status", report.Status)
 	}
 	return nil
 }

@@ -51,6 +51,7 @@ type Options struct {
 
 // Report 汇总单次离线迁移的源库探测能力、扫描量、写入/合并量、汇总推进与源/目标对账结果。
 type Report struct {
+	TargetStatus          string               `json:"target_status,omitempty"`
 	DryRun                bool                 `json:"dry_run"`
 	DefaultTimezone       string               `json:"default_timezone"`
 	SourceSchema          SchemaFeatures       `json:"source_schema"`
@@ -171,12 +172,6 @@ func Run(ctx context.Context, opts Options) (Report, error) {
 		return Report{}, fmt.Errorf("ping target database: %w", err)
 	}
 
-	if opts.ApplySchema {
-		if _, err := database.RunEmbeddedMigrations(ctx, dstPool, fxapp.OrderedSeatMigrations()); err != nil {
-			return Report{}, fmt.Errorf("apply target embedded migrations: %w", err)
-		}
-	}
-
 	return RunWithSource(ctx, src, dstPool, opts, report)
 }
 
@@ -238,6 +233,21 @@ func RunWithSource(
 	}
 	report.DefaultTimezone = tz
 	report.SourceSchema = src.Schema().Features()
+	if opts.DryRun {
+		report.DryRun = true
+		report.FinishedAt = time.Now().UTC()
+		return report, nil
+	}
+
+	// CLI、连接池及离线文件共用此入口。关闭自动迁移只跳过 DDL，不能跳过安全检查。
+	target, _, err := database.PrepareDatabase(ctx, dstPool, fxapp.OrderedSeatMigrations(), opts.ApplySchema)
+	if err != nil {
+		return Report{}, fmt.Errorf("target database preflight: %w", err)
+	}
+	report.TargetStatus = target.Status
+	if warning := target.Warning(); warning != "" {
+		slog.Warn(warning, "status", target.Status)
+	}
 
 	// 为原版 bcrypt 账号准备 Argon2id 占位或临时散列（源库已为 $argon2id$ 时直接保留）。
 	tempPass := opts.TempPassword
