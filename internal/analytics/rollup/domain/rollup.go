@@ -130,16 +130,17 @@ type VisitState struct {
 
 // VisitDelta 表示单次访问摘要的增量汇总。
 type VisitDelta struct {
-	WebsiteID    uuid.UUID
-	VisitID      uuid.UUID
-	SessionSeq   int32
-	StartedAt    time.Time
-	FirstEventAt time.Time
-	EndedAt      time.Time
-	LocalDay     time.Time
-	Pageviews    int32
-	EntryPath    string
-	ExitPath     string
+	WebsiteID      uuid.UUID
+	VisitID        uuid.UUID
+	SessionSeq     int32
+	StartedAt      time.Time
+	FirstEventAt   time.Time
+	EndedAt        time.Time
+	LocalDay       time.Time
+	ReportLocation *time.Location
+	Pageviews      int32
+	EntryPath      string
+	ExitPath       string
 }
 
 // DailyVisitStatsDelta 表示一个自然日内由访次新建或延续带来的精确差分增量。
@@ -185,6 +186,8 @@ type Repository interface {
 
 // RollupPurger 定义按站点重置、分层保留清理、原子折叠永久基线与历史回填的事务内仓储窄口。
 type RollupPurger interface {
+	FirstPendingDailyEvent(ctx context.Context) (*time.Time, error)
+	BackfillDailyStep(ctx context.Context, now time.Time) (progress, written bool, err error)
 	PurgeWebsiteRollups(ctx context.Context, websiteID uuid.UUID) (int64, error)
 	PurgeExpiredDimHourlyBatch(ctx context.Context, dimCutoff time.Time, batchLimit int32) (int64, error)
 	PurgeExpiredVisitSummaryBatch(ctx context.Context, detailCutoff time.Time, batchLimit int32) (int64, error)
@@ -201,7 +204,7 @@ type RollupPurger interface {
 }
 
 // ComputeVisitTransitionDelta 根据访次已有持久化状态与本批增量，纯计算该访次对所属自然日的精确差分增量。
-// 判据：单访次内全部事件处于同一 UTC 小时桶，对任意整点时区均落入同一自然日，因此跨批次跳出翻转与时长增长可严格差分维护。
+// 跳出与时长的差分由首末事件决定，跨当地午夜时需另行处理访次所在日的迁移。
 func ComputeVisitTransitionDelta(prev *VisitState, incoming VisitDelta) DailyVisitStatsDelta {
 	if prev == nil {
 		bounces := int64(0)
@@ -251,7 +254,7 @@ func roundDurationSec(start, end time.Time) int64 {
 }
 
 // AggregateEvents 在领域层执行无 I/O 的全时区位图与访次增量汇总。
-// 若站点主报表时区为非整点偏移（如 Asia/Kolkata +05:30），不生成主时区日位图，查询透明回落原表（总报告 §3.2）。
+// 直接以事件的当地日期分桶，避免非整点时区的当地午夜将同一 UTC 小时切成两日。
 func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, error) {
 	if reportTZ == "" {
 		reportTZ = "UTC"
@@ -263,8 +266,6 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 	if len(events) == 0 {
 		return AggregatedBatch{}, nil
 	}
-
-	buildSiteDaily := isWholeHourTimezone(loc, events[0].CreatedAt)
 
 	dailyMap := make(map[string]*SiteTZDailyDelta)
 	hourlyMap := make(map[time.Time]*UTCHourlyDelta)
@@ -278,27 +279,24 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 		seq := uint32(ev.SessionSeq)
 		isPV := ev.EventType == 1
 		evUTC := ev.CreatedAt.UTC()
-		var localDayDate time.Time
 
-		if buildSiteDaily {
-			localTs := evUTC.In(loc)
-			dayKey := localTs.Format("2006-01-02")
-			localDayDate = time.Date(localTs.Year(), localTs.Month(), localTs.Day(), 0, 0, 0, 0, time.UTC)
-			d, ok := dailyMap[dayKey]
-			if !ok {
-				d = &SiteTZDailyDelta{
-					LocalDay:       localDayDate,
-					ReportTimezone: reportTZ,
-					Bitmap:         roaring.New(),
-				}
-				dailyMap[dayKey] = d
+		localTs := evUTC.In(loc)
+		dayKey := localTs.Format("2006-01-02")
+		localDayDate := time.Date(localTs.Year(), localTs.Month(), localTs.Day(), 0, 0, 0, 0, time.UTC)
+		d, ok := dailyMap[dayKey]
+		if !ok {
+			d = &SiteTZDailyDelta{
+				LocalDay:       localDayDate,
+				ReportTimezone: reportTZ,
+				Bitmap:         roaring.New(),
 			}
-			d.Bitmap.Add(seq)
-			if isPV {
-				d.Pageviews++
-			} else {
-				d.Events++
-			}
+			dailyMap[dayKey] = d
+		}
+		d.Bitmap.Add(seq)
+		if isPV {
+			d.Pageviews++
+		} else {
+			d.Events++
 		}
 
 		utcHr := evUTC.Truncate(time.Hour)
@@ -353,16 +351,17 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 				pv = 1
 			}
 			visitMap[ev.VisitID] = &VisitDelta{
-				WebsiteID:    ev.WebsiteID,
-				VisitID:      ev.VisitID,
-				SessionSeq:   ev.SessionSeq,
-				StartedAt:    utcHr,
-				FirstEventAt: evUTC,
-				EndedAt:      evUTC,
-				LocalDay:     localDayDate,
-				Pageviews:    pv,
-				EntryPath:    ev.URLPath,
-				ExitPath:     ev.URLPath,
+				WebsiteID:      ev.WebsiteID,
+				VisitID:        ev.VisitID,
+				SessionSeq:     ev.SessionSeq,
+				StartedAt:      utcHr,
+				FirstEventAt:   evUTC,
+				EndedAt:        evUTC,
+				LocalDay:       localDayDate,
+				ReportLocation: loc,
+				Pageviews:      pv,
+				EntryPath:      ev.URLPath,
+				ExitPath:       ev.URLPath,
 			}
 		} else {
 			if isPV {
@@ -370,6 +369,8 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 			}
 			if evUTC.Before(v.FirstEventAt) {
 				v.FirstEventAt = evUTC
+				v.LocalDay = localDayDate
+				v.StartedAt = utcHr
 				v.EntryPath = ev.URLPath
 			}
 			if evUTC.After(v.EndedAt) {
@@ -403,8 +404,54 @@ func AggregateEvents(reportTZ string, events []SourceEvent) (AggregatedBatch, er
 	return out, nil
 }
 
-func isWholeHourTimezone(loc *time.Location, sample time.Time) bool {
-	_, off1 := sample.In(loc).Zone()
-	_, off2 := sample.Add(180 * 24 * time.Hour).In(loc).Zone()
-	return off1%3600 == 0 && off2%3600 == 0
+// AccumulateVisitChange 将访次归入首事件所在日。较早事件后到且跨过午夜时，
+// 先从原日期撤回旧状态，再把合并后的完整状态计入新日期。
+func AccumulateVisitChange(days map[string]DailyVisitStatsDelta, prev *VisitState, v VisitDelta) {
+	if v.LocalDay.IsZero() {
+		return
+	}
+	add := func(day string, d DailyVisitStatsDelta) {
+		acc := days[day]
+		acc.Visits += d.Visits
+		acc.Bounces += d.Bounces
+		acc.TotalDurationSec += d.TotalDurationSec
+		days[day] = acc
+	}
+	day := v.LocalDay.Format(time.DateOnly)
+	diff := ComputeVisitTransitionDelta(prev, v)
+	if prev != nil && v.ReportLocation != nil {
+		original := prev.FirstEventAt.In(v.ReportLocation).Format(time.DateOnly)
+		if !v.FirstEventAt.Before(prev.FirstEventAt) {
+			day = original
+		} else if original != day {
+			old := ComputeVisitTransitionDelta(nil, VisitDelta{
+				FirstEventAt: prev.FirstEventAt, EndedAt: prev.EndedAt, Pageviews: prev.Pageviews,
+			})
+			add(original, DailyVisitStatsDelta{Visits: -old.Visits, Bounces: -old.Bounces, TotalDurationSec: -old.TotalDurationSec})
+			add(day, old)
+		}
+	}
+	add(day, diff)
+}
+
+// ApplyVisitChanges 允许一次迟到的事件同时修正本批没有浏览事件的相邻日期。
+func (b *AggregatedBatch) ApplyVisitChanges(zone string, changes map[string]DailyVisitStatsDelta) error {
+	for i := range b.SiteTZDaily {
+		d := &b.SiteTZDaily[i]
+		key := d.LocalDay.Format(time.DateOnly)
+		v := changes[key]
+		d.Visits, d.Bounces, d.TotalDurationSec = v.Visits, v.Bounces, v.TotalDurationSec
+		delete(changes, key)
+	}
+	for key, v := range changes {
+		day, err := time.Parse(time.DateOnly, key)
+		if err != nil {
+			return err
+		}
+		b.SiteTZDaily = append(b.SiteTZDaily, SiteTZDailyDelta{
+			LocalDay: day, ReportTimezone: zone, Bitmap: roaring.New(),
+			Visits: v.Visits, Bounces: v.Bounces, TotalDurationSec: v.TotalDurationSec,
+		})
+	}
+	return nil
 }

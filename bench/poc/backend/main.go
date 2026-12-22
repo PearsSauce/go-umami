@@ -21,12 +21,13 @@ import (
 
 // Phase 0 后端硬门禁 PoC 验证与压测程序。
 // --mode=pg18-verify：在本地 PostgreSQL 18 实例上以零误差容忍实测 6 项核心数学与工程不变量：
-//   1. Asia/Shanghai（站点主报表时区）日位图 vs SQL 原表精确 UV 对账误差 = 0；
-//   2. America/New_York（跨越 2026-03-08 23h 夏令时换时日）UTC 小时位图拼接 vs SQL 原表误差 = 0，并量化误用 UTC 日桶的误差；
-//   3. Asia/Kolkata（+05:30 非整点偏移）路由强回落原表精确计算误差 = 0；
-//   4. 三时区 31 天窗口精确留存矩阵（对标原版 getRetention.ts）逐单元格误差 = 0；
-//   5. 负向过滤 COALESCE(col, '') NULL 语义校验；
-//   6. 热点行 DO UPDATE ... WHERE 与朴素 CASE 更新的 PostgreSQL xmin 元组版本号对比实测（通则 §3.8）。
+//  1. Asia/Shanghai 局部自然日按小时拼接，完整自然日按日位图核对，原表精确 UV 对账误差 = 0；
+//  2. America/New_York（跨越 2026-03-08 23h 夏令时换时日）UTC 小时位图拼接 vs SQL 原表误差 = 0，并量化误用 UTC 日桶的误差；
+//  3. Asia/Kolkata（+05:30 非整点偏移）路由强回落原表精确计算误差 = 0；
+//  4. 三时区 31 天窗口精确留存矩阵（对标原版 getRetention.ts）逐单元格误差 = 0；
+//  5. 负向过滤将 NULL 视为空串的语义校验；
+//  6. 热点行 DO UPDATE ... WHERE 与朴素 CASE 更新的 PostgreSQL xmin 元组版本号对比实测（通则 §3.8）。
+//
 // --mode=timescaledb：面向独立 NVMe 宿主机 TimescaleDB 2.32 + pg_roaringbitmap 的全量压测入口。
 func main() {
 	mode := flag.String("mode", "pg18-verify", "execution mode: pg18-verify or timescaledb")
@@ -121,13 +122,28 @@ func runPG18Verify(ctx context.Context, dsn string, eventCount int, keepSchema b
 	}
 	fmt.Printf("[1/6] Ingested %d events + built site_tz_uv_daily (Asia/Shanghai) & cagg_uv_hourly bitmaps in %v\n", eventCount, time.Since(tIngest).Round(time.Millisecond))
 
-	// 验证 1：站点主报表时区（Asia/Shanghai）日位图 vs SQL 原表。
-	if err := verifySiteTimezoneDailyBitmaps(ctx, pool, schemaName, siteID, siteReportTZ, windowStart, windowEnd); err != nil {
+	// UTC 零点对应上海 08:00，完整样本区间的首尾均为局部自然日，应按小时拼接。
+	if err := verifyHourlySplice(ctx, pool, schemaName, siteID, siteReportTZ, siteReportTZ, windowStart, windowEnd); err != nil {
+		return err
+	}
+
+	// 仅对样本区间内部完整的上海自然日使用日位图，原表和位图应用相同的半开区间。
+	siteLoc, err := time.LoadLocation(siteReportTZ)
+	if err != nil {
+		return err
+	}
+	start, end := windowStart.In(siteLoc), windowEnd.In(siteLoc)
+	firstDay := time.Date(start.Year(), start.Month(), start.Day(), 0, 0, 0, 0, siteLoc)
+	if firstDay.Before(start) {
+		firstDay = firstDay.AddDate(0, 0, 1)
+	}
+	afterLastDay := time.Date(end.Year(), end.Month(), end.Day(), 0, 0, 0, 0, siteLoc)
+	if err := verifySiteTimezoneDailyBitmaps(ctx, pool, schemaName, siteID, siteReportTZ, firstDay, afterLastDay); err != nil {
 		return err
 	}
 
 	// 验证 2：跨整点时区（America/New_York，含 2026-03-08 23h DST）UTC 小时位图拼接 vs SQL 原表，并暴露朴素 UTC 日桶错误。
-	if err := verifyCrossTimezoneHourlySplice(ctx, pool, schemaName, siteID, siteReportTZ, "America/New_York", windowStart, windowEnd); err != nil {
+	if err := verifyHourlySplice(ctx, pool, schemaName, siteID, siteReportTZ, "America/New_York", windowStart, windowEnd); err != nil {
 		return err
 	}
 
@@ -310,8 +326,11 @@ func verifySiteTimezoneDailyBitmaps(
 		Start:              start,
 		End:                end,
 	})
-	if err != nil || route != overviewdomain.RouteSiteTZBitmap {
-		return fmt.Errorf("expected RouteSiteTZBitmap for %s, got %q: %w", siteTZ, route, err)
+	if err != nil {
+		return err
+	}
+	if route != overviewdomain.RouteSiteTZBitmap {
+		return fmt.Errorf("expected RouteSiteTZBitmap for %s, got %q", siteTZ, route)
 	}
 
 	sqlDaily, sqlTotal, err := queryExactSQLDailyAndTotal(ctx, pool, schema, siteID, siteTZ, start, end)
@@ -322,9 +341,9 @@ func verifySiteTimezoneDailyBitmaps(
 	rows, err := pool.Query(ctx, fmt.Sprintf(`
 		SELECT to_char(local_day, 'YYYY-MM-DD'), uv_bm
 		FROM %s.site_tz_uv_daily
-		WHERE website_id = $1
+		WHERE website_id = $1 AND local_day >= $2::date AND local_day < $3::date
 		ORDER BY local_day ASC
-	`, schema), siteID)
+	`, schema), siteID, start.Format(time.DateOnly), end.Format(time.DateOnly))
 	if err != nil {
 		return err
 	}
@@ -355,11 +374,11 @@ func verifySiteTimezoneDailyBitmaps(
 	if err := compareDailyMaps(siteTZ, bmDaily, sqlDaily); err != nil {
 		return err
 	}
-	fmt.Printf("[2/6] %s (Site Main TZ, route=%s): %d days reconciled, total UV=%d, max_error=0\n", siteTZ, route, len(sqlDaily), sqlTotal)
+	fmt.Printf("[2b/6] %s (Site Main TZ, route=%s): %d days reconciled, total UV=%d, max_error=0\n", siteTZ, route, len(sqlDaily), sqlTotal)
 	return nil
 }
 
-func verifyCrossTimezoneHourlySplice(
+func verifyHourlySplice(
 	ctx context.Context,
 	pool *pgxpool.Pool,
 	schema string,
@@ -373,8 +392,11 @@ func verifyCrossTimezoneHourlySplice(
 		Start:              start,
 		End:                end,
 	})
-	if err != nil || route != overviewdomain.RouteUTCHourlySplice {
-		return fmt.Errorf("expected RouteUTCHourlySplice for %s, got %q: %w", viewerTZ, route, err)
+	if err != nil {
+		return err
+	}
+	if route != overviewdomain.RouteUTCHourlySplice {
+		return fmt.Errorf("expected RouteUTCHourlySplice for %s, got %q", viewerTZ, route)
 	}
 
 	t0 := time.Now()
@@ -438,6 +460,11 @@ func verifyCrossTimezoneHourlySplice(
 		return err
 	}
 
+	if viewerTZ == siteTZ {
+		fmt.Printf("[2a/6] %s (partial days, route=%s): %d days reconciled, total UV=%d, max_error=0\n", viewerTZ, route, len(sqlDaily), sqlTotal)
+		return nil
+	}
+
 	// 对照说明：如果错误地拿 UTC 日桶冒充 America/New_York，2026-03-08 会错多少。
 	var naiveUTCDayUV uint64
 	if err := pool.QueryRow(ctx, fmt.Sprintf(`
@@ -468,8 +495,11 @@ func verifyNonWholeHourFallback(
 		Start:              start,
 		End:                end,
 	})
-	if err != nil || route != overviewdomain.RouteHypercoreExact {
-		return fmt.Errorf("expected RouteHypercoreExact for %s (+05:30), got %q: %w", viewerTZ, route, err)
+	if err != nil {
+		return err
+	}
+	if route != overviewdomain.RouteHypercoreExact {
+		return fmt.Errorf("expected RouteHypercoreExact for %s, got %q", viewerTZ, route)
 	}
 	sqlDaily, sqlTotal, err := queryExactSQLDailyAndTotal(ctx, pool, schema, siteID, viewerTZ, start, end)
 	if err != nil {

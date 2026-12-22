@@ -112,13 +112,8 @@ func (uc *AdvanceWatermarks) Handle(ctx context.Context, maxBatches int32) (Adva
 			if err != nil {
 				return err
 			}
-			for i := range agg.SiteTZDaily {
-				dayKey := agg.SiteTZDaily[i].LocalDay.Format("2006-01-02")
-				if vd, ok := visitDeltasByDay[dayKey]; ok {
-					agg.SiteTZDaily[i].Visits += vd.Visits
-					agg.SiteTZDaily[i].Bounces += vd.Bounces
-					agg.SiteTZDaily[i].TotalDurationSec += vd.TotalDurationSec
-				}
+			if err := agg.ApplyVisitChanges(meta.ReportTimezone, visitDeltasByDay); err != nil {
+				return err
 			}
 			if err := uc.rollupRepo.MergeSiteTZDaily(txCtx, siteID, agg.SiteTZDaily, now); err != nil {
 				return err

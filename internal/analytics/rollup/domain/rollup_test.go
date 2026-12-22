@@ -7,7 +7,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func TestAggregateEventsRespectsSiteTimezoneAndNonWholeHourSkip(t *testing.T) {
+func TestAggregateEventsRespectsSiteTimezone(t *testing.T) {
 	siteID := uuid.New()
 	v1 := uuid.New()
 	// 2026-03-08 16:30 UTC == 2026-03-09 00:30 Asia/Shanghai（跨 UTC 日期边界）。
@@ -37,16 +37,33 @@ func TestAggregateEventsRespectsSiteTimezoneAndNonWholeHourSkip(t *testing.T) {
 		t.Fatalf("unexpected UTC hourly bucket: %+v", aggSH.UTCHourly)
 	}
 
-	// Asia/Kolkata (+05:30) 非整点主时区不建主时区日位图，仍保留 UTC 小时与访问摘要。
-	aggIN, err := AggregateEvents("Asia/Kolkata", events)
-	if err != nil {
-		t.Fatalf("aggregate Kolkata failed: %v", err)
-	}
-	if len(aggIN.SiteTZDaily) != 0 {
-		t.Fatalf("expected 0 SiteTZDaily buckets for +05:30 timezone, got %d", len(aggIN.SiteTZDaily))
-	}
-	if len(aggIN.UTCHourly) != 1 || len(aggIN.Visits) != 1 {
-		t.Fatalf("expected hourly and visit deltas preserved for Kolkata")
+	for _, zone := range []string{"Asia/Kolkata", "Asia/Kathmandu", "Australia/Lord_Howe", "America/New_York"} {
+		t.Run(zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			midnight := time.Date(2026, 3, 9, 0, 0, 0, 0, loc)
+			early, late := events[0], events[0]
+			early.CreatedAt = midnight.Add(-time.Minute)
+			late.CreatedAt = midnight.Add(time.Minute)
+			late.EventID = uuid.New()
+			agg, err := AggregateEvents(zone, []SourceEvent{late, early})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(agg.SiteTZDaily) != 2 {
+				t.Fatalf("expected 2 daily buckets, got %d", len(agg.SiteTZDaily))
+			}
+			for _, d := range agg.SiteTZDaily {
+				if d.Pageviews != 1 || !d.Bitmap.Contains(101) {
+					t.Fatalf("bad daily bucket: %+v", d)
+				}
+			}
+			if len(agg.Visits) != 1 || agg.Visits[0].LocalDay.Format("2006-01-02") != "2026-03-08" {
+				t.Fatalf("visit must follow its first event: %+v", agg.Visits)
+			}
+		})
 	}
 }
 

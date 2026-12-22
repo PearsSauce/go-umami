@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -16,6 +15,7 @@ import (
 
 	overviewdomain "umami-go/internal/analytics/overview/domain"
 	"umami-go/internal/analytics/overview/infrastructure/repository/builder"
+	"umami-go/internal/analytics/overview/infrastructure/repository/db"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -37,100 +37,32 @@ func (r *OverviewRepo) QuerySiteDataBounds(ctx context.Context, websiteID uuid.U
 	if err != nil {
 		return overviewdomain.SiteDataBounds{}, err
 	}
-	var out overviewdomain.SiteDataBounds
-
-	var archFirst, archBefore time.Time
-	err = tx.QueryRow(ctx, `
-		SELECT first_day, archived_before_day
-		FROM analytics_site_archive_totals
-		WHERE website_id = $1
-	`, websiteID).Scan(&archFirst, &archBefore)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return out, fmt.Errorf("query archive totals bounds: %w", err)
+	row, err := db.New(tx).GetSiteDataBounds(ctx, websiteID)
+	if err != nil {
+		return overviewdomain.SiteDataBounds{}, fmt.Errorf("query site data bounds: %w", err)
 	}
-	if err == nil {
-		f := archFirst.UTC()
-		b := archBefore.UTC()
-		out.ArchiveFirstDay = &f
-		out.ArchivedBeforeDay = &b
+	out := overviewdomain.SiteDataBounds{
+		ArchiveFirstDay:        row.FirstDay,
+		ArchivedBeforeDay:      row.ArchivedBeforeDay,
+		DimCompleteSince:       row.DimCompleteSince,
+		DimEventsCompleteSince: row.DimEventsCompleteSince,
+		HourlyCompleteSince:    row.HourlyCompleteSince,
+		DailyBackfillPending:   row.DailyBackfillPending,
+		HistoryGap:             row.HistoryGap,
 	}
-
-	var earliestDaily time.Time
-	err = tx.QueryRow(ctx, `
-		SELECT local_day
-		FROM analytics_site_tz_uv_daily
-		WHERE website_id = $1
-		ORDER BY local_day ASC
-		LIMIT 1
-	`, websiteID).Scan(&earliestDaily)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return out, fmt.Errorf("query daily earliest bound: %w", err)
+	if row.LocalDay.Valid {
+		out.EarliestDailyDay = &row.LocalDay.Time
 	}
-	if err == nil {
-		d := earliestDaily.UTC()
-		out.EarliestDailyDay = &d
+	if row.UtcHour.Valid {
+		out.EarliestHourlyAt = &row.UtcHour.Time
 	}
-
-	var earliestHourly time.Time
-	err = tx.QueryRow(ctx, `
-		SELECT utc_hour
-		FROM analytics_cagg_uv_hourly
-		WHERE website_id = $1
-		ORDER BY utc_hour ASC
-		LIMIT 1
-	`, websiteID).Scan(&earliestHourly)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return out, fmt.Errorf("query hourly earliest bound: %w", err)
-	}
-	if err == nil {
-		h := earliestHourly.UTC()
-		out.EarliestHourlyAt = &h
-	}
-
-	var earliestEvent time.Time
-	err = tx.QueryRow(ctx, `
-		SELECT created_at
-		FROM ingest_website_events
-		WHERE website_id = $1
-		ORDER BY created_at ASC
-		LIMIT 1
-	`, websiteID).Scan(&earliestEvent)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return out, fmt.Errorf("query event earliest bound: %w", err)
-	}
-	if err == nil {
-		ev := earliestEvent.UTC()
-		out.EarliestEventAt = &ev
-	}
-
-	var dimComplete, dimEventsComplete, hourlyComplete *time.Time
-	err = tx.QueryRow(ctx, `
-		SELECT dim_complete_since, dim_events_complete_since, hourly_complete_since
-		FROM analytics_rollup_coverage
-		WHERE id = 1
-	`).Scan(&dimComplete, &dimEventsComplete, &hourlyComplete)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return out, fmt.Errorf("query rollup coverage bounds: %w", err)
-	}
-	if err == nil {
-		if dimComplete != nil {
-			t := dimComplete.UTC()
-			out.DimCompleteSince = &t
-		}
-		if dimEventsComplete != nil {
-			t := dimEventsComplete.UTC()
-			out.DimEventsCompleteSince = &t
-		}
-		if hourlyComplete != nil {
-			t := hourlyComplete.UTC()
-			out.HourlyCompleteSince = &t
-		}
+	if row.CreatedAt.Valid {
+		out.EarliestEventAt = &row.CreatedAt.Time
 	}
 	return out, nil
 }
 
-// QuerySiteLifetime 融合站点永久归档基线与全部主时区日精确位图，输出开站至今 100% 精确总 PV/UV/6 项核心指标；
-// 当 includeSeries 为 true 且日桶超过 180 天时，在内存对 Roaring Bitmap 按月做精确并集输出 YYYY-MM 序列（误差 = 0）。
+// QuerySiteLifetime 在同一语句中读取归档与日汇总，避免并发折叠历史时漏掉一批数据。
 func (r *OverviewRepo) QuerySiteLifetime(
 	ctx context.Context,
 	websiteID uuid.UUID,
@@ -147,208 +79,39 @@ func (r *OverviewRepo) QuerySiteLifetime(
 	if _, err := time.LoadLocation(siteTZ); err != nil {
 		return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, overviewdomain.ErrInvalidTimezone
 	}
-
-	union := roaring.New()
-	var totalPV, totalEvents, totalVisits, totalBounces, totalDur int64
-	var firstDayStr, archivedBeforeStr string
-	hasRollupData := false
-
-	var archFirst, archBefore time.Time
-	var archRawBM []byte
-	var archPV, archEv, archVisits, archBounces, archDur int64
-	err = tx.QueryRow(ctx, `
-		SELECT first_day, archived_before_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec
-		FROM analytics_site_archive_totals
-		WHERE website_id = $1
-	`, websiteID).Scan(&archFirst, &archBefore, &archRawBM, &archPV, &archEv, &archVisits, &archBounces, &archDur)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, fmt.Errorf("query site archive totals: %w", err)
-	}
-	if err == nil {
-		hasRollupData = true
-		bm, decErr := decodeBitmap(archRawBM)
-		if decErr != nil {
-			return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, decErr
-		}
-		union.Or(bm)
-		totalPV += archPV
-		totalEvents += archEv
-		totalVisits += archVisits
-		totalBounces += archBounces
-		totalDur += archDur
-		firstDayStr = archFirst.UTC().Format("2006-01-02")
-		archivedBeforeStr = archBefore.UTC().Format("2006-01-02")
-	}
-
-	type dailyEntry struct {
-		day string
-		bm  *roaring.Bitmap
-		pv  int64
-	}
-	var dailyEntries []dailyEntry
-
-	rows, err := tx.Query(ctx, `
-		SELECT to_char(local_day, 'YYYY-MM-DD'), uv_bm, pageviews, events, visits, bounces, total_duration_sec
-		FROM analytics_site_tz_uv_daily
-		WHERE website_id = $1
-		ORDER BY local_day ASC
-	`, websiteID)
+	rows, err := tx.Query(ctx, db.ListSiteHistory, websiteID, nil, nil)
 	if err != nil {
-		return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, fmt.Errorf("query site_tz_uv_daily lifetime: %w", err)
+		return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, fmt.Errorf("query lifetime history: %w", err)
 	}
 	defer rows.Close()
-
-	for rows.Next() {
-		var day string
-		var rawBM []byte
-		var pv, ev, vis, bnc, dur int64
-		if err := rows.Scan(&day, &rawBM, &pv, &ev, &vis, &bnc, &dur); err != nil {
-			return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, fmt.Errorf("scan site_tz_uv_daily lifetime: %w", err)
-		}
-		bm, decErr := decodeBitmap(rawBM)
-		if decErr != nil {
-			return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, decErr
-		}
-		hasRollupData = true
-		if firstDayStr == "" || day < firstDayStr {
-			firstDayStr = day
-		}
-		union.Or(bm)
-		totalPV += pv
-		totalEvents += ev
-		totalVisits += vis
-		totalBounces += bnc
-		totalDur += dur
-		if includeSeries {
-			dailyEntries = append(dailyEntries, dailyEntry{day: day, bm: bm, pv: pv})
-		}
+	out, totals, err := collectSiteHistory(rows, websiteID, siteTZ, includeSeries, true)
+	if err != nil || totals.FirstDay != "" {
+		return out, totals, err
 	}
-	if err := rows.Err(); err != nil {
+
+	// 存量日汇总回填期间或首次汇总前，尚无可用汇总时通过原始事件读取全部时间。
+	allStart := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
+	allEnd := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
+	raw, err := r.QueryHypercoreExact(ctx, websiteID, siteTZ, allStart, allEnd, nil)
+	if err != nil {
 		return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, err
 	}
-
-	// 若尚未落盘日位图（例如非整点主时区站点或刚写入尚未轮询到 2 秒汇总周期），回落原始事件表保障数据立即可见。
-	if !hasRollupData {
-		allStart := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
-		allEnd := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
-		rawRes, rawErr := r.QueryHypercoreExact(ctx, websiteID, siteTZ, allStart, allEnd, nil)
-		if rawErr != nil {
-			return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, rawErr
-		}
-		vs, vsErr := r.QueryVisitSummaryStats(ctx, websiteID, allStart, allEnd, nil)
-		if vsErr != nil {
-			return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, vsErr
-		}
-		rawRes.Stats.Visits = vs.Visits
-		rawRes.Stats.Bounces = vs.Bounces
-		rawRes.Stats.TotalDurationSec = vs.TotalDurationSec
-		rawRes.Granularity = "day"
-		first := ""
-		if len(rawRes.Series) > 0 {
-			first = rawRes.Series[0].Date
-		}
-		lt := overviewdomain.SiteLifetimeTotals{
-			WebsiteID:        websiteID,
-			Timezone:         siteTZ,
-			FirstDay:         first,
-			Pageviews:        rawRes.Stats.Pageviews,
-			Events:           rawRes.Stats.Events,
-			Visitors:         rawRes.Stats.Visitors,
-			Visits:           vs.Visits,
-			Bounces:          vs.Bounces,
-			TotalDurationSec: vs.TotalDurationSec,
-		}
-		return rawRes, lt, nil
+	vs, err := r.QueryVisitSummaryStats(ctx, websiteID, allStart, allEnd, nil)
+	if err != nil {
+		return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, err
 	}
-
-	// 兼容升级前存量未回填 visits 列的日汇总行：若存在浏览量但汇总 visits 为 0，实时回落访次聚合补齐。
-	if totalVisits == 0 && (totalPV > 0 || totalEvents > 0) {
-		allStart := time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC)
-		allEnd := time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC)
-		if vs, vsErr := r.QueryVisitSummaryStats(ctx, websiteID, allStart, allEnd, nil); vsErr == nil && vs.Visits > 0 {
-			totalVisits = vs.Visits
-			totalBounces = vs.Bounces
-			totalDur = vs.TotalDurationSec
-		}
+	raw.Stats.Visits = vs.Visits
+	raw.Stats.Bounces = vs.Bounces
+	raw.Stats.TotalDurationSec = vs.TotalDurationSec
+	raw.Granularity = "day"
+	first := ""
+	if len(raw.Series) > 0 {
+		first = raw.Series[0].Date
 	}
-
-	granularity := "day"
-	series := make([]overviewdomain.TimeSeriesPoint, 0)
-	if includeSeries && len(dailyEntries) > 0 {
-		if len(dailyEntries) > 180 {
-			granularity = "month"
-			type monthAcc struct {
-				bm *roaring.Bitmap
-				pv int64
-			}
-			byMonth := make(map[string]*monthAcc)
-			monthOrder := make([]string, 0)
-			for _, item := range dailyEntries {
-				mk := item.day
-				if len(mk) >= 7 {
-					mk = mk[:7]
-				}
-				acc, ok := byMonth[mk]
-				if !ok {
-					acc = &monthAcc{bm: roaring.New()}
-					byMonth[mk] = acc
-					monthOrder = append(monthOrder, mk)
-				}
-				acc.bm.Or(item.bm)
-				acc.pv += item.pv
-			}
-			sort.Strings(monthOrder)
-			for _, mk := range monthOrder {
-				acc := byMonth[mk]
-				series = append(series, overviewdomain.TimeSeriesPoint{
-					Date:      mk,
-					Pageviews: acc.pv,
-					Visitors:  acc.bm.GetCardinality(),
-				})
-			}
-		} else {
-			for _, item := range dailyEntries {
-				series = append(series, overviewdomain.TimeSeriesPoint{
-					Date:      item.day,
-					Pageviews: item.pv,
-					Visitors:  item.bm.GetCardinality(),
-				})
-			}
-		}
-	}
-
-	visitors := union.GetCardinality()
-	lt := overviewdomain.SiteLifetimeTotals{
-		WebsiteID:        websiteID,
-		Timezone:         siteTZ,
-		FirstDay:         firstDayStr,
-		ArchivedBefore:   archivedBeforeStr,
-		Pageviews:        totalPV,
-		Events:           totalEvents,
-		Visitors:         visitors,
-		Visits:           totalVisits,
-		Bounces:          totalBounces,
-		TotalDurationSec: totalDur,
-	}
-	res := overviewdomain.OverviewResult{
-		Stats: overviewdomain.OverviewStats{
-			WebsiteID:        websiteID,
-			Timezone:         siteTZ,
-			RouteUsed:        overviewdomain.RouteSiteTZBitmap,
-			Pageviews:        totalPV,
-			Events:           totalEvents,
-			Visitors:         visitors,
-			Visits:           totalVisits,
-			Bounces:          totalBounces,
-			TotalDurationSec: totalDur,
-		},
-		Granularity: granularity,
-		Series:      series,
-	}
-	return res, lt, nil
+	return raw, lifetimeTotals(raw.Stats, first, ""), nil
 }
 
-// QuerySiteTZBitmap 读取站点主报表时区日精确位图表（覆盖 >=95% 常规无筛选整日查询，同时返回 6 项核心指标）。
+// QuerySiteTZBitmap 对应站点主报表时区自然日，半开查询窗的末日取 end 前一个瞬间所属的当地日期。
 func (r *OverviewRepo) QuerySiteTZBitmap(ctx context.Context, websiteID uuid.UUID, siteTZ string, start, end time.Time) (overviewdomain.OverviewResult, error) {
 	tx, err := inTx(ctx)
 	if err != nil {
@@ -358,96 +121,89 @@ func (r *OverviewRepo) QuerySiteTZBitmap(ctx context.Context, websiteID uuid.UUI
 	if err != nil {
 		return overviewdomain.OverviewResult{}, overviewdomain.ErrInvalidTimezone
 	}
-	startDay := start.In(loc).Format("2006-01-02")
-	// end 为开区间上界，取 end-1ns 所属自然日作为包含上界。
-	endDay := end.Add(-time.Nanosecond).In(loc).Format("2006-01-02")
-
-	union := roaring.New()
-	var totalPV, totalEvents, totalVisits, totalBounces, totalDur int64
-
-	// 当查询窗完整覆盖已折叠归档的历史基线区间 [first_day, archived_before_day) 时，一并纳入总计防止丢数。
-	var archFirst, archBefore time.Time
-	var archRawBM []byte
-	var archPV, archEv, archVisits, archBounces, archDur int64
-	archErr := tx.QueryRow(ctx, `
-		SELECT first_day, archived_before_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec
-		FROM analytics_site_archive_totals
-		WHERE website_id = $1
-	`, websiteID).Scan(&archFirst, &archBefore, &archRawBM, &archPV, &archEv, &archVisits, &archBounces, &archDur)
-	if archErr != nil && !errors.Is(archErr, pgx.ErrNoRows) {
-		return overviewdomain.OverviewResult{}, fmt.Errorf("query site archive totals in range: %w", archErr)
-	}
-	if archErr == nil {
-		archFirstStr := archFirst.UTC().Format("2006-01-02")
-		archLastStr := archBefore.UTC().AddDate(0, 0, -1).Format("2006-01-02")
-		if startDay <= archFirstStr && endDay >= archLastStr {
-			if bm, decErr := decodeBitmap(archRawBM); decErr == nil {
-				union.Or(bm)
-				totalPV += archPV
-				totalEvents += archEv
-				totalVisits += archVisits
-				totalBounces += archBounces
-				totalDur += archDur
-			}
-		}
-	}
-
-	rows, err := tx.Query(ctx, `
-		SELECT to_char(local_day, 'YYYY-MM-DD'), uv_bm, pageviews, events, visits, bounces, total_duration_sec
-		FROM analytics_site_tz_uv_daily
-		WHERE website_id = $1
-		  AND local_day >= $2::date
-		  AND local_day <= $3::date
-		ORDER BY local_day ASC
-	`, websiteID, startDay, endDay)
+	startDay := start.In(loc).Format(time.DateOnly)
+	endDay := end.Add(-time.Nanosecond).In(loc).Format(time.DateOnly)
+	rows, err := tx.Query(ctx, db.ListSiteHistory, websiteID, startDay, endDay)
 	if err != nil {
-		return overviewdomain.OverviewResult{}, fmt.Errorf("query site_tz_uv_daily: %w", err)
+		return overviewdomain.OverviewResult{}, fmt.Errorf("query site history: %w", err)
 	}
 	defer rows.Close()
+	out, _, err := collectSiteHistory(rows, websiteID, siteTZ, true, false)
+	return out, err
+}
 
+// collectSiteHistory 按日有序解码位图，按月汇总只保留当前月并集，避免长窗口驻留全部历史位图。
+func collectSiteHistory(rows pgx.Rows, websiteID uuid.UUID, siteTZ string, includeSeries, allTime bool) (overviewdomain.OverviewResult, overviewdomain.SiteLifetimeTotals, error) {
+	stats := overviewdomain.OverviewStats{WebsiteID: websiteID, Timezone: siteTZ, RouteUsed: overviewdomain.RouteSiteTZBitmap}
+	union := roaring.New()
+	month := roaring.New()
+	var firstDay, archivedBefore string
 	series := make([]overviewdomain.TimeSeriesPoint, 0)
+	var months []overviewdomain.TimeSeriesPoint
+	const monthlyThreshold = 180
 	for rows.Next() {
-		var day string
-		var rawBM []byte
-		var pv, ev, vis, bnc, dur int64
-		if err := rows.Scan(&day, &rawBM, &pv, &ev, &vis, &bnc, &dur); err != nil {
-			return overviewdomain.OverviewResult{}, fmt.Errorf("scan site_tz_uv_daily: %w", err)
+		var item db.ListSiteHistoryRow
+		if err := rows.Scan(&item.LocalDay, &item.ArchivedBefore, &item.UvBm, &item.Pageviews, &item.Events,
+			&item.Visits, &item.Bounces, &item.TotalDurationSec); err != nil {
+			return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, fmt.Errorf("scan site history: %w", err)
 		}
-		bm, decErr := decodeBitmap(rawBM)
-		if decErr != nil {
-			return overviewdomain.OverviewResult{}, decErr
+		bm, err := decodeBitmap(item.UvBm)
+		if err != nil {
+			return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, err
+		}
+		day := item.LocalDay.Time.Format(time.DateOnly)
+		if firstDay == "" {
+			firstDay = day
 		}
 		union.Or(bm)
-		totalPV += pv
-		totalEvents += ev
-		totalVisits += vis
-		totalBounces += bnc
-		totalDur += dur
-		series = append(series, overviewdomain.TimeSeriesPoint{
-			Date:      day,
-			Pageviews: pv,
-			Visitors:  bm.GetCardinality(),
-		})
+		stats.Pageviews += item.Pageviews
+		stats.Events += item.Events
+		stats.Visits += item.Visits
+		stats.Bounces += item.Bounces
+		stats.TotalDurationSec += item.TotalDurationSec
+		if item.ArchivedBefore != "" {
+			// 归档基线代表整个历史区间，不能将全部指标错误计入首日。
+			archivedBefore = item.ArchivedBefore
+			continue
+		}
+		if !includeSeries {
+			continue
+		}
+		if !allTime || len(series) <= monthlyThreshold {
+			series = append(series, overviewdomain.TimeSeriesPoint{
+				Date: day, Pageviews: item.Pageviews, Visitors: bm.GetCardinality(),
+			})
+		}
+		if allTime {
+			key := day[:7]
+			if len(months) == 0 || months[len(months)-1].Date != key {
+				month.Clear()
+				months = append(months, overviewdomain.TimeSeriesPoint{Date: key})
+			}
+			month.Or(bm)
+			current := &months[len(months)-1]
+			current.Pageviews += item.Pageviews
+			current.Visitors = month.GetCardinality()
+		}
 	}
 	if err := rows.Err(); err != nil {
-		return overviewdomain.OverviewResult{}, err
+		return overviewdomain.OverviewResult{}, overviewdomain.SiteLifetimeTotals{}, err
 	}
+	stats.Visitors = union.GetCardinality()
+	granularity := "day"
+	if allTime && len(series) > monthlyThreshold {
+		granularity, series = "month", months
+	}
+	out := overviewdomain.OverviewResult{Stats: stats, Granularity: granularity, Series: series}
+	return out, lifetimeTotals(stats, firstDay, archivedBefore), nil
+}
 
-	return overviewdomain.OverviewResult{
-		Stats: overviewdomain.OverviewStats{
-			WebsiteID:        websiteID,
-			Timezone:         siteTZ,
-			RouteUsed:        overviewdomain.RouteSiteTZBitmap,
-			Pageviews:        totalPV,
-			Events:           totalEvents,
-			Visitors:         union.GetCardinality(),
-			Visits:           totalVisits,
-			Bounces:          totalBounces,
-			TotalDurationSec: totalDur,
-		},
-		Granularity: "day",
-		Series:      series,
-	}, nil
+func lifetimeTotals(stats overviewdomain.OverviewStats, firstDay, archivedBefore string) overviewdomain.SiteLifetimeTotals {
+	return overviewdomain.SiteLifetimeTotals{
+		WebsiteID: stats.WebsiteID, Timezone: stats.Timezone, FirstDay: firstDay, ArchivedBefore: archivedBefore,
+		Pageviews: stats.Pageviews, Events: stats.Events, Visitors: stats.Visitors,
+		Visits: stats.Visits, Bounces: stats.Bounces, TotalDurationSec: stats.TotalDurationSec,
+	}
 }
 
 // HasDimHourlyOverflow 查询指定站点与维度在 [start, end) 窗口内是否触发过高基数溢出保护，

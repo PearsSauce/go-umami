@@ -54,7 +54,13 @@ func (uc *GetLifetime) Handle(ctx context.Context, principalID, websiteID uuid.U
 	}
 
 	cov := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, time.Time{}, time.Time{}, true)
+	applyLifetimeCoverage(&lifetime, cov)
+	return lifetime, nil
+}
+
+func applyLifetimeCoverage(lifetime *overviewdomain.SiteLifetimeTotals, cov overviewdomain.SiteDataCoverage) {
 	lifetime.HasArchivedHistory = cov.HasArchivedHistory
+	lifetime.HistoryGap = cov.HistoryGap
 	lifetime.DetailAvailableSince = cov.DetailAvailableSince
 	if lifetime.FirstDay == "" {
 		lifetime.FirstDay = cov.SummarySince
@@ -62,7 +68,34 @@ func (uc *GetLifetime) Handle(ctx context.Context, principalID, websiteID uuid.U
 	if lifetime.ArchivedBefore == "" {
 		lifetime.ArchivedBefore = cov.ArchivedBefore
 	}
-	return lifetime, nil
+}
+
+// 分享概览与总计均在命中缓存前校验站点和清理边界，避免清理后继续返回旧的完整性声明。
+func readSharedBounds(ctx context.Context, txMgr database.TransactionManager, shares overviewdomain.ShareSiteAccessReader,
+	repo overviewdomain.Repository, slug string,
+) (overviewdomain.ShareScope, overviewdomain.SiteDataBounds, error) {
+	var scope overviewdomain.ShareScope
+	var bounds overviewdomain.SiteDataBounds
+	err := database.RunReadTx(ctx, txMgr, func(txCtx context.Context) error {
+		var err error
+		scope, err = shares.ResolveByShareID(txCtx, slug)
+		if err != nil {
+			return err
+		}
+		bounds, err = repo.QuerySiteDataBounds(txCtx, scope.WebsiteID)
+		return err
+	})
+	return scope, bounds, err
+}
+
+func matchesLifetimeCoverage(cached *overviewdomain.SiteLifetimeTotals, scope overviewdomain.ShareScope, cov overviewdomain.SiteDataCoverage) bool {
+	if cached == nil || cached.WebsiteID != scope.WebsiteID || cached.Timezone != scope.ReportTimezone ||
+		cached.HasArchivedHistory != cov.HasArchivedHistory || cached.HistoryGap != cov.HistoryGap ||
+		cached.ArchivedBefore != cov.ArchivedBefore {
+		return false
+	}
+	a, b := cached.DetailAvailableSince, cov.DetailAvailableSince
+	return a == nil && b == nil || a != nil && b != nil && a.Equal(*b)
 }
 
 // GetSharedTotals 服务 GET /api/share/:slug/totals：
@@ -100,30 +133,26 @@ func (uc *GetSharedTotals) Handle(ctx context.Context, shareID string, now time.
 		now = time.Now().UTC()
 	}
 
+	scope, bounds, err := readSharedBounds(ctx, uc.txMgr, uc.shares, uc.repo, cleanSlug)
+	if err != nil {
+		return overviewdomain.SharedTotalsResult{}, err
+	}
+	cov := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, time.Time{}, time.Time{}, true)
 	cacheKey := "share:totals:" + cleanSlug
-	if uc.cacheStore != nil && uc.cacheStore.Enabled() {
+	cacheable := !bounds.DailyBackfillPending && uc.cacheStore != nil && uc.cacheStore.Enabled()
+	if cacheable {
 		cCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		cached, hit, cErr := cache.GetJSON[overviewdomain.SharedTotalsResult](cCtx, uc.cacheStore, cacheKey)
 		cancel()
-		if cErr == nil && hit {
+		if cErr == nil && hit && matchesLifetimeCoverage(&cached.Lifetime, scope, cov) {
 			return cached, nil
 		}
 	}
 
-	var scope overviewdomain.ShareScope
-	var bounds overviewdomain.SiteDataBounds
 	var lifetime overviewdomain.SiteLifetimeTotals
 	var activeCount uint64
 	if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		var err error
-		scope, err = uc.shares.ResolveByShareID(txCtx, cleanSlug)
-		if err != nil {
-			return err
-		}
-		bounds, err = uc.repo.QuerySiteDataBounds(txCtx, scope.WebsiteID)
-		if err != nil {
-			return err
-		}
 		_, lifetime, err = uc.repo.QuerySiteLifetime(txCtx, scope.WebsiteID, scope.ReportTimezone, false)
 		if err != nil {
 			return err
@@ -134,22 +163,13 @@ func (uc *GetSharedTotals) Handle(ctx context.Context, shareID string, now time.
 		return overviewdomain.SharedTotalsResult{}, err
 	}
 
-	cov := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, time.Time{}, time.Time{}, true)
-	lifetime.HasArchivedHistory = cov.HasArchivedHistory
-	lifetime.DetailAvailableSince = cov.DetailAvailableSince
-	if lifetime.FirstDay == "" {
-		lifetime.FirstDay = cov.SummarySince
-	}
-	if lifetime.ArchivedBefore == "" {
-		lifetime.ArchivedBefore = cov.ArchivedBefore
-	}
-
+	applyLifetimeCoverage(&lifetime, cov)
 	res := overviewdomain.SharedTotalsResult{
 		Website:  scope,
 		Lifetime: lifetime,
 		Active:   activeCount,
 	}
-	if uc.cacheStore != nil && uc.cacheStore.Enabled() {
+	if cacheable {
 		wCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		_ = cache.SetJSON(wCtx, uc.cacheStore, cacheKey, res, sharedTotalsCacheTTL)
 		cancel()

@@ -20,6 +20,13 @@ type AnalyticsCaggUvHourly struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+type AnalyticsDailyBackfill struct {
+	WebsiteID  uuid.UUID `json:"website_id"`
+	NextAt     time.Time `json:"next_at"`
+	Pending    bool      `json:"pending"`
+	HistoryGap bool      `json:"history_gap"`
+}
+
 type AnalyticsDimHourlyOverflow struct {
 	WebsiteID      uuid.UUID `json:"website_id"`
 	UtcHour        time.Time `json:"utc_hour"`
@@ -127,6 +134,63 @@ type IamUserIdentity struct {
 	AvatarUrl     string    `json:"avatar_url"`
 	CreatedAt     time.Time `json:"created_at"`
 	UpdatedAt     time.Time `json:"updated_at"`
+}
+
+type IngestBatchWatermark struct {
+	BatchID      int64         `json:"batch_id"`
+	CommitXid    pgtype.Uint64 `json:"commit_xid"`
+	WebsiteID    uuid.UUID     `json:"website_id"`
+	EventCount   int32         `json:"event_count"`
+	MinCreatedAt time.Time     `json:"min_created_at"`
+	MaxCreatedAt time.Time     `json:"max_created_at"`
+	Processed    bool          `json:"processed"`
+	CreatedAt    time.Time     `json:"created_at"`
+}
+
+type IngestSessionSeq struct {
+	SaltPeriod time.Time `json:"salt_period"`
+	WebsiteID  uuid.UUID `json:"website_id"`
+	SessionID  uuid.UUID `json:"session_id"`
+	SessionSeq int32     `json:"session_seq"`
+	CreatedAt  time.Time `json:"created_at"`
+}
+
+type IngestSiteSeqCounter struct {
+	WebsiteID uuid.UUID `json:"website_id"`
+	LastSeq   int32     `json:"last_seq"`
+}
+
+type IngestWebsiteEvent struct {
+	EventID        uuid.UUID     `json:"event_id"`
+	WebsiteID      uuid.UUID     `json:"website_id"`
+	SessionID      uuid.UUID     `json:"session_id"`
+	SessionSeq     int32         `json:"session_seq"`
+	VisitID        uuid.UUID     `json:"visit_id"`
+	EventType      int16         `json:"event_type"`
+	UrlPath        string        `json:"url_path"`
+	UrlQuery       string        `json:"url_query"`
+	ReferrerPath   string        `json:"referrer_path"`
+	ReferrerQuery  string        `json:"referrer_query"`
+	ReferrerDomain pgtype.Text   `json:"referrer_domain"`
+	PageTitle      string        `json:"page_title"`
+	Hostname       string        `json:"hostname"`
+	Browser        string        `json:"browser"`
+	Os             string        `json:"os"`
+	Device         string        `json:"device"`
+	Screen         string        `json:"screen"`
+	Language       string        `json:"language"`
+	Country        pgtype.Text   `json:"country"`
+	UtmSource      pgtype.Text   `json:"utm_source"`
+	UtmMedium      pgtype.Text   `json:"utm_medium"`
+	UtmCampaign    pgtype.Text   `json:"utm_campaign"`
+	EventName      pgtype.Text   `json:"event_name"`
+	Props          []byte        `json:"props"`
+	CreatedAt      time.Time     `json:"created_at"`
+	BatchID        int64         `json:"batch_id"`
+	Region         pgtype.Text   `json:"region"`
+	City           pgtype.Text   `json:"city"`
+	Latitude       pgtype.Float8 `json:"latitude"`
+	Longitude      pgtype.Float8 `json:"longitude"`
 }
 
 type WorkspaceWebsite struct {

@@ -123,6 +123,9 @@ func (r *RollupRepo) MergeSiteTZDaily(ctx context.Context, websiteID uuid.UUID, 
 			visits += prev.Visits
 			bounces += prev.Bounces
 			durSec += prev.TotalDurationSec
+		} else if d.Pageviews == 0 && d.Events == 0 {
+			// 补齐前尚无基线的旧日期由重建任务覆盖，不能仅因跨日修正创建空日行。
+			continue
 		}
 		if visits < 0 {
 			visits = 0
@@ -230,9 +233,9 @@ func (r *RollupRepo) MergeUTCHourly(ctx context.Context, websiteID uuid.UUID, de
 }
 
 // MergeDimHourly 以批量锁读 + 高基数上限护栏 + 批量 UNNEST 写入合并维度小时位图：
-// 1. 消除逐行 GetDimHourlyForUpdate + UpsertDimHourly 的 2N 往返开销；
-// 2. 单站单小时高基数维度触达上限时优先保留高频维度值并将长尾溢出记入 analytics_dim_hourly_overflow，
-//    避免恶意扫描打爆维表，同时令查询侧命中溢出窗口时透明回落原表保持 100% 精确 UV。
+//  1. 消除逐行 GetDimHourlyForUpdate + UpsertDimHourly 的 2N 往返开销；
+//  2. 单站单小时高基数维度触达上限时优先保留高频维度值并将长尾溢出记入 analytics_dim_hourly_overflow，
+//     避免恶意扫描打爆维表，同时令查询侧命中溢出窗口时透明回落原表保持 100% 精确 UV。
 func (r *RollupRepo) MergeDimHourly(ctx context.Context, websiteID uuid.UUID, deltas []rollupdomain.DimHourlyDelta) error {
 	q, _, err := inTx(ctx)
 	if err != nil {
@@ -547,16 +550,7 @@ func (r *RollupRepo) UpsertVisitSummaries(ctx context.Context, websiteID uuid.UU
 				prevCopy := st
 				prevPtr = &prevCopy
 			}
-			diff := rollupdomain.ComputeVisitTransitionDelta(prevPtr, v)
-			if !v.LocalDay.IsZero() {
-				dayKey := v.LocalDay.Format("2006-01-02")
-				acc := dailyDeltas[dayKey]
-				acc.Visits += diff.Visits
-				acc.Bounces += diff.Bounces
-				acc.TotalDurationSec += diff.TotalDurationSec
-				dailyDeltas[dayKey] = acc
-			}
-
+			rollupdomain.AccumulateVisitChange(dailyDeltas, prevPtr, v)
 			firstAt := v.FirstEventAt
 			if firstAt.IsZero() {
 				firstAt = v.EndedAt
@@ -595,6 +589,9 @@ func (r *RollupRepo) PurgeWebsiteRollups(ctx context.Context, websiteID uuid.UUI
 		return 0, err
 	}
 	var total int64
+	if err := q.DeleteDailyBackfillBySite(ctx, websiteID); err != nil {
+		return 0, err
+	}
 	if n, err := q.DeleteSiteTZDailyBySite(ctx, websiteID); err != nil {
 		return 0, fmt.Errorf("delete site_tz_uv_daily by site: %w", err)
 	} else {

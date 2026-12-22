@@ -131,6 +131,75 @@ func (q *Queries) CountSiteArchiveTotals(ctx context.Context) (int64, error) {
 	return column_1, err
 }
 
+const dailyBackfillEvents = `-- name: DailyBackfillEvents :one
+WITH visits AS (
+    SELECT e.visit_id, e.session_seq,
+           MIN(e.created_at) AS first_at, MAX(e.created_at) AS last_at,
+           COUNT(*) FILTER (WHERE e.event_type = 1) AS total_pv,
+           COUNT(*) FILTER (WHERE e.event_type = 1 AND e.created_at >= $1::timestamptz AND e.created_at < $2::timestamptz) AS pv,
+           COUNT(*) FILTER (WHERE e.event_type = 2 AND e.created_at >= $1::timestamptz AND e.created_at < $2::timestamptz) AS ev
+    FROM ingest_website_events e
+    WHERE e.website_id = $3
+      AND e.created_at >= $4 AND e.created_at < $5
+      AND NOT EXISTS (SELECT 1 FROM ingest_batch_watermark w WHERE NOT w.processed AND w.batch_id = e.batch_id)
+    GROUP BY e.visit_id, e.session_seq
+)
+SELECT COALESCE(ARRAY_AGG(DISTINCT session_seq), ARRAY[]::int[])::int[] AS seqs,
+       COALESCE(SUM(pv), 0)::bigint AS pageviews, COALESCE(SUM(ev), 0)::bigint AS events,
+       COUNT(*) FILTER (WHERE first_at >= $1::timestamptz)::bigint AS visits,
+       COUNT(*) FILTER (WHERE first_at >= $1::timestamptz AND total_pv <= 1)::bigint AS bounces,
+       COALESCE(SUM(ROUND(EXTRACT(EPOCH FROM (last_at - first_at)))) FILTER (WHERE first_at >= $1::timestamptz), 0)::bigint AS duration_sec
+FROM visits WHERE pv + ev > 0
+`
+
+type DailyBackfillEventsParams struct {
+	DayStart  time.Time `json:"day_start"`
+	DayEnd    time.Time `json:"day_end"`
+	WebsiteID uuid.UUID `json:"website_id"`
+	ScanStart time.Time `json:"scan_start"`
+	ScanEnd   time.Time `json:"scan_end"`
+}
+
+type DailyBackfillEventsRow struct {
+	Seqs        []int32 `json:"seqs"`
+	Pageviews   int64   `json:"pageviews"`
+	Events      int64   `json:"events"`
+	Visits      int64   `json:"visits"`
+	Bounces     int64   `json:"bounces"`
+	DurationSec int64   `json:"duration_sec"`
+}
+
+// 未汇总批次继续走原增量路径。只算已提交的汇总贡献，避免后续推进 xid8 时重复累加。
+// 访次 ID 按 UTC 小时生成，扩展扫描到两端的完整小时，将跨午夜访次归入首事件日。
+func (q *Queries) DailyBackfillEvents(ctx context.Context, arg DailyBackfillEventsParams) (DailyBackfillEventsRow, error) {
+	row := q.db.QueryRow(ctx, dailyBackfillEvents,
+		arg.DayStart,
+		arg.DayEnd,
+		arg.WebsiteID,
+		arg.ScanStart,
+		arg.ScanEnd,
+	)
+	var i DailyBackfillEventsRow
+	err := row.Scan(
+		&i.Seqs,
+		&i.Pageviews,
+		&i.Events,
+		&i.Visits,
+		&i.Bounces,
+		&i.DurationSec,
+	)
+	return i, err
+}
+
+const deleteDailyBackfillBySite = `-- name: DeleteDailyBackfillBySite :exec
+DELETE FROM analytics_daily_backfill WHERE website_id = $1
+`
+
+func (q *Queries) DeleteDailyBackfillBySite(ctx context.Context, websiteID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteDailyBackfillBySite, websiteID)
+	return err
+}
+
 const deleteDimHourlyBySite = `-- name: DeleteDimHourlyBySite :execrows
 DELETE FROM analytics_dim_uv_hourly
 WHERE website_id = $1
@@ -302,6 +371,28 @@ func (q *Queries) DeleteVisitSummaryBySite(ctx context.Context, websiteID uuid.U
 	return result.RowsAffected(), nil
 }
 
+const firstPendingDailyEvent = `-- name: FirstPendingDailyEvent :one
+SELECT source.created_at
+FROM analytics_daily_backfill b
+JOIN LATERAL (
+    (SELECT i.created_at FROM ingest_website_events i
+     WHERE i.website_id = b.website_id ORDER BY i.created_at LIMIT 1)
+    UNION ALL
+    (SELECT h.utc_hour AS created_at FROM analytics_cagg_uv_hourly h
+     WHERE h.website_id = b.website_id ORDER BY h.utc_hour LIMIT 1)
+) source ON TRUE
+WHERE b.pending
+ORDER BY source.created_at LIMIT 1
+`
+
+// 部分旧站只剩小时桶，首次检查历史缺口前也须保护这些证据。
+func (q *Queries) FirstPendingDailyEvent(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, firstPendingDailyEvent)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const getDimHourlyForUpdate = `-- name: GetDimHourlyForUpdate :one
 SELECT
     uv_bm, pageviews, events
@@ -392,6 +483,29 @@ func (q *Queries) GetSiteArchiveTotalsForUpdate(ctx context.Context, websiteID u
 		&i.TotalDurationSec,
 	)
 	return i, err
+}
+
+const hasLostHourlyEvents = `-- name: HasLostHourlyEvents :one
+SELECT EXISTS (
+    SELECT 1 FROM (
+        SELECT c.website_id, c.utc_hour, c.pageviews, c.events
+        FROM analytics_cagg_uv_hourly c WHERE c.website_id = $1
+        ORDER BY c.utc_hour LIMIT 1
+    ) h
+    WHERE h.pageviews + h.events > (
+        SELECT COUNT(*) FROM ingest_website_events e
+        WHERE e.website_id = h.website_id AND e.created_at >= h.utc_hour
+          AND e.created_at < h.utc_hour + INTERVAL '1 hour'
+    )
+)::boolean
+`
+
+// 可用的最早小时若比剩余明细多，已过期的历史无法靠回填还原。
+func (q *Queries) HasLostHourlyEvents(ctx context.Context, websiteID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, hasLostHourlyEvents, websiteID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const listDailyRowsMissingVisitStats = `-- name: ListDailyRowsMissingVisitStats :many
@@ -784,6 +898,28 @@ func (q *Queries) ListWebsitesWithExpiredSiteTZDaily(ctx context.Context, localD
 	return items, nil
 }
 
+const lockDailyBackfill = `-- name: LockDailyBackfill :one
+SELECT b.website_id, b.next_at, w.report_timezone
+FROM analytics_daily_backfill b
+JOIN workspace_websites w ON w.id = b.website_id
+WHERE b.pending
+ORDER BY b.next_at, b.website_id
+LIMIT 1 FOR UPDATE OF b
+`
+
+type LockDailyBackfillRow struct {
+	WebsiteID      uuid.UUID `json:"website_id"`
+	NextAt         time.Time `json:"next_at"`
+	ReportTimezone string    `json:"report_timezone"`
+}
+
+func (q *Queries) LockDailyBackfill(ctx context.Context) (LockDailyBackfillRow, error) {
+	row := q.db.QueryRow(ctx, lockDailyBackfill)
+	var i LockDailyBackfillRow
+	err := row.Scan(&i.WebsiteID, &i.NextAt, &i.ReportTimezone)
+	return i, err
+}
+
 const markSiteTZDailyVisitBackfilled = `-- name: MarkSiteTZDailyVisitBackfilled :execrows
 UPDATE analytics_site_tz_uv_daily
 SET visit_stats_backfilled = TRUE,
@@ -805,6 +941,47 @@ func (q *Queries) MarkSiteTZDailyVisitBackfilled(ctx context.Context, arg MarkSi
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const nextDailyEvent = `-- name: NextDailyEvent :one
+SELECT created_at FROM ingest_website_events
+WHERE website_id = $1 AND created_at >= $2
+ORDER BY created_at LIMIT 1
+`
+
+type NextDailyEventParams struct {
+	WebsiteID uuid.UUID `json:"website_id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func (q *Queries) NextDailyEvent(ctx context.Context, arg NextDailyEventParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, nextDailyEvent, arg.WebsiteID, arg.CreatedAt)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
+const updateDailyBackfill = `-- name: UpdateDailyBackfill :exec
+UPDATE analytics_daily_backfill SET next_at = $1, pending = $2,
+    history_gap = history_gap OR $3::boolean
+WHERE website_id = $4
+`
+
+type UpdateDailyBackfillParams struct {
+	NextAt     time.Time `json:"next_at"`
+	Pending    bool      `json:"pending"`
+	HistoryGap bool      `json:"history_gap"`
+	WebsiteID  uuid.UUID `json:"website_id"`
+}
+
+func (q *Queries) UpdateDailyBackfill(ctx context.Context, arg UpdateDailyBackfillParams) error {
+	_, err := q.db.Exec(ctx, updateDailyBackfill,
+		arg.NextAt,
+		arg.Pending,
+		arg.HistoryGap,
+		arg.WebsiteID,
+	)
+	return err
 }
 
 const updateSiteTZDailyVisitStats = `-- name: UpdateSiteTZDailyVisitStats :execrows
@@ -1002,7 +1179,7 @@ func (q *Queries) UpsertSiteArchiveTotals(ctx context.Context, arg UpsertSiteArc
 	return err
 }
 
-const upsertSiteTZDaily = `-- name: UpsertSiteTZDaily :exec
+const upsertSiteTZDaily = `-- name: UpsertSiteTZDaily :execrows
 INSERT INTO analytics_site_tz_uv_daily (
     website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, visit_stats_backfilled, updated_at
 ) VALUES (
@@ -1018,6 +1195,8 @@ SET report_timezone = EXCLUDED.report_timezone,
     total_duration_sec = EXCLUDED.total_duration_sec,
     visit_stats_backfilled = TRUE,
     updated_at = EXCLUDED.updated_at
+WHERE analytics_site_tz_uv_daily.pageviews <= EXCLUDED.pageviews
+  AND analytics_site_tz_uv_daily.events <= EXCLUDED.events
 `
 
 type UpsertSiteTZDailyParams struct {
@@ -1033,8 +1212,9 @@ type UpsertSiteTZDailyParams struct {
 	UpdatedAt        time.Time `json:"updated_at"`
 }
 
-func (q *Queries) UpsertSiteTZDaily(ctx context.Context, arg UpsertSiteTZDailyParams) error {
-	_, err := q.db.Exec(ctx, upsertSiteTZDaily,
+// 部分明细已被旧版清理时，禁止用不完整的源数据覆盖更完整的旧日行。
+func (q *Queries) UpsertSiteTZDaily(ctx context.Context, arg UpsertSiteTZDailyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertSiteTZDaily,
 		arg.WebsiteID,
 		arg.ReportTimezone,
 		arg.LocalDay,
@@ -1046,7 +1226,10 @@ func (q *Queries) UpsertSiteTZDaily(ctx context.Context, arg UpsertSiteTZDailyPa
 		arg.TotalDurationSec,
 		arg.UpdatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertSiteTZDailyBatch = `-- name: UpsertSiteTZDailyBatch :exec

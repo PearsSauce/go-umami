@@ -40,7 +40,7 @@ type ExactUVQuerySpec struct {
 }
 
 // RouteExactUVQuery 执行全时区 100% 精确 UV 路由决策（2026-12-14 定案，闭合 T1）。
-// 严禁对 >=2 个事件维 AND、模糊/正则、JSONB/Cohort、非整点偏移时区或 >90 天跨时区筛选误用位图交集，
+// 严禁对 >=2 个事件维 AND、模糊/正则、JSONB/Cohort、非整点偏移时区筛选或 >90 天跨时区筛选误用位图交集，
 // 违约表现：跨日/半小时时区边界错位或双事件维位图交集导致 UV 假阳性虚增。
 func RouteExactUVQuery(spec ExactUVQuerySpec) (QueryRoute, error) {
 	if !spec.End.After(spec.Start) {
@@ -65,18 +65,25 @@ func RouteExactUVQuery(spec ExactUVQuerySpec) (QueryRoute, error) {
 		return RouteHypercoreExact, nil
 	}
 
-	// 非整点偏移时区（如 Asia/Kolkata +05:30、Asia/Kathmandu +05:45）无法对齐 UTC 小时桶，强制回落原表。
-	if !isWholeHourOffsetInWindow(viewerLoc, spec.Start, spec.End) {
+	// 同区无筛选自然日直接使用当地日期，不要求午夜落在 UTC 整点。
+	hasFilter := spec.SessionDimCount > 0 || spec.EventEqualDimCount > 0
+	if !hasFilter && spec.ViewerTimezone == spec.SiteReportTimezone &&
+		isMidnightInLoc(spec.Start, siteLoc) && isMidnightInLoc(spec.End, siteLoc) {
+		return RouteSiteTZBitmap, nil
+	}
+
+	// 其余查询只有在 UTC 整点对齐且查看时区在整个区间内都符合整点偏移时才能拼接。
+	if !isWholeUTCHour(spec.Start) || !isWholeUTCHour(spec.End) ||
+		!isWholeHourOffsetInWindow(viewerLoc, spec.Start, spec.End) {
 		return RouteHypercoreExact, nil
 	}
 
-	// 查看者时区与站点主报表时区一致，且站点主时区本身为整点偏移时，命中主时区日/月精确位图。
-	if spec.ViewerTimezone == spec.SiteReportTimezone && isWholeHourOffsetInWindow(siteLoc, spec.Start, spec.End) {
+	// 主时区筛选由最终路由继续校验维度、水位与高基数溢出。
+	if hasFilter && spec.ViewerTimezone == spec.SiteReportTimezone {
 		return RouteSiteTZBitmap, nil
 	}
 
 	// 跨整点时区且携带维度筛选时，仅近 90 天命中 dim_uv_hourly，超过 90 天回落 Hypercore。
-	hasFilter := spec.SessionDimCount > 0 || spec.EventEqualDimCount > 0
 	if hasFilter && spec.End.Sub(spec.Start) > 90*24*time.Hour {
 		return RouteHypercoreExact, nil
 	}
@@ -128,56 +135,36 @@ func ResolveOverviewRoute(in OverviewRouteInput) (OverviewRouteDecision, error) 
 	endUTC := in.End.UTC()
 	var singleDim *FilterClause
 
-	if route != RouteHypercoreExact {
-		if !isWholeUTCHour(startUTC) || !isWholeUTCHour(endUTC) {
-			route = RouteHypercoreExact
-		} else if len(in.Filters) == 0 {
-			if route == RouteSiteTZBitmap {
-				loc, locErr := time.LoadLocation(in.SiteReportTimezone)
-				if locErr != nil || !isMidnightInLoc(startUTC, loc) || !isMidnightInLoc(endUTC, loc) {
-					route = RouteUTCHourlySplice
-				}
-			}
-		} else if len(in.Filters) == 1 && in.Filters[0].Op == OpEq {
-			dimCovered := (in.Bounds.DimCompleteSince == nil || !startUTC.Before(in.Bounds.DimCompleteSince.UTC())) &&
-				(in.Bounds.DimEventsCompleteSince == nil || !startUTC.Before(in.Bounds.DimEventsCompleteSince.UTC()))
-			if dimCovered {
-				f := in.Filters[0]
-				route = RouteUTCHourlySplice
-				singleDim = &f
-			} else {
-				route = RouteHypercoreExact
-			}
+	if route != RouteHypercoreExact && len(in.Filters) != 0 {
+		dimCovered := (in.Bounds.DimCompleteSince == nil || !startUTC.Before(*in.Bounds.DimCompleteSince)) &&
+			(in.Bounds.DimEventsCompleteSince == nil || !startUTC.Before(*in.Bounds.DimEventsCompleteSince))
+		if len(in.Filters) == 1 && in.Filters[0].Op == OpEq && dimCovered && isWholeUTCHour(startUTC) && isWholeUTCHour(endUTC) {
+			f := in.Filters[0]
+			route = RouteUTCHourlySplice
+			singleDim = &f
 		} else {
 			route = RouteHypercoreExact
 		}
 	}
 
-	// 全站小时表覆盖护栏：若无筛选查询拟命中 UTC 小时拼接但起始点早于小时表完整覆盖水位，
-	// 有完整明细时回落原表，触及已归档历史时在下方归档保护中收敛至站点主时区日位图。
-	if len(in.Filters) == 0 && route == RouteUTCHourlySplice {
-		hourlyIncomplete := (in.Bounds.HourlyCompleteSince != nil && startUTC.Before(in.Bounds.HourlyCompleteSince.UTC())) ||
-			(in.Bounds.EarliestHourlyAt != nil && startUTC.Before(in.Bounds.EarliestHourlyAt.UTC()) && in.Coverage.DetailCoverage != "full")
-		if hourlyIncomplete {
-			route = RouteHypercoreExact
-		}
-	}
-
-	// 归档保护路由：当无筛选查询触及已清理明细的历史区间时，禁止回落已清空的原表或已超期的小时表，
-	// 自动改走主时区日精确位图并显式标记 timezone_fallback（若查看者时区异于主时区）。
+	// 仅对原本可用小时桶的跨时区归档查询保留主时区回退。
+	// 非整点和同区局部窗口均不能扩成整日，否则会计入范围外的访问。
 	timezoneFallback := false
-	if len(in.Filters) == 0 && in.Coverage.DetailCoverage != "full" {
-		hourlyMissing := route == RouteUTCHourlySplice &&
-			(in.Bounds.EarliestHourlyAt == nil ||
-				startUTC.Before(in.Bounds.EarliestHourlyAt.UTC()) ||
-				(in.Bounds.HourlyCompleteSince != nil && startUTC.Before(in.Bounds.HourlyCompleteSince.UTC())))
-		if route == RouteHypercoreExact || hourlyMissing {
-			route = RouteSiteTZBitmap
-			singleDim = nil
-			if in.ViewerTimezone != in.SiteReportTimezone {
+	if len(in.Filters) == 0 && route == RouteUTCHourlySplice {
+		archived := in.Coverage.DetailCoverage == "partial" || in.Coverage.DetailCoverage == "summary_only"
+		hourlyIncomplete := in.Bounds.HourlyCompleteSince != nil && startUTC.Before(*in.Bounds.HourlyCompleteSince)
+		if hourlyIncomplete || (archived && (in.Bounds.EarliestHourlyAt == nil || startUTC.Before(*in.Bounds.EarliestHourlyAt))) {
+			route = RouteHypercoreExact
+			if archived && in.ViewerTimezone != in.SiteReportTimezone {
+				route = RouteSiteTZBitmap
 				timezoneFallback = true
 			}
 		}
+	}
+
+	// 旧站点回填期间日行仅覆盖部分历史，使用受清理保护的原始事件，避免漏计。
+	if route == RouteSiteTZBitmap && in.Bounds.DailyBackfillPending {
+		return OverviewRouteDecision{Route: RouteHypercoreExact}, nil
 	}
 
 	return OverviewRouteDecision{
@@ -197,18 +184,21 @@ func isMidnightInLoc(t time.Time, loc *time.Location) bool {
 	return l.Hour() == 0 && l.Minute() == 0 && l.Second() == 0 && l.Nanosecond() == 0
 }
 
-// isWholeHourOffsetInWindow 抽样检查查询区间起点、终点及跨季中点的 UTC 偏移是否均为整小时（3600 秒整数倍）。
+// isWholeHourOffsetInWindow 按时区切换点逐段校验，避免跨年查询漏掉半小时夏令时。
 func isWholeHourOffsetInWindow(loc *time.Location, start, end time.Time) bool {
-	checkpoints := []time.Time{
-		start.In(loc),
-		end.In(loc),
-		start.Add(end.Sub(start) / 2).In(loc),
-	}
-	for _, ts := range checkpoints {
+	for ts := start.In(loc); ts.Before(end); {
 		_, offset := ts.Zone()
 		if offset%3600 != 0 {
 			return false
 		}
+		_, next := ts.ZoneBounds()
+		if next.IsZero() {
+			return true
+		}
+		if !next.After(ts) {
+			return false
+		}
+		ts = next
 	}
 	return true
 }

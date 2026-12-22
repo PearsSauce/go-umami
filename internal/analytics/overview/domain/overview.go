@@ -64,6 +64,7 @@ type SiteLifetimeTotals struct {
 	ArchivedBefore       string     `json:"archived_before,omitempty"`
 	DetailAvailableSince *time.Time `json:"detail_available_since,omitempty"`
 	HasArchivedHistory   bool       `json:"has_archived_history"`
+	HistoryGap           bool       `json:"history_gap,omitempty"`
 	Pageviews            int64      `json:"pageviews"`
 	Events               int64      `json:"events"`
 	Visitors             uint64     `json:"visitors"`
@@ -79,6 +80,8 @@ type SiteDataBounds struct {
 	EarliestDailyDay       *time.Time
 	EarliestEventAt        *time.Time
 	EarliestHourlyAt       *time.Time
+	DailyBackfillPending   bool
+	HistoryGap             bool
 	DimCompleteSince       *time.Time
 	DimEventsCompleteSince *time.Time
 	HourlyCompleteSince    *time.Time
@@ -91,6 +94,7 @@ type SiteDataCoverage struct {
 	DetailAvailableSince *time.Time `json:"detail_available_since,omitempty"`
 	ArchivedBefore       string     `json:"archived_before,omitempty"`
 	HasArchivedHistory   bool       `json:"has_archived_history"`
+	HistoryGap           bool       `json:"history_gap,omitempty"`
 }
 
 // EvaluateDataCoverage 纯计算当前查询区间相对于明细与汇总水位的覆盖状态（零 DB 可独立单测）。
@@ -131,27 +135,30 @@ func EvaluateDataCoverage(bounds SiteDataBounds, siteTZ string, start, end time.
 		out.ArchivedBefore = normalizeDayDate(*bounds.ArchivedBeforeDay).Format("2006-01-02")
 	}
 
-	// 当存在已折叠基线，或最早日汇总早于现存最早明细事件日（含全部明细已清理场景）时，判定存在归档历史。
-	hasArchived := bounds.ArchivedBeforeDay != nil ||
+	// 旧站点仅在存在更早汇总或明确的历史缺口时才根据明细推断，小时桶须与事件所属整点比较。
+	olderHour := bounds.EarliestHourlyAt != nil && (bounds.EarliestEventAt == nil ||
+		bounds.EarliestHourlyAt.Before(bounds.EarliestEventAt.UTC().Truncate(time.Hour)))
+	// 回填任务首次运行前，还没有持久化缺口标记。已存在的更早小时行能证实部分历史无法恢复。
+	historyGap := bounds.HistoryGap || (bounds.DailyBackfillPending && olderHour)
+	out.HasArchivedHistory = bounds.HistoryGap ||
+		bounds.ArchivedBeforeDay != nil || olderHour ||
 		(earliestSummaryDay != nil && (earliestEventDay == nil || earliestSummaryDay.Before(*earliestEventDay)))
-	out.HasArchivedHistory = hasArchived
-	if !hasArchived {
+	if !out.HasArchivedHistory {
 		return out
 	}
 
-	if bounds.EarliestEventAt == nil {
+	boundary := bounds.EarliestEventAt
+	if boundary == nil {
 		out.DetailCoverage = "summary_only"
+		out.HistoryGap = historyGap
 		return out
 	}
 
-	detailStart := bounds.EarliestEventAt.UTC()
+	detailStart := boundary.UTC()
 	out.DetailAvailableSince = &detailStart
-	if allTime {
-		out.DetailCoverage = "partial"
-		return out
-	}
-	if start.UTC().Before(detailStart) {
-		if !end.UTC().After(detailStart) {
+	if allTime || start.Before(detailStart) {
+		out.HistoryGap = historyGap
+		if !allTime && !end.After(detailStart) {
 			out.DetailCoverage = "summary_only"
 		} else {
 			out.DetailCoverage = "partial"
@@ -203,6 +210,7 @@ type OverviewStats struct {
 	DetailAvailableSince *time.Time `json:"detail_available_since,omitempty"`
 	ArchivedBefore       string     `json:"archived_before,omitempty"`
 	TimezoneFallback     bool       `json:"timezone_fallback,omitempty"`
+	HistoryGap           bool       `json:"history_gap,omitempty"`
 }
 
 // VisitSummaryStats 表示查询窗与筛选条件下的精确访问次数、跳出次数与总停留秒数。

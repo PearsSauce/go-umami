@@ -35,6 +35,8 @@ type EventRetentionPort interface {
 
 // RollupRetentionPort 为 platform.settings 向 analytics.rollup 声明的分层清理、永久折叠与完整覆盖水位窄口。
 type RollupRetentionPort interface {
+	FirstPendingDailyEvent(ctx context.Context) (*time.Time, error)
+	BackfillDailyStep(ctx context.Context, now time.Time) (progress, written bool, err error)
 	PurgeExpiredDimHourlyBatch(ctx context.Context, dimCutoff time.Time, batchLimit int32) (int64, error)
 	PurgeExpiredVisitSummaryBatch(ctx context.Context, detailCutoff time.Time, batchLimit int32) (int64, error)
 	PurgeExpiredUTCHourly(ctx context.Context, hourlyCutoff time.Time) (int64, error)

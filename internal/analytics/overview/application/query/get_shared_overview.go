@@ -90,32 +90,35 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		return overviewdomain.SharedOverviewResult{}, err
 	}
 
-	cacheKey := buildSharedOverviewCacheKey(shareID, strings.TrimSpace(in.ViewerTimezone), in.Start, in.End, in.AllTime, filters)
-	if uc.cacheStore != nil && uc.cacheStore.Enabled() {
+	scope, bounds, err := readSharedBounds(ctx, uc.txMgr, uc.shares, uc.repo, shareID)
+	if err != nil {
+		return overviewdomain.SharedOverviewResult{}, err
+	}
+	viewerTZ := strings.TrimSpace(in.ViewerTimezone)
+	if viewerTZ == "" {
+		viewerTZ = scope.ReportTimezone
+	}
+	coverage := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, in.Start, in.End, in.AllTime)
+	lifetimeCov := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, time.Time{}, time.Time{}, true)
+	cacheKey := buildSharedOverviewCacheKey(shareID, viewerTZ, in.Start, in.End, in.AllTime, filters)
+	cacheable := !bounds.DailyBackfillPending && uc.cacheStore != nil && uc.cacheStore.Enabled()
+	if cacheable {
 		cCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		cached, hit, cErr := cache.GetJSON[overviewdomain.SharedOverviewResult](cCtx, uc.cacheStore, cacheKey)
 		cancel()
-		if cErr == nil && hit {
+		if cErr == nil && hit && matchesLifetimeCoverage(cached.Lifetime, scope, lifetimeCov) &&
+			cached.Stats.DetailCoverage == coverage.DetailCoverage && cached.Stats.HistoryGap == coverage.HistoryGap {
 			return cached, nil
 		}
 	}
 
-	var scope overviewdomain.ShareScope
-	var bounds overviewdomain.SiteDataBounds
 	var lifetime overviewdomain.SiteLifetimeTotals
 	var lifetimeRes overviewdomain.OverviewResult
 	var activeCount uint64
+	usingLifetime := in.AllTime && len(filters) == 0
 	if err := database.RunReadTx(ctx, uc.txMgr, func(txCtx context.Context) error {
 		var rErr error
-		scope, rErr = uc.shares.ResolveByShareID(txCtx, shareID)
-		if rErr != nil {
-			return rErr
-		}
-		bounds, rErr = uc.repo.QuerySiteDataBounds(txCtx, scope.WebsiteID)
-		if rErr != nil {
-			return rErr
-		}
-		lifetimeRes, lifetime, rErr = uc.repo.QuerySiteLifetime(txCtx, scope.WebsiteID, scope.ReportTimezone, in.AllTime && len(filters) == 0)
+		lifetimeRes, lifetime, rErr = uc.repo.QuerySiteLifetime(txCtx, scope.WebsiteID, scope.ReportTimezone, usingLifetime)
 		if rErr != nil {
 			return rErr
 		}
@@ -125,21 +128,7 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		return overviewdomain.SharedOverviewResult{}, err
 	}
 
-	viewerTZ := strings.TrimSpace(in.ViewerTimezone)
-	if viewerTZ == "" {
-		viewerTZ = scope.ReportTimezone
-	}
-
-	coverage := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, in.Start, in.End, in.AllTime)
-	lifetimeCov := overviewdomain.EvaluateDataCoverage(bounds, scope.ReportTimezone, time.Time{}, time.Time{}, true)
-	lifetime.HasArchivedHistory = lifetimeCov.HasArchivedHistory
-	lifetime.DetailAvailableSince = lifetimeCov.DetailAvailableSince
-	if lifetime.FirstDay == "" {
-		lifetime.FirstDay = lifetimeCov.SummarySince
-	}
-	if lifetime.ArchivedBefore == "" {
-		lifetime.ArchivedBefore = lifetimeCov.ArchivedBefore
-	}
+	applyLifetimeCoverage(&lifetime, lifetimeCov)
 
 	effectiveStart := in.Start
 	effectiveEnd := in.End
@@ -155,7 +144,7 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	var route overviewdomain.QueryRoute
 	timezoneFallback := false
 
-	if in.AllTime && len(filters) == 0 {
+	if usingLifetime {
 		overviewRes = lifetimeRes
 		route = overviewRes.Stats.RouteUsed
 		if viewerTZ != scope.ReportTimezone {
@@ -222,9 +211,8 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 	var topPages, countries, regions, cities []overviewdomain.MetricItem
 	var visitStats overviewdomain.VisitSummaryStats
 	var detailVisitors uint64
-	needVisitFallback := route != overviewdomain.RouteSiteTZBitmap ||
-		len(filters) > 0 ||
-		(overviewRes.Stats.Visits == 0 && (overviewRes.Stats.Pageviews > 0 || overviewRes.Stats.Events > 0))
+	// 日行和无筛选的永久总计已按回填标记取得访次，零值并不意味着缺失。
+	needVisitFallback := route != overviewdomain.RouteSiteTZBitmap && !usingLifetime
 
 	if err := database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
 		var mErr error
@@ -292,7 +280,7 @@ func (uc *GetSharedOverview) Handle(ctx context.Context, in GetSharedOverviewInp
 		Regions:        regions,
 		Cities:         cities,
 	}
-	if uc.cacheStore != nil && uc.cacheStore.Enabled() {
+	if cacheable {
 		wCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 		_ = cache.SetJSON(wCtx, uc.cacheStore, cacheKey, res, sharedOverviewCacheTTL)
 		cancel()
@@ -305,7 +293,7 @@ func buildSharedOverviewCacheKey(shareID, viewerTZ string, start, end time.Time,
 	if allTime {
 		parts = append(parts, viewerTZ, "all_time")
 	} else {
-		parts = append(parts, viewerTZ, start.UTC().Truncate(time.Minute).Format(time.RFC3339), end.UTC().Truncate(time.Minute).Format(time.RFC3339))
+		parts = append(parts, viewerTZ, start.UTC().Format(time.RFC3339Nano), end.UTC().Format(time.RFC3339Nano))
 	}
 	if len(filters) > 0 {
 		fStrs := make([]string, 0, len(filters))

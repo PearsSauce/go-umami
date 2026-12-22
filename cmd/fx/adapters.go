@@ -1203,6 +1203,14 @@ type rollupRetentionPortAdapter struct {
 	rollups rollupdomain.RollupPurger
 }
 
+func (a *rollupRetentionPortAdapter) FirstPendingDailyEvent(ctx context.Context) (*time.Time, error) {
+	return a.rollups.FirstPendingDailyEvent(ctx)
+}
+
+func (a *rollupRetentionPortAdapter) BackfillDailyStep(ctx context.Context, now time.Time) (bool, bool, error) {
+	return a.rollups.BackfillDailyStep(ctx, now)
+}
+
 func (a *rollupRetentionPortAdapter) PurgeExpiredDimHourlyBatch(ctx context.Context, dimCutoff time.Time, batchLimit int32) (int64, error) {
 	return a.rollups.PurgeExpiredDimHourlyBatch(ctx, dimCutoff, batchLimit)
 }

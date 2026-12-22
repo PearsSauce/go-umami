@@ -177,11 +177,8 @@ func (uc *GetOverview) Handle(ctx context.Context, in GetOverviewInput) (overvie
 		return overviewdomain.OverviewResult{}, fmt.Errorf("execute overview query (%s): %w", route, err)
 	}
 
-	// 当命中站点主时区日位图且已包含 6 项核心指标时，直接免除对原始事件大表的全表 visit_id 扫描；
-	// 仅在跨时区小时拼接或存量未回填日行（visits=0 且有流量）时回落原始事件表补齐。
-	needVisitFallback := in.IncludeVisitStats && route != overviewdomain.RouteHypercoreExact &&
-		(route != overviewdomain.RouteSiteTZBitmap || (out.Stats.Visits == 0 && (out.Stats.Pageviews > 0 || out.Stats.Events > 0)))
-	if needVisitFallback {
+	// 日行按回填标记补齐访次。跨午夜的延续访问可能有浏览量而没有新访次，不能用零值触发重算。
+	if in.IncludeVisitStats && route == overviewdomain.RouteUTCHourlySplice {
 		var vs overviewdomain.VisitSummaryStats
 		if err := database.RunReplicaReadTx(ctx, uc.replicaMgr, func(txCtx context.Context) error {
 			var vErr error
@@ -206,6 +203,7 @@ func (uc *GetOverview) Handle(ctx context.Context, in GetOverviewInput) (overvie
 
 func applyCoverageMetadata(stats *overviewdomain.OverviewStats, cov overviewdomain.SiteDataCoverage) {
 	stats.DetailCoverage = cov.DetailCoverage
+	stats.HistoryGap = cov.HistoryGap
 	stats.SummarySince = cov.SummarySince
 	stats.DetailAvailableSince = cov.DetailAvailableSince
 	stats.ArchivedBefore = cov.ArchivedBefore

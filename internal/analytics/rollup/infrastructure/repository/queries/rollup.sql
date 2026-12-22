@@ -6,7 +6,7 @@ WHERE website_id = $1
   AND local_day = ANY($2::date[])
 FOR UPDATE;
 
--- name: UpsertSiteTZDaily :exec
+-- name: UpsertSiteTZDaily :execrows
 INSERT INTO analytics_site_tz_uv_daily (
     website_id, report_timezone, local_day, uv_bm, pageviews, events, visits, bounces, total_duration_sec, visit_stats_backfilled, updated_at
 ) VALUES (
@@ -21,7 +21,10 @@ SET report_timezone = EXCLUDED.report_timezone,
     bounces = EXCLUDED.bounces,
     total_duration_sec = EXCLUDED.total_duration_sec,
     visit_stats_backfilled = TRUE,
-    updated_at = EXCLUDED.updated_at;
+    updated_at = EXCLUDED.updated_at
+-- 部分明细已被旧版清理时，禁止用不完整的源数据覆盖更完整的旧日行。
+WHERE analytics_site_tz_uv_daily.pageviews <= EXCLUDED.pageviews
+  AND analytics_site_tz_uv_daily.events <= EXCLUDED.events;
 
 -- name: UpsertSiteTZDailyBatch :exec
 INSERT INTO analytics_site_tz_uv_daily (
@@ -414,3 +417,75 @@ SET hourly_complete_since = GREATEST(
         EXCLUDED.hourly_complete_since
     ),
     updated_at = EXCLUDED.updated_at;
+
+-- name: DeleteDailyBackfillBySite :exec
+DELETE FROM analytics_daily_backfill WHERE website_id = $1;
+
+-- name: FirstPendingDailyEvent :one
+-- 部分旧站只剩小时桶，首次检查历史缺口前也须保护这些证据。
+SELECT source.created_at
+FROM analytics_daily_backfill b
+JOIN LATERAL (
+    (SELECT i.created_at FROM ingest_website_events i
+     WHERE i.website_id = b.website_id ORDER BY i.created_at LIMIT 1)
+    UNION ALL
+    (SELECT h.utc_hour AS created_at FROM analytics_cagg_uv_hourly h
+     WHERE h.website_id = b.website_id ORDER BY h.utc_hour LIMIT 1)
+) source ON TRUE
+WHERE b.pending
+ORDER BY source.created_at LIMIT 1;
+
+-- name: LockDailyBackfill :one
+SELECT b.website_id, b.next_at, w.report_timezone
+FROM analytics_daily_backfill b
+JOIN workspace_websites w ON w.id = b.website_id
+WHERE b.pending
+ORDER BY b.next_at, b.website_id
+LIMIT 1 FOR UPDATE OF b;
+
+-- name: NextDailyEvent :one
+SELECT created_at FROM ingest_website_events
+WHERE website_id = $1 AND created_at >= $2
+ORDER BY created_at LIMIT 1;
+
+-- name: HasLostHourlyEvents :one
+-- 可用的最早小时若比剩余明细多，已过期的历史无法靠回填还原。
+SELECT EXISTS (
+    SELECT 1 FROM (
+        SELECT c.website_id, c.utc_hour, c.pageviews, c.events
+        FROM analytics_cagg_uv_hourly c WHERE c.website_id = $1
+        ORDER BY c.utc_hour LIMIT 1
+    ) h
+    WHERE h.pageviews + h.events > (
+        SELECT COUNT(*) FROM ingest_website_events e
+        WHERE e.website_id = h.website_id AND e.created_at >= h.utc_hour
+          AND e.created_at < h.utc_hour + INTERVAL '1 hour'
+    )
+)::boolean;
+
+-- name: DailyBackfillEvents :one
+-- 未汇总批次继续走原增量路径。只算已提交的汇总贡献，避免后续推进 xid8 时重复累加。
+-- 访次 ID 按 UTC 小时生成，扩展扫描到两端的完整小时，将跨午夜访次归入首事件日。
+WITH visits AS (
+    SELECT e.visit_id, e.session_seq,
+           MIN(e.created_at) AS first_at, MAX(e.created_at) AS last_at,
+           COUNT(*) FILTER (WHERE e.event_type = 1) AS total_pv,
+           COUNT(*) FILTER (WHERE e.event_type = 1 AND e.created_at >= sqlc.arg(day_start)::timestamptz AND e.created_at < sqlc.arg(day_end)::timestamptz) AS pv,
+           COUNT(*) FILTER (WHERE e.event_type = 2 AND e.created_at >= sqlc.arg(day_start)::timestamptz AND e.created_at < sqlc.arg(day_end)::timestamptz) AS ev
+    FROM ingest_website_events e
+    WHERE e.website_id = sqlc.arg(website_id)
+      AND e.created_at >= sqlc.arg(scan_start) AND e.created_at < sqlc.arg(scan_end)
+      AND NOT EXISTS (SELECT 1 FROM ingest_batch_watermark w WHERE NOT w.processed AND w.batch_id = e.batch_id)
+    GROUP BY e.visit_id, e.session_seq
+)
+SELECT COALESCE(ARRAY_AGG(DISTINCT session_seq), ARRAY[]::int[])::int[] AS seqs,
+       COALESCE(SUM(pv), 0)::bigint AS pageviews, COALESCE(SUM(ev), 0)::bigint AS events,
+       COUNT(*) FILTER (WHERE first_at >= sqlc.arg(day_start)::timestamptz)::bigint AS visits,
+       COUNT(*) FILTER (WHERE first_at >= sqlc.arg(day_start)::timestamptz AND total_pv <= 1)::bigint AS bounces,
+       COALESCE(SUM(ROUND(EXTRACT(EPOCH FROM (last_at - first_at)))) FILTER (WHERE first_at >= sqlc.arg(day_start)::timestamptz), 0)::bigint AS duration_sec
+FROM visits WHERE pv + ev > 0;
+
+-- name: UpdateDailyBackfill :exec
+UPDATE analytics_daily_backfill SET next_at = sqlc.arg(next_at), pending = sqlc.arg(pending),
+    history_gap = history_gap OR sqlc.arg(history_gap)::boolean
+WHERE website_id = sqlc.arg(website_id);

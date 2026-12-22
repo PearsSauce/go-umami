@@ -90,7 +90,7 @@ func (s *RetentionGCService) WithBackfillLimit(limit int32) *RetentionGCService 
 func (s *RetentionGCService) resolveEffectiveCutoffs(
 	ctx context.Context,
 	policy settingsdomain.RetentionPolicy,
-) (detailCutoff, dimCutoff time.Time, hourlyCutoff, summaryDay *time.Time, watermarkCapped bool, err error) {
+) (detailCutoff, dimCutoff time.Time, hourlyCutoff, summaryDay *time.Time, watermarkCapped, pendingDaily bool, err error) {
 	detailCutoff = policy.DetailCutoff.UTC()
 	dimCutoff = policy.DimCutoff.UTC()
 	if policy.HourlyCutoff != nil {
@@ -102,44 +102,56 @@ func (s *RetentionGCService) resolveEffectiveCutoffs(
 		summaryDay = &d
 	}
 
-	var minUnprocessed *time.Time
+	var minUnprocessed, oldestPending *time.Time
 	if err = database.RunReadTx(ctx, s.txMgr, func(txCtx context.Context) error {
 		var qErr error
 		minUnprocessed, qErr = s.events.GetMinUnprocessedWatermarkCreatedAt(txCtx)
+		if qErr != nil {
+			return qErr
+		}
+		oldestPending, qErr = s.rollups.FirstPendingDailyEvent(txCtx)
 		return qErr
 	}); err != nil {
-		return detailCutoff, dimCutoff, hourlyCutoff, summaryDay, false, err
+		return detailCutoff, dimCutoff, hourlyCutoff, summaryDay, false, false, err
 	}
 
 	// 汇总水位护栏：禁止清理尚未汇总进日/小时位图的原始事件，防止漏计总 PV/UV。
-	if minUnprocessed != nil {
-		guard := minUnprocessed.UTC()
+	applyGuard := func(guard time.Time) (capped bool) {
 		if guard.Before(detailCutoff) {
 			detailCutoff = guard
-			watermarkCapped = true
+			capped = true
 		}
 		if guard.Before(dimCutoff) {
 			dimCutoff = guard
-			watermarkCapped = true
+			capped = true
 		}
 		if hourlyCutoff != nil && guard.Before(*hourlyCutoff) {
 			g := guard
 			hourlyCutoff = &g
-			watermarkCapped = true
+			capped = true
 		}
 		if summaryDay != nil {
 			safeGuardDay := time.Date(guard.Year(), guard.Month(), guard.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
 			if safeGuardDay.Before(*summaryDay) {
 				summaryDay = &safeGuardDay
-				watermarkCapped = true
+				capped = true
 			}
 		}
+		return capped
 	}
-	return detailCutoff, dimCutoff, hourlyCutoff, summaryDay, watermarkCapped, nil
+	// 分开上报采集批次积压与存量回填，避免把回填保护误报为未处理的采集批次。
+	if minUnprocessed != nil {
+		watermarkCapped = applyGuard(minUnprocessed.UTC())
+	}
+	if oldestPending != nil {
+		pendingDaily = true
+		applyGuard(oldestPending.UTC().Truncate(time.Hour))
+	}
+	return detailCutoff, dimCutoff, hourlyCutoff, summaryDay, watermarkCapped, pendingDaily, nil
 }
 
 func (s *RetentionGCService) PreviewRetentionPurge(ctx context.Context, policy settingsdomain.RetentionPolicy) (settingsdomain.RetentionGCPreview, error) {
-	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, err := s.resolveEffectiveCutoffs(ctx, policy)
+	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, pendingDaily, err := s.resolveEffectiveCutoffs(ctx, policy)
 	if err != nil {
 		return settingsdomain.RetentionGCPreview{}, err
 	}
@@ -151,7 +163,7 @@ func (s *RetentionGCService) PreviewRetentionPurge(ctx context.Context, policy s
 	}
 
 	backfillMaxDay := time.Date(detailCutoff.Year(), detailCutoff.Month(), detailCutoff.Day(), 0, 0, 0, 0, time.UTC).AddDate(0, 0, 1)
-	backfillCapped := false
+	backfillCapped := pendingDaily
 	var earliestPending *time.Time
 	if err := database.RunReadTx(ctx, s.txMgr, func(txCtx context.Context) error {
 		var qErr error
@@ -284,7 +296,26 @@ func (s *RetentionGCService) RunRetentionPurge(ctx context.Context, policy setti
 		defer release()
 	}
 
-	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, err := s.resolveEffectiveCutoffs(ctx, policy)
+	// 每笔事务只处理一个站点的一个自然日，释放汇总锁后再取下一日。
+	var rebuilt int64
+	for step := int32(0); step < s.backfillLimit; step++ {
+		var progress, written bool
+		if err := database.RunTx(ctx, s.txMgr, func(txCtx context.Context) error {
+			var stepErr error
+			progress, written, stepErr = s.rollups.BackfillDailyStep(txCtx, policy.Now)
+			return stepErr
+		}); err != nil {
+			return settingsdomain.RetentionGCReport{Cutoff: policy.DetailCutoff, BackfilledDailyRows: rebuilt}, err
+		}
+		if !progress {
+			break
+		}
+		if written {
+			rebuilt++
+		}
+	}
+
+	detailCutoff, dimCutoff, hourlyCutoff, summaryDay, capped, pendingDaily, err := s.resolveEffectiveCutoffs(ctx, policy)
 	if err != nil {
 		return settingsdomain.RetentionGCReport{Cutoff: policy.DetailCutoff.UTC()}, err
 	}
@@ -298,6 +329,9 @@ func (s *RetentionGCService) RunRetentionPurge(ctx context.Context, policy setti
 		Cutoff:                  policy.DetailCutoff.UTC(),
 		EffectiveDetailCutoff:   detailCutoff,
 		UnprocessedWatermarkCap: capped,
+		BackfillWatermarkCap:    pendingDaily,
+		HasMore:                 pendingDaily,
+		BackfilledDailyRows:     rebuilt,
 	}
 
 	// 1. 清理明细前先对缺失访次统计的存量历史日行做无损回填；
