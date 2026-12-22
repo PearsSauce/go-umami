@@ -4,7 +4,7 @@ GOPATH_BIN := $(shell go env GOPATH)/bin
 GOLANGCI_LINT := $(shell command -v golangci-lint 2>/dev/null || echo $(GOPATH_BIN)/golangci-lint)
 SQLC := $(shell command -v sqlc 2>/dev/null || echo $(HOME)/.local/bin/sqlc)
 
-.PHONY: build vet lint sqlc-check sql-scan ddlcheck routecheck proccheck txcheck test-unit test-golden test-timescale test-poc-pg18 test-e2e frontend-check build-single-binary build-migrate-cli gates ci
+.PHONY: build vet lint sqlc-check sql-scan ddlcheck routecheck proccheck txcheck test-unit test-golden test-timescale test-poc-pg18 test-e2e frontend-check webembed-check build-single-binary build-migrate-cli gates ci
 
 build:
 	go build ./...
@@ -51,6 +51,9 @@ test-unit:
 test-poc-pg18:
 	go run ./bench/poc/backend --mode=pg18-verify
 
+webembed-check:
+	bun run webembed-check
+
 frontend-check:
 	bun run --cwd packages/tracker build
 	bun run --cwd packages/tracker check:size
@@ -81,7 +84,7 @@ test-golden:
 # 独立入口必须提供专用测试库，避免因跳过实库用例而误判成功。
 test-timescale:
 	@test -n "$$TEST_TIMESCALE_DATABASE_URL" || { echo "TEST_TIMESCALE_DATABASE_URL is required"; exit 1; }
-	go test -v -race -count=1 -run '^TestPhase8Timescale' ./tests/golden
+	go test -v -race -count=1 -run '^TestPhase[0-9]+Timescale' ./tests/golden
 
 # 面向本地运行中的单二进制服务执行真实浏览器端到端冒烟巡检（含深色模式与右侧抽屉定位断言）。
 test-e2e:
@@ -91,4 +94,4 @@ test-e2e:
 gates: build vet lint sql-scan ddlcheck routecheck proccheck txcheck test-unit
 
 # 全栈 CI 一键验收入口（十二道门禁 + 黄金测试 + 双二进制构建）。
-ci: gates sqlc-check test-golden build-single-binary build-migrate-cli
+ci: gates sqlc-check test-golden webembed-check build-single-binary build-migrate-cli

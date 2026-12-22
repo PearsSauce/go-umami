@@ -10,6 +10,7 @@
   ],
   "scripts": {
     "dev:web": "bun run --cwd apps/web dev",
+    "webembed-check": "bun run build:scripts && bun run build:web && bun run ./scripts/check-webembed.ts",
     "build:web": "bun run --cwd apps/web build",
     "build:scripts": "bun run --cwd packages/tracker build",
     "check:scripts": "bun run --cwd packages/tracker check:size",

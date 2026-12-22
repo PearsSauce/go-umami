@@ -1,8 +1,16 @@
-# CNB CI/CD 流水线配置
-# 策略：前端预构建产物同步至 internal/platform/webembed/assets 后随仓库提交，CNB CI 跳过前端构建；
-# 仅变更 apps/web 或 packages/tracker 源码（未同步产物与后端）时自动跳过流水线。
-
-.backend-watch-paths: &backend-watch-paths
+# 主分支与标签按顺序完成源码、嵌入资源、实库和镜像启动检查。PR 不发布镜像。
+.watch-paths: &watch-paths
+  - Makefile
+  - package.json
+  - bun.lock
+  - apps/web/**
+  - packages/tracker/**
+  - scripts/**
+  - deploy/postgres/**
+  - tests/golden/**
+  - bench/poc/**
+  - sqlc.yaml
+  - .dockerignore
   - go.mod
   - go.sum
   - Dockerfile
@@ -26,6 +34,7 @@
     GOPROXY: https://goproxy.cn,direct
   script: |
     set -eu
+    unset HEROUI_AUTH_TOKEN
     # 1. 校验预构建前端与采集脚本已就位
     test -f internal/platform/webembed/assets/dist/index.html
     test -f internal/platform/webembed/assets/scripts/script.js
@@ -49,40 +58,73 @@
     go run ./cmd/txcheck
     go test -race ./shared/... ./internal/... ./cmd/...
 
-# 主分支推送：执行后端检查并构建推送 go-umami 镜像（仅改前端源码自动跳过）
+# HeroUI 凭据须由 CI 在受信任的安装环境注入。外部 PR 不运行带凭据的依赖安装脚本。
+.webembed-check: &webembed-check
+  name: webembed-check
+  image: oven/bun:1.4.5-debian
+  script: |
+    set +x
+    set -eu
+    case "${CNB_EVENT}" in
+      push|tag_push) ;;
+      pull_request)
+        if [ -z "${CNB_PULL_REQUEST_SLUG:-}" ] || [ "$CNB_PULL_REQUEST_SLUG" != "$CNB_REPO_SLUG" ]; then
+          echo 'External PR requires a trusted build to verify HeroUI Pro assets' >&2
+          exit 1
+        fi ;;
+      *) exit 1 ;;
+    esac
+    test -n "${HEROUI_AUTH_TOKEN:-}" || { echo 'HeroUI Pro CI token is required to verify assets' >&2; exit 1; }
+    unset CNB_TOKEN
+    bun install --frozen-lockfile
+    unset HEROUI_AUTH_TOKEN
+    bun run --cwd apps/web typecheck
+    bun run --cwd apps/web lint
+    bun run --cwd apps/web test
+    bun run webembed-check
+    bun run --cwd packages/tracker test
+    bun run --cwd packages/tracker check:size
+
+.publish-stages: &publish-stages
+  - *check-backend-stage
+  - *webembed-check
+  - name: postgres-and-timescaledb
+    timeout: 25m
+    script: sh scripts/cnb-database-check.sh
+  - name: build-smoke-and-push
+    script: |
+      set +x
+      set -eu
+      unset HEROUI_AUTH_TOKEN
+      tag=$CNB_COMMIT_SHORT
+      if [ "$CNB_EVENT" = tag_push ]; then tag=$CNB_BRANCH; fi
+      image="${IMAGE_NAME}:${tag}"
+      docker build --build-arg GOPROXY=https://goproxy.cn,direct -t "$image" -t "${IMAGE_NAME}:latest" .
+      sh scripts/smoke-image.sh "$image"
+      printf '%s' "$CNB_TOKEN" | docker login -u "$CNB_TOKEN_USER_NAME" --password-stdin "$CNB_DOCKER_REGISTRY"
+      docker push "$image"
+      docker push "${IMAGE_NAME}:latest"
+
 main:
   push:
     - name: check-and-build-go-umami
       <<: *go-cache-docker
       services:
         - docker
-      ifModify: *backend-watch-paths
+      ifModify: *watch-paths
       env:
         IMAGE_NAME: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
-      stages:
-        - *check-backend-stage
-        - name: build-and-push-go-umami
-          script: |
-            set -eu
-            docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
-            docker build \
-              --build-arg GOPROXY=https://goproxy.cn,direct \
-              -t "${IMAGE_NAME}:${CNB_COMMIT_SHORT}" \
-              -t "${IMAGE_NAME}:latest" \
-              .
-            docker push "${IMAGE_NAME}:${CNB_COMMIT_SHORT}"
-            docker push "${IMAGE_NAME}:latest"
+      stages: *publish-stages
 
-# Pull Request：仅执行后端与 SQL 门禁，跳过前端构建，不推送镜像
 "**":
   pull_request:
     - name: pr-check-backend
       <<: *go-cache-docker
-      ifModify: *backend-watch-paths
+      ifModify: *watch-paths
       stages:
         - *check-backend-stage
+        - *webembed-check
 
-# Tag 发版：执行检查并按 Tag 号发布 go-umami 镜像
 "$":
   tag_push:
     - name: release-go-umami
@@ -91,16 +133,4 @@ main:
         - docker
       env:
         IMAGE_NAME: ${CNB_DOCKER_REGISTRY}/${CNB_REPO_SLUG_LOWERCASE}
-      stages:
-        - *check-backend-stage
-        - name: release-push-go-umami
-          script: |
-            set -eu
-            docker login -u "${CNB_TOKEN_USER_NAME}" -p "${CNB_TOKEN}" "${CNB_DOCKER_REGISTRY}"
-            docker build \
-              --build-arg GOPROXY=https://goproxy.cn,direct \
-              -t "${IMAGE_NAME}:${CNB_BRANCH}" \
-              -t "${IMAGE_NAME}:latest" \
-              .
-            docker push "${IMAGE_NAME}:${CNB_BRANCH}"
-            docker push "${IMAGE_NAME}:latest"
+      stages: *publish-stages

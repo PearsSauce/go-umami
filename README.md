@@ -173,6 +173,10 @@ scrape_configs:
 
 Retention, funnels, attribution, goals and journeys return `coverage`. A `history_gap` suppresses incomplete results and CSV export. When only `lookback_coverage` has a gap, attribution keeps verified conversions and exposes `source_status` to distinguish unknown, direct and known channels in CSV and MCP results.
 
+### Release checks
+
+Use Bun 1.4.5 with `bun install --frozen-lockfile` and `make webembed-check` to rebuild and compare all assets. On drift, run `make build-single-binary` and include the regenerated embedded files. GitHub and CNB require the HeroUI Pro CI credential `HEROUI_AUTH_TOKEN` during trusted dependency installation. External contributions without credentials require a trusted rebuild. PostgreSQL 18, TimescaleDB and container health checks precede publication. Runtime images remain independent of Bun and Node.
+
 ## Tracking Script & API Integration
 
 ### Embedding `script.js`

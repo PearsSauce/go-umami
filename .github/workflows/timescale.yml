@@ -1,38 +1,40 @@
 name: TimescaleDB upgrade and retention
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/timescale.yml"
-      - "Makefile"
-      - "cmd/fx/**"
-      - "cmd/server/**"
-      - "deploy/postgres/**"
-      - "go.mod"
-      - "go.sum"
-      - "internal/**"
-      - "shared/**"
-      - "tests/golden/**"
-  pull_request:
-    branches: [main]
-    paths:
-      - ".github/workflows/timescale.yml"
-      - "Makefile"
-      - "cmd/fx/**"
-      - "cmd/server/**"
-      - "deploy/postgres/**"
-      - "go.mod"
-      - "go.sum"
-      - "internal/**"
-      - "shared/**"
-      - "tests/golden/**"
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-bookworm
+        env:
+          POSTGRES_DB: umami_ci
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d umami_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+      - name: Verify PostgreSQL migrations, imports and golden queries
+        env:
+          DATABASE_URL: postgres://postgres:ci_only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/umami_ci?sslmode=disable
+        run: |
+          go test -p 1 -race -count=1 ./shared/infrastructure/database ./cmd/server ./cmd/migrate-umami ./tests/golden
+          make SHELL=/bin/bash test-poc-pg18
+
   timescale:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -59,5 +61,5 @@ jobs:
           TEST_TIMESCALE_DATABASE_URL: postgres://postgres:ci_only@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/umami_ci?sslmode=disable
         run: |
           psql "$TEST_TIMESCALE_DATABASE_URL" -X -v ON_ERROR_STOP=1 -f deploy/postgres/init-timescaledb.sql
-          DATABASE_URL="$TEST_TIMESCALE_DATABASE_URL" go test -race -count=1 ./cmd/server ./shared/infrastructure/database
+          DATABASE_URL="$TEST_TIMESCALE_DATABASE_URL" go test -p 1 -race -count=1 ./cmd/server ./shared/infrastructure/database
           make SHELL=/bin/bash test-timescale

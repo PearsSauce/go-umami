@@ -173,6 +173,10 @@ scrape_configs:
 
 留存、漏斗、归因、转化目标和路径流向会返回 `coverage`。出现 `history_gap` 时，控制台提示历史缺口并禁用当前报表导出。仅归因回溯期缺失时，已确认的转化总数仍可使用。此时 `lookback_coverage` 为 `history_gap`，CSV 和 MCP 按 `source_status` 区分已知来源、直接访问和来源未知。
 
+### 发布前检查
+
+使用 Bun 1.4.5 执行 `bun install --frozen-lockfile` 和 `make webembed-check`，重建并核对每个嵌入文件。发现差异时执行 `make build-single-binary` 并纳入更新的嵌入产物。GitHub 与 CNB 需要在可信的依赖安装阶段提供 HeroUI Pro 的 `HEROUI_AUTH_TOKEN`，缺少授权的外部 PR 需要在受信任环境复核。发布前会运行 PostgreSQL 18、TimescaleDB 和容器启动检查，生产镜像仍只包含 Go 程序与静态资源。
+
 ## 采集脚本与接口集成
 
 ### 引入 `script.js`

@@ -7,9 +7,6 @@ on:
     tags:
       - "v*"
     paths-ignore:
-      - "apps/web/**"
-      - "packages/tracker/**"
-      - "deploy/**"
       - ".env*.example"
       - "docker-compose.yml"
       - ".cnb.yml"
@@ -19,9 +16,6 @@ on:
     branches:
       - main
     paths-ignore:
-      - "apps/web/**"
-      - "packages/tracker/**"
-      - "deploy/**"
       - ".env*.example"
       - "docker-compose.yml"
       - ".cnb.yml"
@@ -41,6 +35,33 @@ env:
   IMAGE_NAME: go-umami
 
 jobs:
+  check-databases:
+    uses: ./.github/workflows/timescale.yml
+
+  webembed-check:
+    name: Verify embedded assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    container: oven/bun:1.4.5-debian
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install locked dependencies
+        env:
+          HEROUI_AUTH_TOKEN: ${{ secrets.HEROUI_AUTH_TOKEN }}
+        run: |
+          test -n "$HEROUI_AUTH_TOKEN" || { echo '::error::HeroUI Pro CI token is required to verify assets'; exit 1; }
+          bun install --frozen-lockfile
+      - name: Rebuild and compare every embedded file
+        run: |
+          bun run --cwd apps/web typecheck
+          bun run --cwd apps/web lint
+          bun run --cwd apps/web test
+          bun run webembed-check
+          bun run --cwd packages/tracker test
+          bun run --cwd packages/tracker check:size
+
   check-backend:
     name: SQL and Backend Checks
     runs-on: ubuntu-latest
@@ -73,11 +94,11 @@ jobs:
           go run ./cmd/routecheck
           go run ./cmd/proccheck
           go run ./cmd/txcheck
-          go test ./shared/... ./internal/... ./cmd/...
+          go test -race ./shared/... ./internal/... ./cmd/...
 
   build-and-push:
     name: Build and Push Docker Image (go-umami)
-    needs: check-backend
+    needs: [check-backend, check-databases, webembed-check]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -91,6 +112,14 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+
+      - name: Test startup on both target platforms before publication
+        run: |
+          for arch in amd64 arm64; do
+            image="umami-check:$arch"
+            docker buildx build --platform "linux/$arch" --load --tag "$image" .
+            sh scripts/smoke-image.sh "$image" "linux/$arch"
+          done
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request'
