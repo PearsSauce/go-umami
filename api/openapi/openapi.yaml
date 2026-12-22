@@ -586,7 +586,7 @@ paths:
   /v1/analytics/report/me/{website_id}/retention:
     get:
       operationId: runRetentionReport
-      summary: 执行全时区 100% 精确窗口队列留存分析（自动路由位图/小时拼接/Hypercore）
+      summary: 按查询时区和数据覆盖范围计算队列留存
       parameters:
         - name: website_id
           in: path
@@ -594,6 +594,14 @@ paths:
           schema:
             type: string
             format: uuid
+        - name: start_at
+          in: query
+          description: 查询起点，包含该时刻
+          schema: { type: string, format: date-time }
+        - name: end_at
+          in: query
+          description: 查询终点，不包含该时刻
+          schema: { type: string, format: date-time }
         - name: tz
           in: query
           schema:
@@ -604,7 +612,36 @@ paths:
             type: integer
       responses:
         "200":
-          description: 精确队列留存矩阵
+          description: 覆盖完整时返回精确队列留存矩阵。历史数据不足时 coverage 为 history_gap 且 rows 为空数组。
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [website_id, timezone, route_used, max_days, coverage, rows]
+                properties:
+                  website_id: { type: string, format: uuid }
+                  timezone: { type: string }
+                  route_used: { type: string, enum: [site_tz_bitmap, utc_hourly_splice, hypercore_exact] }
+                  max_days: { type: integer, minimum: 1, maximum: 31 }
+                  coverage: { type: string, enum: [full, history_gap] }
+                  detail_available_since: { type: string, format: date-time }
+                  rows:
+                    type: array
+                    items:
+                      type: object
+                      required: [date, cohort_size, retention]
+                      properties:
+                        date: { type: string, format: date }
+                        cohort_size: { type: integer }
+                        retention:
+                          type: array
+                          items:
+                            type: object
+                            required: [day_offset, visitors, rate]
+                            properties:
+                              day_offset: { type: integer }
+                              visitors: { type: integer }
+                              rate: { type: number }
   /v1/analytics/report/me/{website_id}/attribution:
     post:
       operationId: runAttributionReport

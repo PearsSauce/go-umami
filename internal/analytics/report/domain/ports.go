@@ -60,6 +60,8 @@ type AttributionEvent struct {
 // Repository 定义 analytics.report 只读分析仓储契约；实现首行必须走 inTx(ctx)。
 type Repository interface {
 	LoadFunnelEvents(ctx context.Context, websiteID uuid.UUID, start, end time.Time, paths, eventNames []string) ([]FunnelEvent, error)
+	GetRetentionBounds(ctx context.Context, websiteID uuid.UUID, siteTZ string, start, end time.Time) (RetentionBounds, error)
+	LoadPendingRetentionBitmaps(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time) (map[string]*roaring.Bitmap, error)
 	LoadSiteTZDailyBitmaps(ctx context.Context, websiteID uuid.UUID, siteTZ string, start, end time.Time) (map[string]*roaring.Bitmap, error)
 	LoadUTCHourlySplicedBitmaps(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time) (map[string]*roaring.Bitmap, error)
 	LoadHypercoreDailyBitmaps(ctx context.Context, websiteID uuid.UUID, viewerTZ string, start, end time.Time) (map[string]*roaring.Bitmap, error)

@@ -6,6 +6,13 @@ import (
 
 	"github.com/RoaringBitmap/roaring/v2"
 	"github.com/google/uuid"
+
+	"umami-go/shared/common/timewindow"
+)
+
+const (
+	CoverageFull       = "full"
+	CoverageHistoryGap = "history_gap"
 )
 
 // RetentionCell 表示某个队列日 d 在第 offset 天（d + offset）的精确留存访客数与留存率。
@@ -22,13 +29,15 @@ type RetentionRow struct {
 	Retention  []RetentionCell `json:"retention"`
 }
 
-// RetentionResult 为全时区 100% 精确窗口留存分析响应本体。
+// RetentionResult 仅在 Coverage 为 full 时返回留存矩阵。历史缺失时 Rows 是空数组。
 type RetentionResult struct {
-	WebsiteID uuid.UUID      `json:"website_id"`
-	Timezone  string         `json:"timezone"`
-	RouteUsed RetentionRoute `json:"route_used"`
-	MaxDays   int            `json:"max_days"`
-	Rows      []RetentionRow `json:"rows"`
+	WebsiteID            uuid.UUID      `json:"website_id"`
+	Timezone             string         `json:"timezone"`
+	RouteUsed            RetentionRoute `json:"route_used"`
+	MaxDays              int            `json:"max_days"`
+	Rows                 []RetentionRow `json:"rows"`
+	Coverage             string         `json:"coverage"`
+	DetailAvailableSince *time.Time     `json:"detail_available_since,omitempty"`
 }
 
 // DecideRetentionRoute 依据查看者时区与站点主报表时区决定精确位图加载路线（与 overview 路线判据一致）。
@@ -43,25 +52,24 @@ func DecideRetentionRoute(siteTZ, viewerTZ string, start, end time.Time) (Retent
 	if !end.After(start) {
 		return "", "", ErrInvalidTimeRange
 	}
-	if !isWholeHourLocation(viewerLoc, start, end) {
-		return RetentionRouteHypercoreExact, viewerTZ, nil
-	}
-	if viewerTZ == siteTZ && isMidnightAligned(start, viewerLoc) && isMidnightAligned(end, viewerLoc) {
+	if viewerTZ == siteTZ && timewindow.StartsLocalDay(start, viewerLoc) && timewindow.StartsLocalDay(end, viewerLoc) {
 		return RetentionRouteSiteTZBitmap, viewerTZ, nil
 	}
-	return RetentionRouteUTCHourlySplice, viewerTZ, nil
+	if timewindow.CanUseHours(viewerLoc, start, end) {
+		return RetentionRouteUTCHourlySplice, viewerTZ, nil
+	}
+	return RetentionRouteHypercoreExact, viewerTZ, nil
 }
 
 // EnumerateLocalDays 生成 [start, end) 在目标时区 viewerLoc 下覆盖的全部有序 YYYY-MM-DD 自然日清单。
 func EnumerateLocalDays(start, end time.Time, viewerLoc *time.Location) []string {
-	first := start.In(viewerLoc)
-	last := end.Add(-time.Nanosecond).In(viewerLoc)
-	cur := time.Date(first.Year(), first.Month(), first.Day(), 0, 0, 0, 0, viewerLoc)
-	endDay := time.Date(last.Year(), last.Month(), last.Day(), 0, 0, 0, 0, viewerLoc)
+	// 在日历标签上逐日推进，避免夏令时跳过当地午夜时 AddDate 退回同一天。
+	cur := timewindow.DayLabel(start, viewerLoc)
+	endDay := timewindow.DayLabel(end.Add(-time.Nanosecond), viewerLoc)
 
 	var days []string
 	for !cur.After(endDay) {
-		days = append(days, cur.Format("2006-01-02"))
+		days = append(days, cur.Format(time.DateOnly))
 		cur = cur.AddDate(0, 0, 1)
 	}
 	return days
@@ -134,20 +142,6 @@ func ComputeExactRetention(
 		RouteUsed: route,
 		MaxDays:   maxDays,
 		Rows:      rows,
+		Coverage:  CoverageFull,
 	}
-}
-
-func isWholeHourLocation(loc *time.Location, start, end time.Time) bool {
-	for _, ts := range []time.Time{start, end, start.Add(end.Sub(start) / 2)} {
-		_, offsetSec := ts.In(loc).Zone()
-		if offsetSec%3600 != 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func isMidnightAligned(ts time.Time, loc *time.Location) bool {
-	local := ts.In(loc)
-	return local.Hour() == 0 && local.Minute() == 0 && local.Second() == 0 && local.Nanosecond() == 0
 }

@@ -190,6 +190,8 @@ export interface RetentionResponse {
   timezone: string;
   route_used: "site_tz_bitmap" | "utc_hourly_splice" | "hypercore_exact";
   max_days: number;
+  coverage?: "full" | "history_gap";
+  detail_available_since?: string;
   rows: RetentionRow[];
 }
 

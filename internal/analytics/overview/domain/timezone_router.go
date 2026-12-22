@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/RoaringBitmap/roaring/v2"
+
+	"umami-go/shared/common/timewindow"
 )
 
 // QueryRoute 标识全时区 100% 精确 UV 分层查询路由目标（总报告 §3.2、规范 §8.4）。
@@ -68,13 +70,12 @@ func RouteExactUVQuery(spec ExactUVQuerySpec) (QueryRoute, error) {
 	// 同区无筛选自然日直接使用当地日期，不要求午夜落在 UTC 整点。
 	hasFilter := spec.SessionDimCount > 0 || spec.EventEqualDimCount > 0
 	if !hasFilter && spec.ViewerTimezone == spec.SiteReportTimezone &&
-		isMidnightInLoc(spec.Start, siteLoc) && isMidnightInLoc(spec.End, siteLoc) {
+		timewindow.StartsLocalDay(spec.Start, siteLoc) && timewindow.StartsLocalDay(spec.End, siteLoc) {
 		return RouteSiteTZBitmap, nil
 	}
 
 	// 其余查询只有在 UTC 整点对齐且查看时区在整个区间内都符合整点偏移时才能拼接。
-	if !isWholeUTCHour(spec.Start) || !isWholeUTCHour(spec.End) ||
-		!isWholeHourOffsetInWindow(viewerLoc, spec.Start, spec.End) {
+	if !timewindow.CanUseHours(viewerLoc, spec.Start, spec.End) {
 		return RouteHypercoreExact, nil
 	}
 
@@ -138,7 +139,7 @@ func ResolveOverviewRoute(in OverviewRouteInput) (OverviewRouteDecision, error) 
 	if route != RouteHypercoreExact && len(in.Filters) != 0 {
 		dimCovered := (in.Bounds.DimCompleteSince == nil || !startUTC.Before(*in.Bounds.DimCompleteSince)) &&
 			(in.Bounds.DimEventsCompleteSince == nil || !startUTC.Before(*in.Bounds.DimEventsCompleteSince))
-		if len(in.Filters) == 1 && in.Filters[0].Op == OpEq && dimCovered && isWholeUTCHour(startUTC) && isWholeUTCHour(endUTC) {
+		if len(in.Filters) == 1 && in.Filters[0].Op == OpEq && dimCovered && timewindow.WholeUTCHour(startUTC) && timewindow.WholeUTCHour(endUTC) {
 			f := in.Filters[0]
 			route = RouteUTCHourlySplice
 			singleDim = &f
@@ -172,35 +173,6 @@ func ResolveOverviewRoute(in OverviewRouteInput) (OverviewRouteDecision, error) 
 		SingleDim:        singleDim,
 		TimezoneFallback: timezoneFallback,
 	}, nil
-}
-
-func isWholeUTCHour(t time.Time) bool {
-	u := t.UTC()
-	return u.Minute() == 0 && u.Second() == 0 && u.Nanosecond() == 0
-}
-
-func isMidnightInLoc(t time.Time, loc *time.Location) bool {
-	l := t.In(loc)
-	return l.Hour() == 0 && l.Minute() == 0 && l.Second() == 0 && l.Nanosecond() == 0
-}
-
-// isWholeHourOffsetInWindow 按时区切换点逐段校验，避免跨年查询漏掉半小时夏令时。
-func isWholeHourOffsetInWindow(loc *time.Location, start, end time.Time) bool {
-	for ts := start.In(loc); ts.Before(end); {
-		_, offset := ts.Zone()
-		if offset%3600 != 0 {
-			return false
-		}
-		_, next := ts.ZoneBounds()
-		if next.IsZero() {
-			return true
-		}
-		if !next.After(ts) {
-			return false
-		}
-		ts = next
-	}
-	return true
 }
 
 // RetentionCell 表示窗口精确留存矩阵中的单个单元格（第 dayOffset 天留存人数与比率）。

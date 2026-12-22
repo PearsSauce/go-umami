@@ -35,8 +35,19 @@ func (m *PoolManager) BeginReadOnly(ctx context.Context) (Transaction, error) {
 	return m.primary.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
 }
 
+type replicaSnapshotKey struct{}
+
+// WithReplicaSnapshot 让下一次副本只读事务内的多条查询共用快照。已开启的外层事务沿用其隔离级别。
+func WithReplicaSnapshot(ctx context.Context) context.Context {
+	return context.WithValue(ctx, replicaSnapshotKey{}, true)
+}
+
 func (m *PoolManager) BeginReplicaReadOnly(ctx context.Context) (Transaction, error) {
-	tx, err := m.replica.BeginTx(ctx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
+	opts := pgx.TxOptions{AccessMode: pgx.ReadOnly}
+	if snapshot, _ := ctx.Value(replicaSnapshotKey{}).(bool); snapshot {
+		opts.IsoLevel = pgx.RepeatableRead
+	}
+	tx, err := m.replica.BeginTx(ctx, opts)
 	if err != nil {
 		return nil, err
 	}

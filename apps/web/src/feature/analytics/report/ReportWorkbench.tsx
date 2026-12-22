@@ -47,6 +47,7 @@ import {
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
 import { DateRangeSelector } from "../../../shared/DateRangeSelector";
+import { RetentionHistoryNotice } from "../../../shared/RetentionHistoryNotice";
 import { DownloadIcon } from "../../../shared/icons";
 import { ChartSkeleton, TableRowsSkeleton } from "../../../shared/PageSkeletons";
 import {
@@ -98,7 +99,8 @@ export function ReportWorkbench({
   const [funnelData, setFunnelData] = useState<FunnelResponse | null>(null);
   const [funnelLoading, setFunnelLoading] = useState(false);
 
-  const [retentionTZ, setRetentionTZ] = useState<string>("Asia/Shanghai");
+  const [selectedRetentionTZ, setRetentionTZ] = useState<string | null>(null);
+  const retentionTZ = selectedRetentionTZ ?? timezone;
   const [retentionDays, setRetentionDays] = useState<7 | 14 | 30>(7);
   const [retentionData, setRetentionData] = useState<RetentionResponse | null>(null);
   const [retentionLoading, setRetentionLoading] = useState(false);
@@ -143,25 +145,6 @@ export function ReportWorkbench({
       setFunnelLoading(false);
     }
   }, [token, websiteId, startAt, endAt, windowMinutes, funnelSteps]);
-
-  const loadRetention = useCallback(async () => {
-    if (!websiteId) return;
-    setRetentionLoading(true);
-    setError(null);
-    try {
-      const res = await fetchRetentionReport(token, websiteId, {
-        startAt,
-        endAt,
-        tz: retentionTZ,
-        maxDays: retentionDays,
-      });
-      setRetentionData(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "留存分析失败");
-    } finally {
-      setRetentionLoading(false);
-    }
-  }, [token, websiteId, startAt, endAt, retentionTZ, retentionDays]);
 
   const loadAttribution = useCallback(async () => {
     if (!websiteId) return;
@@ -234,10 +217,23 @@ export function ReportWorkbench({
   }, [activeTab, loadFunnel]);
 
   useEffect(() => {
-    if (activeTab === "retention") {
-      void loadRetention();
-    }
-  }, [activeTab, loadRetention]);
+    if (activeTab !== "retention" || !websiteId) return;
+    let current = true;
+    setRetentionLoading(true);
+    setRetentionData(null);
+    setError(null);
+    void fetchRetentionReport(token, websiteId, { startAt, endAt, tz: retentionTZ, maxDays: retentionDays })
+      .then((result) => {
+        if (current) setRetentionData(result);
+      })
+      .catch((err: unknown) => {
+        if (current) setError(err instanceof Error ? err.message : "留存分析失败");
+      })
+      .finally(() => {
+        if (current) setRetentionLoading(false);
+      });
+    return () => { current = false; };
+  }, [activeTab, token, websiteId, startAt, endAt, retentionTZ, retentionDays]);
 
   useEffect(() => {
     if (activeTab === "attribution") {
@@ -298,6 +294,8 @@ export function ReportWorkbench({
     return points;
   }, [retentionData, retentionDays]);
 
+  const canExportRetention = !retentionLoading && retentionData?.coverage !== "history_gap" && Boolean(retentionData?.rows.length);
+
   const handleExportReportCsv = () => {
     if (activeTab === "funnel" && funnelData?.steps.length) {
       downloadCsv(
@@ -316,7 +314,7 @@ export function ReportWorkbench({
       );
       return;
     }
-    if (activeTab === "retention" && retentionData?.rows.length) {
+    if (activeTab === "retention" && canExportRetention && retentionData) {
       const headers = ["队列日期", "队列访客", ...Array.from({ length: retentionDays + 1 }, (_, i) => `第 ${i} 天`)];
       const rows = retentionData.rows.map((r) => [
         r.date,
@@ -371,7 +369,7 @@ export function ReportWorkbench({
 
   const canExportCurrent =
     (activeTab === "funnel" && Boolean(funnelData?.steps.length)) ||
-    (activeTab === "retention" && Boolean(retentionData?.rows.length)) ||
+    (activeTab === "retention" && canExportRetention) ||
     (activeTab === "attribution" && Boolean(attrData?.items.length)) ||
     (activeTab === "goals" && Boolean(goalsData?.goals.length)) ||
     (activeTab === "journey" && Boolean(journeyData?.paths.length));
@@ -743,6 +741,12 @@ export function ReportWorkbench({
                   </Select.Trigger>
                   <Select.Popover>
                     <ListBox>
+                      {!TIMEZONE_OPTIONS.some((tz) => tz.id === timezone) && (
+                        <ListBox.Item id={timezone} textValue={timezone}>
+                          {timezone}
+                          <ListBox.ItemIndicator />
+                        </ListBox.Item>
+                      )}
                       {TIMEZONE_OPTIONS.map((tz) => (
                         <ListBox.Item key={tz.id} id={tz.id} textValue={tz.label}>
                           {tz.label}
@@ -760,6 +764,8 @@ export function ReportWorkbench({
                   <ChartSkeleton height={200} embedded />
                   <TableRowsSkeleton rows={5} columns={6} wrapped={false} />
                 </div>
+              ) : retentionData?.coverage === "history_gap" ? (
+                <RetentionHistoryNotice result={retentionData} />
               ) : !retentionData || retentionData.rows.length === 0 ? (
                 <EmptyState className="py-12 text-center text-xs text-muted">当前时间范围内暂无留存队列数据</EmptyState>
               ) : (

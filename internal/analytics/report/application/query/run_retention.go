@@ -52,7 +52,7 @@ func (q *RunRetention) Handle(ctx context.Context, in RunRetentionInput) (report
 		return reportdomain.RetentionResult{}, err
 	}
 
-	route, effectiveTZ, err := reportdomain.DecideRetentionRoute(scope.ReportTimezone, in.ViewerTimezone, in.Start, in.End)
+	preferred, effectiveTZ, err := reportdomain.DecideRetentionRoute(scope.ReportTimezone, in.ViewerTimezone, in.Start, in.End)
 	if err != nil {
 		return reportdomain.RetentionResult{}, err
 	}
@@ -60,23 +60,51 @@ func (q *RunRetention) Handle(ctx context.Context, in RunRetentionInput) (report
 	if err != nil {
 		return reportdomain.RetentionResult{}, reportdomain.ErrInvalidTimezone
 	}
-	orderedDays := reportdomain.EnumerateLocalDays(in.Start, in.End, loc)
-
+	var plan reportdomain.RetentionPlan
 	var dayBitmaps map[string]*roaring.Bitmap
-	if err := database.RunReplicaReadTx(ctx, q.replicaTx, func(txCtx context.Context) error {
-		var loadErr error
-		switch route {
-		case reportdomain.RetentionRouteSiteTZBitmap:
-			dayBitmaps, loadErr = q.repo.LoadSiteTZDailyBitmaps(txCtx, scope.WebsiteID, scope.ReportTimezone, in.Start, in.End)
-		case reportdomain.RetentionRouteUTCHourlySplice:
-			dayBitmaps, loadErr = q.repo.LoadUTCHourlySplicedBitmaps(txCtx, scope.WebsiteID, effectiveTZ, in.Start, in.End)
-		default:
-			dayBitmaps, loadErr = q.repo.LoadHypercoreDailyBitmaps(txCtx, scope.WebsiteID, effectiveTZ, in.Start, in.End)
+	if err := database.RunReplicaReadTx(database.WithReplicaSnapshot(ctx), q.replicaTx, func(txCtx context.Context) error {
+		bounds, err := q.repo.GetRetentionBounds(txCtx, scope.WebsiteID, scope.ReportTimezone, in.Start, in.End)
+		if err != nil {
+			return err
 		}
-		return loadErr
+		plan = reportdomain.ResolveRetentionCoverage(preferred, bounds, scope.ReportTimezone, loc, in.Start, in.End)
+		if plan.HistoryGap {
+			return nil
+		}
+
+		load := q.repo.LoadHypercoreDailyBitmaps
+		switch plan.Route {
+		case reportdomain.RetentionRouteSiteTZBitmap:
+			load = q.repo.LoadSiteTZDailyBitmaps
+		case reportdomain.RetentionRouteUTCHourlySplice:
+			load = q.repo.LoadUTCHourlySplicedBitmaps
+		}
+		dayBitmaps, err = load(txCtx, scope.WebsiteID, effectiveTZ, in.Start, in.End)
+		if err != nil || !plan.MergePending {
+			return err
+		}
+		pending, err := q.repo.LoadPendingRetentionBitmaps(txCtx, scope.WebsiteID, effectiveTZ, in.Start, in.End)
+		if err != nil {
+			return err
+		}
+		for day, bm := range pending {
+			if existing := dayBitmaps[day]; existing != nil {
+				existing.Or(bm)
+			} else {
+				dayBitmaps[day] = bm
+			}
+		}
+		return nil
 	}); err != nil {
 		return reportdomain.RetentionResult{}, err
 	}
 
-	return reportdomain.ComputeExactRetention(scope.WebsiteID, effectiveTZ, route, orderedDays, dayBitmaps, in.MaxDays), nil
+	if plan.HistoryGap {
+		result := reportdomain.ComputeExactRetention(scope.WebsiteID, effectiveTZ, plan.Route, nil, nil, in.MaxDays)
+		result.Coverage = reportdomain.CoverageHistoryGap
+		result.DetailAvailableSince = plan.DetailAvailableSince
+		return result, nil
+	}
+	orderedDays := reportdomain.EnumerateLocalDays(in.Start, in.End, loc)
+	return reportdomain.ComputeExactRetention(scope.WebsiteID, effectiveTZ, plan.Route, orderedDays, dayBitmaps, in.MaxDays), nil
 }

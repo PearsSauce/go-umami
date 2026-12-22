@@ -70,6 +70,7 @@ import {
 import { DateRangeSelector } from "../../../shared/DateRangeSelector";
 import { EditIcon, PlusIcon } from "../../../shared/icons";
 import { BoardGridSkeleton, ChartSkeleton, MapSkeleton } from "../../../shared/PageSkeletons";
+import { RetentionHistoryNotice } from "../../../shared/RetentionHistoryNotice";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
 import {
   CATALOG_CATEGORIES,
@@ -180,7 +181,7 @@ export function BoardBuilder({
   }, [activeBoard]);
 
   // 仅针对当前激活看板真实包含的组件类型并发拉取数据，避免无效全量轮询。
-  const loadLiveFeeds = useCallback(async () => {
+  const loadLiveFeeds = useCallback(async (signal: AbortSignal) => {
     if (!selectedWebsiteId || !activeWidgetTypesKey) return;
     const types = new Set(activeWidgetTypesKey.split(","));
     setFeedsLoading(true);
@@ -269,9 +270,12 @@ export function BoardBuilder({
       );
     }
     if (types.has("retention_cohort")) {
+      setRetention(null);
       tasks.push(
         fetchRetentionReport(token, selectedWebsiteId, { startAt, endAt, tz: timezone, maxDays: 7 })
-          .then(setRetention)
+          .then((result) => {
+            if (!signal.aborted) setRetention(result);
+          })
           .catch(() => {}),
       );
     }
@@ -292,11 +296,13 @@ export function BoardBuilder({
     }
 
     await Promise.allSettled(tasks);
-    setFeedsLoading(false);
+    if (!signal.aborted) setFeedsLoading(false);
   }, [token, selectedWebsiteId, activeWidgetTypesKey, startAt, endAt, timezone]);
 
   useEffect(() => {
-    void loadLiveFeeds();
+    const controller = new AbortController();
+    void loadLiveFeeds(controller.signal);
+    return () => controller.abort();
   }, [loadLiveFeeds]);
 
   const filteredCatalog = useMemo(() => {
@@ -663,6 +669,7 @@ export function BoardBuilder({
         );
 
       case "retention_cohort": {
+        if (retention?.coverage === "history_gap") return <RetentionHistoryNotice result={retention} />;
         const rows = (retention?.rows ?? []).filter((r) => r.cohort_size > 0).slice(-4);
         return (
           <div className="flex flex-col gap-2 text-xs tabular-nums">

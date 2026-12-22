@@ -1,3 +1,0 @@
-import{wn as e}from"./index-B1NjERLP.js";function t(e){if(e==null)return``;let t=String(e);return t.includes(`"`)||t.includes(`,`)||t.includes(`
-`)||t.includes(`\r`)?`"${t.replace(/"/g,`""`)}"`:t}function n(e,n){return`\uFEFF${[e.map(t).join(`,`),...n.map(e=>e.map(t).join(`,`))].join(`\r
-`)}`}function r(t,r,i,a){let o=n(r,i),s=new Blob([o],{type:`text/csv;charset=utf-8;`}),c=URL.createObjectURL(s),l=document.createElement(`a`);l.href=c,l.download=t.endsWith(`.csv`)?t:`${t}.csv`,document.body.appendChild(l),l.click(),document.body.removeChild(l),window.setTimeout(()=>URL.revokeObjectURL(c),1e3),e.success(a??`已导出 ${i.length} 行 CSV 数据`)}export{r as t};
