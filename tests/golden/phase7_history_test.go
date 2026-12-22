@@ -45,6 +45,11 @@ func newHistoryFixture(t *testing.T, zone string) *historyFixture {
 	t.Helper()
 	pool, tx, cleanup := openP0TestSchema(t, "p7_history")
 	t.Cleanup(cleanup)
+	return historyFixtureWithPool(t, pool, tx, zone)
+}
+
+func historyFixtureWithPool(t *testing.T, pool *pgxpool.Pool, tx *database.PoolManager, zone string) *historyFixture {
+	t.Helper()
 	ctx := t.Context()
 	sites := websiterepo.NewWebsiteRepo()
 	uid, site := seedP0UserAndSite(t, ctx, tx, userrepo.NewUserRepo(), sites, "history", "history.example", zone)
