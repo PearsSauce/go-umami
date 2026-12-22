@@ -61,7 +61,7 @@ flowchart LR
 | 层级 | 技术选型 |
 | --- | --- |
 | **后端** | Go 1.27、Echo v5、Uber Fx、`pgx/v5`、`sqlc`、`RoaringBitmap/roaring/v2`、`golang.org/x/crypto`（Argon2id） |
-| **存储与缓存** | PostgreSQL 18 + TimescaleDB 2.x（必需）、PostgreSQL 只读副本（可选）、Redis 7/8 `go-redis/v9`（可选） |
+| **存储与缓存** | PostgreSQL 18，启用超表与压缩需要 TimescaleDB 2.x。可选 PostgreSQL 只读副本与 Redis 7/8 `go-redis/v9` |
 | **前端** | Bun 1.4（仅构建与测试工具链）、Vite 8、React 19、TypeScript 6、Tailwind CSS v4、`@heroui/react 3.2.9`、`@heroui-pro/react 1.1.0`、Recharts、MapLibre GL 6 |
 | **采集脚本** | 零依赖 TypeScript IIFE 产物（`packages/tracker`），gzip 体积门禁 <= 2,252 字节（`2.2 KB`） |
 
@@ -129,6 +129,25 @@ BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
 ```
 
 启动后访问 `http://localhost:8080/`，使用引导初始化的管理员账号登录。
+
+### 数据库升级与存量超表补迁
+
+将 `DATABASE_URL` 指向 PostgreSQL 18 主库，使用新版本二进制和表所有者账号直连。先执行只读预检，核对输出中的目标库、schema、版本、待迁移清单和逐表状态。Compose 用户可执行 `docker compose run --rm --no-deps umami db check`，后续命令同样替换二进制路径。
+
+```bash
+./bin/umami-server db check
+```
+
+预检输出 JSON，退出码 0 表示就绪，1 表示待处理或检查失败，2 表示参数或连接配置无效。普通 PostgreSQL 可独立运行。严格验收时加 `--require-timescale`。若 `timescale_preloaded` 为 `null`，当前角色看不到预加载配置，请由管理员核对。迁移记录丢失、同模块版本断档、校验和不符或存在未知版本时，应先核对备份和应用版本，避免手工删除记录重跑。
+
+**写入前先验证备份可恢复，评估剩余磁盘和 WAL 空间，停掉所有写入实例。** 在维护窗口内按需逐步执行。命令不会升级 PostgreSQL 或安装扩展。
+
+1. 若存在待执行的结构迁移，运行 `./bin/umami-server db migrate --apply --timeout 30m`。每份迁移独立提交。大表升级建议在启动服务前完成，服务启动迁移仍限时 60 秒。
+2. 若启用 TimescaleDB，由管理员预加载扩展、按需重启并在目标库执行 `CREATE EXTENSION IF NOT EXISTS timescaledb;`。普通库后装扩展时，历史条件迁移已登记，重启不会补转存量表。执行 `./bin/umami-server db check --require-timescale` 查看待转换表和大小。
+3. 运行 `./bin/umami-server db timescale --apply --timeout 30m`。可加 `--table ingest_website_events` 先处理单表。命令逐表加锁、转换、复查并提交，等待其他升级任务最多 15 秒，单次表锁等待最多 2 秒。超时后先检查锁占用，再次预检并重试。已提交的表会保留，整体回退需恢复备份。发现不兼容的索引、分区或策略时，先人工核对。
+4. 再次执行 `./bin/umami-server db check --require-timescale`，确认 6 张超表和 3 条 7 天压缩策略就绪，再恢复写入。普通 PostgreSQL 只需执行 `db check`。
+
+实库回归使用 `make test-timescale`。请将 `TEST_TIMESCALE_DATABASE_URL` 指向已安装 TimescaleDB 的独立 PostgreSQL 18 测试实例，账号需能创建临时数据库、schema 和扩展。测试会清理自己创建的对象。请勿使用生产库。
 
 ---
 

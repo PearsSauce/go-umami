@@ -61,7 +61,7 @@ The backend enforces strict layered boundaries (`internal/<domain>/<seat>/{domai
 | Layer | Technologies |
 | --- | --- |
 | **Backend** | Go 1.27, Echo v5, Uber Fx, `pgx/v5`, `sqlc`, `RoaringBitmap/roaring/v2`, `golang.org/x/crypto` (Argon2id) |
-| **Storage & Cache** | PostgreSQL 18 + TimescaleDB 2.x (required), PostgreSQL Read Replica (optional), Redis 7/8 via `go-redis/v9` (optional) |
+| **Storage & Cache** | PostgreSQL 18, TimescaleDB 2.x for hypertables and compression, optional PostgreSQL read replica and Redis 7/8 via `go-redis/v9` |
 | **Frontend** | Bun 1.4 (build/test tooling only), Vite 8, React 19, TypeScript 6, Tailwind CSS v4, `@heroui/react 3.2.9`, `@heroui-pro/react 1.1.0`, Recharts, MapLibre GL 6 |
 | **Collector** | Zero-dependency TypeScript IIFE bundle (`packages/tracker`), gzip budget <= 2,252 bytes (`2.2 KB`) |
 
@@ -129,6 +129,25 @@ BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
 ```
 
 Open `http://localhost:8080/` and sign in with the bootstrapped administrator credentials.
+
+### Database upgrades and existing hypertables
+
+Point `DATABASE_URL` directly at the PostgreSQL 18 primary as the table owner. Start with the new binary's read-only check. Verify the database, schema, versions, pending migrations and per-table actions in the JSON output. For Compose, replace the binary path with `docker compose run --rm --no-deps umami`.
+
+```bash
+./bin/umami-server db check
+```
+
+Exit code 0 means ready, 1 means action required or check failed, and 2 indicates invalid arguments or connection configuration. Plain PostgreSQL works independently. Add `--require-timescale` for strict validation. If `timescale_preloaded` is `null`, ask the database administrator to verify the hidden preload setting. When history is missing, a module has gaps, a checksum differs or an applied version is unknown, reconcile the backup and application version before continuing. Keep the migration history intact.
+
+**Verify a restore from backup, budget disk and WAL space, and stop all writers before applying changes.** Run only the applicable steps in a maintenance window. These commands leave PostgreSQL and extension installation to the administrator.
+
+1. For pending schema migrations, run `./bin/umami-server db migrate --apply --timeout 30m`. Each migration commits separately. Migrate large tables before starting the service, which has a 60-second startup migration deadline.
+2. To enable TimescaleDB, have the administrator preload the library, restart as needed and run `CREATE EXTENSION IF NOT EXISTS timescaledb;` in the target database. If the extension was installed later, the original conditional migrations are already recorded. Restarting skips them. Run `./bin/umami-server db check --require-timescale` to identify ordinary tables and their sizes.
+3. Run `./bin/umami-server db timescale --apply --timeout 30m`. Add `--table ingest_website_events` to convert one table first. Each table is locked, converted, checked and committed separately. The command waits up to 15 seconds for another migration and up to 2 seconds per table lock. After a timeout, investigate contention, check again and retry. Committed tables remain converted. A full rollback requires restoring a backup. Review incompatible indexes, partitions or policies manually.
+4. Rerun `./bin/umami-server db check --require-timescale` to verify six hypertables and three seven-day compression policies before resuming writes. For plain PostgreSQL, use `db check` alone.
+
+For integration tests, set `TEST_TIMESCALE_DATABASE_URL` to a dedicated PostgreSQL 18 instance with TimescaleDB installed and run `make test-timescale`. The test account needs permission to create databases, schemas and extensions. The tests remove their own objects. Keep this instance separate from production.
 
 ---
 

@@ -4,8 +4,9 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 
 DO $$
 BEGIN
-    CREATE EXTENSION IF NOT EXISTS roaringbitmap;
-EXCEPTION
-    WHEN undefined_file THEN
-        RAISE NOTICE 'roaringbitmap extension not installed; Go roaring bitmap BYTEA storage remains active';
+    IF EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = 'roaringbitmap') THEN
+        CREATE EXTENSION IF NOT EXISTS roaringbitmap;
+    ELSE
+        RAISE NOTICE 'roaringbitmap unavailable, using Go roaring bitmap BYTEA storage';
+    END IF;
 END $$;
