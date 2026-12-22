@@ -18,6 +18,8 @@ packages/tracker/dist/
 data/
 tmp/
 *.wal
+*.wal.lock
+*.wal.compact
 
 # Local documentation (excluded from git commit and push)
 doc/

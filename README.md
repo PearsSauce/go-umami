@@ -237,7 +237,8 @@ Full copy-ready reference: [.env.optional.example](./.env.optional.example). All
 | --- | --- | --- |
 | `APP_ENV` | `prod` | Runtime mode: `prod` (enforces secret validation, disables demo seed) or `dev` |
 | `LISTEN_ADDR` | `:8080` | HTTP listen address for direct binary execution (`:8080` inside container) |
-| `INGEST_WAL_PATH` | `./data/lane1.wal` | Local ring WAL file path (`/data/lane1.wal` inside container) |
+| `INGEST_WAL_PATH` | `./data/lane1.wal` | Main event WAL path (`/data/lane1.wal` in the container). Use a separate persistent volume or path per instance. Keep the adjacent `.lock` file in place while running. |
+| `INGEST_WAL_SYNC_ON_APPEND` | `false` | Sync each main event batch to disk before acknowledging it. This reduces exposure to power loss at the cost of request latency. The default uses buffered writes. |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | Enable read-only `/api/websites/*` Umami ecosystem compatibility endpoints |
 | `MCP_ENABLED` | `true` | Enable read-only stateless Streamable HTTP MCP endpoint (`POST /mcp`) for AI Agents |
 | `MCP_RATE_LIMIT_PER_MIN` | `60` | Per-API-Key rate limit on `/mcp` (`10`..`600` requests/min) |

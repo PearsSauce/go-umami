@@ -40,6 +40,7 @@ type EnvConfig struct {
 	RedisURL                string
 	RedisKeyPrefix          string
 	IngestWALPath           string
+	IngestWALSyncOnAppend   bool
 	IngestSalt              string
 	FieldEncryptionKey      string
 	CORSAllowedOrigins      []string
@@ -192,6 +193,7 @@ func LoadEnv() EnvConfig {
 	if walPath == "" {
 		walPath = "./data/lane1.wal"
 	}
+	walSync, _ := parseEnvBool("INGEST_WAL_SYNC_ON_APPEND", false)
 	ingestSalt := strings.TrimSpace(os.Getenv("INGEST_SALT"))
 	if ingestSalt == "" && appEnv == EnvDev {
 		ingestSalt = defaultDevIngestSalt
@@ -283,6 +285,7 @@ func LoadEnv() EnvConfig {
 		RedisURL:                strings.TrimSpace(os.Getenv("REDIS_URL")),
 		RedisKeyPrefix:          redisKeyPrefix,
 		IngestWALPath:           walPath,
+		IngestWALSyncOnAppend:   walSync,
 		IngestSalt:              ingestSalt,
 		FieldEncryptionKey:      fieldKey,
 		CORSAllowedOrigins:      origins,

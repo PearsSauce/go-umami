@@ -237,7 +237,8 @@ Umami Go 内置基于官方 Go MCP SDK 的无状态 **Streamable HTTP MCP** 入�
 | --- | --- | --- |
 | `APP_ENV` | `prod` | 运行模式：`prod`（强校验密钥并禁用演示种子）或 `dev`（本地联调） |
 | `LISTEN_ADDR` | `:8080` | 宿主机直跑二进制时的监听地址（容器内固定 `:8080`） |
-| `INGEST_WAL_PATH` | `./data/lane1.wal` | 泳道 1 事件缓冲本地环形 WAL 文件路径（容器内默认 `/data/lane1.wal`） |
+| `INGEST_WAL_PATH` | `./data/lane1.wal` | 主事件 WAL 路径（容器内默认 `/data/lane1.wal`）。每个实例使用独立持久卷或路径，运行时请勿删除同目录的 `.lock` 文件。 |
+| `INGEST_WAL_SYNC_ON_APPEND` | `false` | 启用后，主事件每批写入均在返回成功前执行一次磁盘同步。可降低掉电风险，代价是增加请求延迟。默认使用系统缓冲写入。 |
 | `UMAMI_COMPAT_API_ENABLED` | `true` | 是否开启只读 `/api/websites/*` Umami 生态兼容接口 |
 | `MCP_ENABLED` | `true` | 是否开启面向 AI Agent 的只读无状态 MCP 入口（`POST /mcp`） |
 | `MCP_RATE_LIMIT_PER_MIN` | `60` | `/mcp` 端点单 API Key 每分钟请求限流上限（`10`..`600`） |

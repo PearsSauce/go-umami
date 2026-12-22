@@ -27,7 +27,8 @@ var Module = fx.Module("ingest.event",
 		func(r *eventrepo.EventRepo) eventdomain.WatermarkReader { return r },
 		func(r *eventrepo.EventRepo) eventdomain.EventPurger { return r },
 		func(lc fx.Lifecycle, env config.EnvConfig) (eventdomain.EventBuffer, error) {
-			w, err := eventwal.Open(env.IngestWALPath, eventwal.DefaultMaxBytes)
+			w, err := eventwal.OpenWithOptions(env.IngestWALPath, eventwal.DefaultMaxBytes,
+				eventwal.Options{SyncOnAppend: env.IngestWALSyncOnAppend})
 			if err != nil {
 				return nil, err
 			}

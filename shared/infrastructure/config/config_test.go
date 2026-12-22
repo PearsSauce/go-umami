@@ -2,6 +2,15 @@ package config
 
 import "testing"
 
+func TestIngestWALSyncOnAppend(t *testing.T) {
+	for raw, want := range map[string]bool{"": false, "true": true, "false": false} {
+		t.Setenv("INGEST_WAL_SYNC_ON_APPEND", raw)
+		if got := LoadEnv().IngestWALSyncOnAppend; got != want {
+			t.Errorf("INGEST_WAL_SYNC_ON_APPEND=%q: got %t, want %t", raw, got, want)
+		}
+	}
+}
+
 func TestAppEnvAndProductionSafetyValidation(t *testing.T) {
 	t.Setenv("APP_ENV", "")
 	t.Setenv("INGEST_SALT", "")
