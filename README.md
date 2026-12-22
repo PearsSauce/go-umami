@@ -151,6 +151,8 @@ For integration tests, set `TEST_TIMESCALE_DATABASE_URL` to a dedicated PostgreS
 
 ---
 
+Retention, funnels, attribution, goals and journeys return `coverage`. A `history_gap` suppresses incomplete results and CSV export. When only `lookback_coverage` has a gap, attribution keeps verified conversions and exposes `source_status` to distinguish unknown, direct and known channels in CSV and MCP results.
+
 ## Tracking Script & API Integration
 
 ### Embedding `script.js`

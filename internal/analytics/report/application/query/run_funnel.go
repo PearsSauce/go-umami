@@ -60,7 +60,13 @@ func (q *RunFunnel) Handle(ctx context.Context, in RunFunnelInput) (reportdomain
 	}
 
 	var events []reportdomain.FunnelEvent
-	if err := database.RunReplicaReadTx(ctx, q.replicaTx, func(txCtx context.Context) error {
+	var coverage reportdomain.ReportCoverage
+	if err := database.RunReplicaReadTx(database.WithReplicaSnapshot(ctx), q.replicaTx, func(txCtx context.Context) error {
+		var coverageErr error
+		coverage, coverageErr = detailCoverage(txCtx, q.repo, scope, in.Start, in.End)
+		if coverageErr != nil || coverage.Coverage == reportdomain.CoverageHistoryGap {
+			return coverageErr
+		}
 		var loadErr error
 		events, loadErr = q.repo.LoadFunnelEvents(txCtx, scope.WebsiteID, in.Start, in.End, paths, eventNames)
 		return loadErr
@@ -68,5 +74,10 @@ func (q *RunFunnel) Handle(ctx context.Context, in RunFunnelInput) (reportdomain
 		return reportdomain.FunnelResult{}, err
 	}
 
-	return reportdomain.EvaluateFunnel(scope.WebsiteID, steps, window, events), nil
+	if coverage.Coverage == reportdomain.CoverageHistoryGap {
+		return reportdomain.FunnelResult{ReportCoverage: coverage, WebsiteID: scope.WebsiteID, Steps: []reportdomain.FunnelStepResult{}, WindowMinutes: int(window / time.Minute)}, nil
+	}
+	out := reportdomain.EvaluateFunnel(scope.WebsiteID, steps, window, events)
+	out.ReportCoverage = coverage
+	return out, nil
 }

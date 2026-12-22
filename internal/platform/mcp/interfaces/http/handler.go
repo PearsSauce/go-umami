@@ -299,7 +299,7 @@ func buildMCPServer(ops *mcpquery.OperationsService) *mcp.Server {
 	mcp.AddTool(srv, &mcp.Tool{
 		Name:        "analyze_conversion",
 		Title:       "Analyze Conversion, Retention & Journey",
-		Description: "Run advanced operational conversion reports by mode: goals (multi-goal completion & conversion rates), funnel (2..8 step conversion & dropoff), attribution (first_touch/last_touch by referrer_domain or utm_source), retention (exact timezone daily cohort retention), or journey (top user navigation paths & transitions). Requires analytics:read scope.",
+		Description: "Run advanced operational conversion reports by mode: goals (multi-goal completion & conversion rates), funnel (2..8 step conversion & dropoff), attribution (first_touch/last_touch by referrer_domain or utm_source), retention (exact timezone daily cohort retention), or journey (top user navigation paths & transitions). Check result.coverage and coverage_notice before reporting totals. For attribution, inspect result.lookback_coverage and source_status to distinguish unknown from direct visits. Requires analytics:read scope.",
 		Annotations: readOnlyAnnotations("Analyze Conversion, Retention & Journey"),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in mcpquery.AnalyzeConversionInput) (*mcp.CallToolResult, any, error) {
 		p, err := principalFromCtx(ctx)

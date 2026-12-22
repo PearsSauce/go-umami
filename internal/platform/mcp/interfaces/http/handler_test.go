@@ -99,6 +99,9 @@ func (s *stubAnalyticsReader) RunConversion(_ context.Context, params mcpdomain.
 	if params.Mode == "attribution" && params.GoalType != "path" && params.GoalType != "event" {
 		return mcpdomain.ConversionResult{}, fmt.Errorf("%w: unsupported goal_type %q", mcpdomain.ErrInvalidArgument, params.GoalType)
 	}
+	if params.Mode == "attribution" {
+		return mcpdomain.ConversionResult{Mode: params.Mode, Payload: json.RawMessage(`{"coverage":"full","lookback_coverage":"history_gap","unknown_conversions":1,"items":[{"channel":"(unknown)","source_status":"unknown","conversions":1,"share":100}]}`)}, nil
+	}
 	return mcpdomain.ConversionResult{Mode: params.Mode, Payload: s.convPayload}, nil
 }
 
@@ -534,6 +537,11 @@ func TestMCPAuthAndProtocolLifecycle(t *testing.T) {
 	})
 	if convAttr.Code != http.StatusOK || strings.Contains(convAttr.Body.String(), `"isError":true`) {
 		t.Fatalf("analyze_conversion attribution url alias failed: %d %s", convAttr.Code, convAttr.Body.String())
+	}
+	for _, want := range []string{"coverage_notice", "lookback_coverage", "history_gap", "source_status", "unknown_conversions", "unknown sources"} {
+		if !strings.Contains(convAttr.Body.String(), want) {
+			t.Fatalf("missing %q in attribution response: %s", want, convAttr.Body.String())
+		}
 	}
 }
 

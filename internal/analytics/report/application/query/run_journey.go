@@ -67,7 +67,13 @@ func (q *RunJourney) Handle(ctx context.Context, in RunJourneyInput) (reportdoma
 	}
 
 	var events []reportdomain.JourneyEvent
-	if err := database.RunReplicaReadTx(ctx, q.replicaTx, func(txCtx context.Context) error {
+	var coverage reportdomain.ReportCoverage
+	if err := database.RunReplicaReadTx(database.WithReplicaSnapshot(ctx), q.replicaTx, func(txCtx context.Context) error {
+		var coverageErr error
+		coverage, coverageErr = detailCoverage(txCtx, q.repo, scope, in.Start, in.End)
+		if coverageErr != nil || coverage.Coverage == reportdomain.CoverageHistoryGap {
+			return coverageErr
+		}
 		var loadErr error
 		events, loadErr = q.repo.LoadJourneyPageviews(txCtx, scope.WebsiteID, in.Start, in.End)
 		return loadErr
@@ -75,5 +81,10 @@ func (q *RunJourney) Handle(ctx context.Context, in RunJourneyInput) (reportdoma
 		return reportdomain.JourneyResult{}, err
 	}
 
-	return reportdomain.EvaluateJourney(scope.WebsiteID, cfg, events), nil
+	if coverage.Coverage == reportdomain.CoverageHistoryGap {
+		return reportdomain.JourneyResult{ReportCoverage: coverage, WebsiteID: scope.WebsiteID, Steps: cfg.Steps, StartPath: cfg.StartPath, EndPath: cfg.EndPath, Paths: []reportdomain.JourneyPathItem{}, Transitions: []reportdomain.JourneyTransition{}}, nil
+	}
+	out := reportdomain.EvaluateJourney(scope.WebsiteID, cfg, events)
+	out.ReportCoverage = coverage
+	return out, nil
 }

@@ -151,6 +151,8 @@ BOOTSTRAP_ADMIN_PASSWORD="ChangeMeStrongPass2026" \
 
 ---
 
+留存、漏斗、归因、转化目标和路径流向会返回 `coverage`。出现 `history_gap` 时，控制台提示历史缺口并禁用当前报表导出。仅归因回溯期缺失时，已确认的转化总数仍可使用。此时 `lookback_coverage` 为 `history_gap`，CSV 和 MCP 按 `source_status` 区分已知来源、直接访问和来源未知。
+
 ## 采集脚本与接口集成
 
 ### 引入 `script.js`

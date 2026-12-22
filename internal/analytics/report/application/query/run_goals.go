@@ -60,7 +60,13 @@ func (q *RunGoals) Handle(ctx context.Context, in RunGoalsInput) (reportdomain.G
 
 	var totalVisitors int64
 	var rows []reportdomain.GoalCountRow
-	if err := database.RunReplicaReadTx(ctx, q.replicaTx, func(txCtx context.Context) error {
+	var coverage reportdomain.ReportCoverage
+	if err := database.RunReplicaReadTx(database.WithReplicaSnapshot(ctx), q.replicaTx, func(txCtx context.Context) error {
+		var coverageErr error
+		coverage, coverageErr = detailCoverage(txCtx, q.repo, scope, in.Start, in.End)
+		if coverageErr != nil || coverage.Coverage == reportdomain.CoverageHistoryGap {
+			return coverageErr
+		}
 		var queryErr error
 		totalVisitors, rows, queryErr = q.repo.QueryGoalsSummary(txCtx, scope.WebsiteID, in.Start, in.End, paths, eventNames)
 		return queryErr
@@ -68,5 +74,10 @@ func (q *RunGoals) Handle(ctx context.Context, in RunGoalsInput) (reportdomain.G
 		return reportdomain.GoalsResult{}, err
 	}
 
-	return reportdomain.EvaluateGoals(scope.WebsiteID, totalVisitors, specs, rows), nil
+	if coverage.Coverage == reportdomain.CoverageHistoryGap {
+		return reportdomain.GoalsResult{ReportCoverage: coverage, WebsiteID: scope.WebsiteID, Goals: []reportdomain.GoalMetric{}}, nil
+	}
+	out := reportdomain.EvaluateGoals(scope.WebsiteID, totalVisitors, specs, rows)
+	out.ReportCoverage = coverage
+	return out, nil
 }

@@ -292,6 +292,7 @@ type AnalyzeConversionInput struct {
 }
 
 type AnalyzeConversionOutput struct {
+	CoverageNotice      string                   `json:"coverage_notice,omitempty"`
 	WebsiteID           string                   `json:"website_id"`
 	Mode                string                   `json:"mode"`
 	Window              mcpdomain.ResolvedWindow `json:"window"`
@@ -367,7 +368,17 @@ func (s *OperationsService) AnalyzeConversion(ctx context.Context, p auth.Princi
 		decoded = sanitizeJSONValue(decoded)
 	}
 
+	var notice string
+	if report, ok := decoded.(map[string]any); ok {
+		switch {
+		case report["coverage"] == "history_gap":
+			notice = "Historical data is incomplete. Results are unavailable. Do not interpret empty arrays or counters as zero activity."
+		case report["lookback_coverage"] == "history_gap":
+			notice = "The conversion window is complete but historical touchpoints are missing. Keep unknown sources separate from direct visits."
+		}
+	}
 	return AnalyzeConversionOutput{
+		CoverageNotice:      notice,
 		WebsiteID:           websiteID.String(),
 		Mode:                res.Mode,
 		Window:              win,

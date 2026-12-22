@@ -20,7 +20,7 @@ import {
   ToggleButtonGroup,
   Tooltip,
 } from "@heroui/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import {
   type AttributionResponse,
@@ -47,7 +47,8 @@ import {
   TIMEZONE_OPTIONS,
 } from "../../../shared/dateRange";
 import { DateRangeSelector } from "../../../shared/DateRangeSelector";
-import { RetentionHistoryNotice } from "../../../shared/RetentionHistoryNotice";
+import { ReportHistoryNotice } from "../../../shared/ReportHistoryNotice";
+import { attributionCsvRows, channelLabel, hasHistoryGap } from "../../../shared/reportCoverage";
 import { DownloadIcon } from "../../../shared/icons";
 import { ChartSkeleton, TableRowsSkeleton } from "../../../shared/PageSkeletons";
 import {
@@ -97,13 +98,11 @@ export function ReportWorkbench({
   ]);
   const [windowMinutes, setWindowMinutes] = useState<number>(10080);
   const [funnelData, setFunnelData] = useState<FunnelResponse | null>(null);
-  const [funnelLoading, setFunnelLoading] = useState(false);
 
   const [selectedRetentionTZ, setRetentionTZ] = useState<string | null>(null);
   const retentionTZ = selectedRetentionTZ ?? timezone;
   const [retentionDays, setRetentionDays] = useState<7 | 14 | 30>(7);
   const [retentionData, setRetentionData] = useState<RetentionResponse | null>(null);
-  const [retentionLoading, setRetentionLoading] = useState(false);
 
   const [attrModel, setAttrModel] = useState<"first_touch" | "last_touch">("first_touch");
   const [attrChannel, setAttrChannel] = useState<"referrer_domain" | "utm_source">("referrer_domain");
@@ -111,7 +110,6 @@ export function ReportWorkbench({
   const [goalValue, setGoalValue] = useState<string>("cta_signup");
   const [lookbackDays, setLookbackDays] = useState<number>(30);
   const [attrData, setAttrData] = useState<AttributionResponse | null>(null);
-  const [attrLoading, setAttrLoading] = useState(false);
 
   const [goalSpecs, setGoalSpecs] = useState<GoalSpecInput[]>([
     { name: "访问定价页", type: "path", value: "/pricing" },
@@ -119,139 +117,78 @@ export function ReportWorkbench({
     { name: "阅读文档", type: "path", value: "/docs" },
   ]);
   const [goalsData, setGoalsData] = useState<GoalsResponse | null>(null);
-  const [goalsLoading, setGoalsLoading] = useState(false);
 
   const [journeySteps, setJourneySteps] = useState<number>(4);
   const [journeyStartPath, setJourneyStartPath] = useState<string>("");
   const [journeyEndPath, setJourneyEndPath] = useState<string>("");
   const [journeyData, setJourneyData] = useState<JourneyResponse | null>(null);
-  const [journeyLoading, setJourneyLoading] = useState(false);
 
-  const loadFunnel = useCallback(async () => {
-    if (!websiteId) return;
-    setFunnelLoading(true);
-    setError(null);
-    try {
-      const res = await runFunnelReport(token, websiteId, {
-        start_at: startAt,
-        end_at: endAt,
-        window_minutes: windowMinutes,
-        steps: funnelSteps,
-      });
-      setFunnelData(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "漏斗分析失败");
-    } finally {
-      setFunnelLoading(false);
-    }
-  }, [token, websiteId, startAt, endAt, windowMinutes, funnelSteps]);
+  const [loading, setLoading] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const refresh = () => setRevision((value) => value + 1);
 
-  const loadAttribution = useCallback(async () => {
-    if (!websiteId) return;
-    setAttrLoading(true);
-    setError(null);
-    try {
-      const res = await runAttributionReport(token, websiteId, {
-        start_at: startAt,
-        end_at: endAt,
-        model: attrModel,
-        channel: attrChannel,
-        goal_type: goalType,
-        goal_value: goalValue,
-        lookback_days: lookbackDays,
-      });
-      setAttrData(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "归因分析失败");
-    } finally {
-      setAttrLoading(false);
-    }
-  }, [token, websiteId, startAt, endAt, attrModel, attrChannel, goalType, goalValue, lookbackDays]);
-
-  const loadGoals = useCallback(async () => {
-    if (!websiteId) return;
-    const validSpecs = goalSpecs.filter((g) => g.value.trim() !== "");
-    if (validSpecs.length === 0) return;
-    setGoalsLoading(true);
-    setError(null);
-    try {
-      const res = await runGoalsReport(token, websiteId, {
-        start_at: startAt,
-        end_at: endAt,
-        goals: validSpecs,
-      });
-      setGoalsData(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "转化目标分析失败");
-    } finally {
-      setGoalsLoading(false);
-    }
-  }, [token, websiteId, startAt, endAt, goalSpecs]);
-
-  const loadJourney = useCallback(async () => {
-    if (!websiteId) return;
-    setJourneyLoading(true);
-    setError(null);
-    try {
-      const res = await runJourneyReport(token, websiteId, {
-        start_at: startAt,
-        end_at: endAt,
-        steps: journeySteps,
-        start_path: journeyStartPath.trim() || undefined,
-        end_path: journeyEndPath.trim() || undefined,
-        limit: 30,
-      });
-      setJourneyData(res);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "路径流向分析失败");
-    } finally {
-      setJourneyLoading(false);
-    }
-  }, [token, websiteId, startAt, endAt, journeySteps, journeyStartPath, journeyEndPath]);
-
-  // 仅在对应报表子视图激活时执行重查询，避免首次进入报表页同时触发多路聚合负载。
+  // 切换站点、时间或分析条件后，旧请求不得覆盖新窗口的缺口提示或使旧数据可导出。
   useEffect(() => {
-    if (activeTab === "funnel") {
-      void loadFunnel();
-    }
-  }, [activeTab, loadFunnel]);
-
-  useEffect(() => {
-    if (activeTab !== "retention" || !websiteId) return;
     let current = true;
-    setRetentionLoading(true);
-    setRetentionData(null);
     setError(null);
-    void fetchRetentionReport(token, websiteId, { startAt, endAt, tz: retentionTZ, maxDays: retentionDays })
-      .then((result) => {
-        if (current) setRetentionData(result);
-      })
+    setFunnelData(null);
+    setRetentionData(null);
+    setAttrData(null);
+    setGoalsData(null);
+    setJourneyData(null);
+    if (!websiteId) return;
+
+    async function load() {
+      const range = { start_at: startAt, end_at: endAt };
+      switch (activeTab) {
+        case "funnel": {
+          const result = await runFunnelReport(token, websiteId, { ...range, window_minutes: windowMinutes, steps: funnelSteps });
+          if (current) setFunnelData(result);
+          break;
+        }
+        case "retention": {
+          const result = await fetchRetentionReport(token, websiteId, { startAt, endAt, tz: retentionTZ, maxDays: retentionDays });
+          if (current) setRetentionData(result);
+          break;
+        }
+        case "attribution": {
+          const result = await runAttributionReport(token, websiteId, {
+            ...range, model: attrModel, channel: attrChannel, goal_type: goalType, goal_value: goalValue, lookback_days: lookbackDays,
+          });
+          if (current) setAttrData(result);
+          break;
+        }
+        case "goals": {
+          const goals = goalSpecs.filter((g) => g.value.trim() !== "");
+          if (!goals.length) return;
+          const result = await runGoalsReport(token, websiteId, { ...range, goals });
+          if (current) setGoalsData(result);
+          break;
+        }
+        case "journey": {
+          const result = await runJourneyReport(token, websiteId, {
+            ...range, steps: journeySteps, start_path: journeyStartPath.trim() || undefined,
+            end_path: journeyEndPath.trim() || undefined, limit: 30,
+          });
+          if (current) setJourneyData(result);
+          break;
+        }
+      }
+    }
+
+    setLoading(true);
+    void load()
       .catch((err: unknown) => {
-        if (current) setError(err instanceof Error ? err.message : "留存分析失败");
+        if (current) setError(err instanceof Error ? err.message : "报表加载失败");
       })
       .finally(() => {
-        if (current) setRetentionLoading(false);
+        if (current) setLoading(false);
       });
     return () => { current = false; };
-  }, [activeTab, token, websiteId, startAt, endAt, retentionTZ, retentionDays]);
-
-  useEffect(() => {
-    if (activeTab === "attribution") {
-      void loadAttribution();
-    }
-  }, [activeTab, loadAttribution]);
-
-  useEffect(() => {
-    if (activeTab === "goals") {
-      void loadGoals();
-    }
-  }, [activeTab, loadGoals]);
-
-  useEffect(() => {
-    if (activeTab === "journey") {
-      void loadJourney();
-    }
-  }, [activeTab, loadJourney]);
+  }, [
+    activeTab, revision, token, websiteId, startAt, endAt, windowMinutes, funnelSteps, retentionTZ, retentionDays,
+    attrModel, attrChannel, goalType, goalValue, lookbackDays, goalSpecs, journeySteps, journeyStartPath, journeyEndPath,
+  ]);
 
   const funnelChartData = useMemo<Record<string, string | number>[]>(() => {
     if (!funnelData?.steps.length) return [];
@@ -294,9 +231,16 @@ export function ReportWorkbench({
     return points;
   }, [retentionData, retentionDays]);
 
-  const canExportRetention = !retentionLoading && retentionData?.coverage !== "history_gap" && Boolean(retentionData?.rows.length);
+  const canExportCurrent = !loading && (
+    (activeTab === "funnel" && !hasHistoryGap(funnelData) && Boolean(funnelData?.steps.length)) ||
+    (activeTab === "retention" && !hasHistoryGap(retentionData) && Boolean(retentionData?.rows.length)) ||
+    (activeTab === "attribution" && !hasHistoryGap(attrData) && Boolean(attrData?.items.length)) ||
+    (activeTab === "goals" && !hasHistoryGap(goalsData) && Boolean(goalsData?.goals.length)) ||
+    (activeTab === "journey" && !hasHistoryGap(journeyData) && Boolean(journeyData?.paths.length))
+  );
 
   const handleExportReportCsv = () => {
+    if (!canExportCurrent) return;
     if (activeTab === "funnel" && funnelData?.steps.length) {
       downloadCsv(
         `${websiteName}-funnel.csv`,
@@ -314,7 +258,7 @@ export function ReportWorkbench({
       );
       return;
     }
-    if (activeTab === "retention" && canExportRetention && retentionData) {
+    if (activeTab === "retention" && retentionData) {
       const headers = ["队列日期", "队列访客", ...Array.from({ length: retentionDays + 1 }, (_, i) => `第 ${i} 天`)];
       const rows = retentionData.rows.map((r) => [
         r.date,
@@ -330,8 +274,8 @@ export function ReportWorkbench({
     if (activeTab === "attribution" && attrData?.items.length) {
       downloadCsv(
         `${websiteName}-attribution.csv`,
-        ["归因渠道", "转化访客", "占比"],
-        attrData.items.map((it) => [it.channel, it.conversions, formatPercent(it.share, 1)]),
+        ["归因渠道", "转化访客", "占比", "来源状态", "回溯期覆盖", "完整明细起点"],
+        attributionCsvRows(attrData),
         "已导出渠道归因报表 CSV",
       );
       return;
@@ -367,13 +311,6 @@ export function ReportWorkbench({
     }
   };
 
-  const canExportCurrent =
-    (activeTab === "funnel" && Boolean(funnelData?.steps.length)) ||
-    (activeTab === "retention" && canExportRetention) ||
-    (activeTab === "attribution" && Boolean(attrData?.items.length)) ||
-    (activeTab === "goals" && Boolean(goalsData?.goals.length)) ||
-    (activeTab === "journey" && Boolean(journeyData?.paths.length));
-
   const goalsChartData = useMemo<Record<string, string | number>[]>(() => {
     if (!goalsData?.goals.length) return [];
     return goalsData.goals.map((g) => ({
@@ -398,7 +335,8 @@ export function ReportWorkbench({
   const attributionSlices = useMemo(() => {
     const items = attrData?.items ?? [];
     return items.map((item, idx) => ({
-      channel: item.channel,
+      key: JSON.stringify([item.source_status, item.channel]),
+      channel: channelLabel(item),
       conversions: item.conversions,
       share: item.share,
       fill: ATTRIBUTION_PALETTE[idx % ATTRIBUTION_PALETTE.length],
@@ -586,9 +524,9 @@ export function ReportWorkbench({
                   ) : (
                     <span />
                   )}
-                  <Button size="sm" variant="primary" isDisabled={funnelLoading} onPress={() => void loadFunnel()}>
-                    {funnelLoading && <Spinner size="sm" color="current" />}
-                    <span>{funnelLoading ? "运行中..." : "运行漏斗"}</span>
+                  <Button size="sm" variant="primary" isDisabled={loading} onPress={refresh}>
+                    {loading && <Spinner size="sm" color="current" />}
+                    <span>{loading ? "运行中..." : "运行漏斗"}</span>
                   </Button>
                 </div>
               </Card.Content>
@@ -693,7 +631,9 @@ export function ReportWorkbench({
                     );
                   })}
                 </div>
-                {!funnelLoading && (!funnelData || funnelData.steps.length === 0) && (
+                {funnelData?.coverage === "history_gap" ? (
+                  <ReportHistoryNotice label="转化漏斗" result={funnelData} timezone={timezone} />
+                ) : !loading && (!funnelData || funnelData.steps.length === 0) && (
                   <EmptyState className="py-12 text-center text-xs text-muted">暂无漏斗结果</EmptyState>
                 )}
               </Card.Content>
@@ -759,13 +699,13 @@ export function ReportWorkbench({
               </div>
             </Card.Header>
             <Card.Content className="flex flex-col gap-5">
-              {retentionLoading && !retentionData ? (
+              {loading && !retentionData ? (
                 <div className="flex flex-col gap-5">
                   <ChartSkeleton height={200} embedded />
                   <TableRowsSkeleton rows={5} columns={6} wrapped={false} />
                 </div>
               ) : retentionData?.coverage === "history_gap" ? (
-                <RetentionHistoryNotice result={retentionData} />
+                <ReportHistoryNotice label="留存" result={retentionData} timezone={retentionData.timezone} />
               ) : !retentionData || retentionData.rows.length === 0 ? (
                 <EmptyState className="py-12 text-center text-xs text-muted">当前时间范围内暂无留存队列数据</EmptyState>
               ) : (
@@ -994,17 +934,18 @@ export function ReportWorkbench({
                   </Select.Popover>
                 </Select>
 
-                <Button size="sm" variant="primary" isDisabled={attrLoading} onPress={() => void loadAttribution()}>
-                  {attrLoading && <Spinner size="sm" color="current" />}
-                  <span>{attrLoading ? "计算中..." : "运行归因"}</span>
+                <Button size="sm" variant="primary" isDisabled={loading} onPress={refresh}>
+                  {loading && <Spinner size="sm" color="current" />}
+                  <span>{loading ? "计算中..." : "运行归因"}</span>
                 </Button>
               </div>
               <div className="text-xs text-muted tabular-nums">
-                总转化访客：<strong className="text-foreground">{formatExactNumber(attrData?.total_conversions ?? 0)}</strong>
+                总转化访客：<strong className="text-foreground">{!attrData || hasHistoryGap(attrData) ? "—" : formatExactNumber(attrData.total_conversions)}</strong>
               </div>
             </Card.Header>
 
-            <Card.Content>
+            <Card.Content className="flex flex-col gap-5">
+              {attrData && <ReportHistoryNotice label="渠道归因" result={attrData} timezone={timezone} />}
               {attributionSlices.length > 0 ? (
                 <div className="grid grid-cols-1 items-center gap-6 lg:grid-cols-12">
                   <div className="relative lg:col-span-5">
@@ -1027,21 +968,21 @@ export function ReportWorkbench({
                         strokeWidth={0}
                       >
                         {attributionSlices.map((slice) => (
-                          <PieChart.Cell key={slice.channel} fill={slice.fill} />
+                          <PieChart.Cell key={slice.key} fill={slice.fill} />
                         ))}
                       </PieChart.Pie>
                     </PieChart>
                     <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center tabular-nums">
                       <span className="text-[11px] text-muted">总转化</span>
                       <span className="text-2xl font-bold tracking-tight text-foreground">
-                        {formatExactNumber(attrData?.total_conversions ?? 0)}
+                        {!attrData || hasHistoryGap(attrData) ? "—" : formatExactNumber(attrData.total_conversions)}
                       </span>
                     </div>
                   </div>
 
                   <div className="flex flex-col gap-3 lg:col-span-7">
                     {attributionSlices.map((item) => (
-                      <div key={item.channel} className="flex flex-col gap-1.5 text-[13px]">
+                      <div key={item.key} className="flex flex-col gap-1.5 text-[13px]">
                         <div className="flex items-center justify-between gap-3">
                           <span className="inline-flex min-w-0 items-center gap-2 font-medium text-foreground">
                             <span
@@ -1071,7 +1012,7 @@ export function ReportWorkbench({
                     ))}
                   </div>
                 </div>
-              ) : attrData ? (
+              ) : attrData && !hasHistoryGap(attrData) ? (
                 <EmptyState className="py-12 text-center text-xs text-muted">
                   当前时间范围内暂无匹配目标的转化记录
                 </EmptyState>
@@ -1181,9 +1122,9 @@ export function ReportWorkbench({
                   ) : (
                     <span />
                   )}
-                  <Button size="sm" variant="primary" isDisabled={goalsLoading} onPress={() => void loadGoals()}>
-                    {goalsLoading && <Spinner size="sm" color="current" />}
-                    <span>{goalsLoading ? "计算中..." : "评估目标"}</span>
+                  <Button size="sm" variant="primary" isDisabled={loading} onPress={refresh}>
+                    {loading && <Spinner size="sm" color="current" />}
+                    <span>{loading ? "计算中..." : "评估目标"}</span>
                   </Button>
                 </div>
               </Card.Content>
@@ -1194,11 +1135,13 @@ export function ReportWorkbench({
                 <Card.Title className="text-sm">转化目标达成情况</Card.Title>
                 <span className="text-xs text-muted tabular-nums">
                   统计窗口总访客：
-                  <strong className="text-foreground">{formatExactNumber(goalsData?.total_visitors ?? 0)}</strong>
+                  <strong className="text-foreground">{!goalsData || hasHistoryGap(goalsData) ? "—" : formatExactNumber(goalsData.total_visitors)}</strong>
                 </span>
               </Card.Header>
               <Card.Content className="flex flex-col gap-5">
-                {goalsLoading && !goalsData ? (
+                {goalsData?.coverage === "history_gap" ? (
+                  <ReportHistoryNotice label="转化目标" result={goalsData} timezone={timezone} />
+                ) : loading && !goalsData ? (
                   <ChartSkeleton height={220} embedded />
                 ) : goalsData && goalsData.goals.length > 0 ? (
                   <>
@@ -1351,17 +1294,19 @@ export function ReportWorkbench({
                   <Input placeholder="终点路径（如 /pricing）" className="font-mono text-xs" />
                 </TextField>
 
-                <Button size="sm" variant="primary" isDisabled={journeyLoading} onPress={() => void loadJourney()}>
-                  {journeyLoading && <Spinner size="sm" color="current" />}
-                  <span>{journeyLoading ? "分析中..." : "分析路径"}</span>
+                <Button size="sm" variant="primary" isDisabled={loading} onPress={refresh}>
+                  {loading && <Spinner size="sm" color="current" />}
+                  <span>{loading ? "分析中..." : "分析路径"}</span>
                 </Button>
               </div>
               <div className="text-xs text-muted tabular-nums">
-                匹配访问次：<strong className="text-foreground">{formatExactNumber(journeyData?.total_visits ?? 0)}</strong>
+                匹配访问次：<strong className="text-foreground">{!journeyData || hasHistoryGap(journeyData) ? "—" : formatExactNumber(journeyData.total_visits)}</strong>
               </div>
             </Card.Header>
             <Card.Content className="flex flex-col gap-5">
-              {journeyLoading && !journeyData ? (
+              {journeyData?.coverage === "history_gap" ? (
+                <ReportHistoryNotice label="路径流向" result={journeyData} timezone={timezone} />
+              ) : loading && !journeyData ? (
                 <TableRowsSkeleton rows={5} columns={4} wrapped={false} />
               ) : !journeyData || journeyData.paths.length === 0 ? (
                 <EmptyState className="py-12 text-center text-xs text-muted">

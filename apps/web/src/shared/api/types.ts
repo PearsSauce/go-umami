@@ -167,7 +167,12 @@ export interface FunnelStepResult {
   overall_conversion_rate: number;
 }
 
-export interface FunnelResponse {
+export interface ReportCoverage {
+  coverage?: "full" | "history_gap";
+  detail_available_since?: string;
+}
+
+export interface FunnelResponse extends ReportCoverage {
   website_id: string;
   window_minutes: number;
   steps: FunnelStepResult[];
@@ -185,29 +190,30 @@ export interface RetentionRow {
   retention: RetentionCell[];
 }
 
-export interface RetentionResponse {
+export interface RetentionResponse extends ReportCoverage {
   website_id: string;
   timezone: string;
   route_used: "site_tz_bitmap" | "utc_hourly_splice" | "hypercore_exact";
   max_days: number;
-  coverage?: "full" | "history_gap";
-  detail_available_since?: string;
   rows: RetentionRow[];
 }
 
 export interface AttributionItem {
+  source_status?: "known" | "direct" | "unknown";
   channel: string;
   conversions: number;
   share: number;
 }
 
-export interface AttributionResponse {
+export interface AttributionResponse extends ReportCoverage {
   website_id: string;
   model: "first_touch" | "last_touch";
   channel: "referrer_domain" | "utm_source";
   goal_type: ReportStepType;
   goal_value: string;
   lookback_days: number;
+  lookback_coverage?: "full" | "history_gap";
+  unknown_conversions?: number;
   total_conversions: number;
   items: AttributionItem[];
 }
@@ -227,7 +233,7 @@ export interface GoalMetricItem {
   conversion_rate: number;
 }
 
-export interface GoalsResponse {
+export interface GoalsResponse extends ReportCoverage {
   website_id: string;
   total_visitors: number;
   goals: GoalMetricItem[];
@@ -248,7 +254,7 @@ export interface JourneyTransitionItem {
   visitors: number;
 }
 
-export interface JourneyResponse {
+export interface JourneyResponse extends ReportCoverage {
   website_id: string;
   steps: number;
   start_path?: string;

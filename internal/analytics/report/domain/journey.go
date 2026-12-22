@@ -42,6 +42,7 @@ type JourneyTransition struct {
 
 // JourneyResult 为路径流向报表完整响应本体。
 type JourneyResult struct {
+	ReportCoverage
 	WebsiteID   uuid.UUID           `json:"website_id"`
 	Steps       int                 `json:"steps"`
 	StartPath   string              `json:"start_path,omitempty"`
@@ -214,13 +215,14 @@ func EvaluateJourney(websiteID uuid.UUID, cfg JourneyConfig, events []JourneyEve
 	}
 
 	return JourneyResult{
-		WebsiteID:   websiteID,
-		Steps:       cfg.Steps,
-		StartPath:   cfg.StartPath,
-		EndPath:     cfg.EndPath,
-		TotalVisits: totalVisits,
-		Paths:       paths,
-		Transitions: transitions,
+		ReportCoverage: ReportCoverage{Coverage: CoverageFull},
+		WebsiteID:      websiteID,
+		Steps:          cfg.Steps,
+		StartPath:      cfg.StartPath,
+		EndPath:        cfg.EndPath,
+		TotalVisits:    totalVisits,
+		Paths:          paths,
+		Transitions:    transitions,
 	}
 }
 

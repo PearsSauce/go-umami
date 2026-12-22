@@ -583,6 +583,27 @@ paths:
       responses:
         "200":
           description: 多步转化漏斗结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/DetailReport"
+                  - type: object
+                    required: [window_minutes, steps]
+                    properties:
+                      window_minutes: { type: integer }
+                      steps:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            step: { type: integer }
+                            type: { type: string, enum: [event, path] }
+                            value: { type: string }
+                            visitors: { type: integer }
+                            dropoff: { type: integer }
+                            step_conversion_rate: { type: number }
+                            overall_conversion_rate: { type: number }
   /v1/analytics/report/me/{website_id}/retention:
     get:
       operationId: runRetentionReport
@@ -656,6 +677,40 @@ paths:
       responses:
         "200":
           description: 渠道归因结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/DetailReport"
+                  - type: object
+                    required: [model, channel, goal_type, goal_value, lookback_days, lookback_coverage, unknown_conversions, total_conversions, items]
+                    properties:
+                      model: { type: string, enum: [first_touch, last_touch] }
+                      channel: { type: string, enum: [referrer_domain, utm_source] }
+                      goal_type: { type: string, enum: [event, path] }
+                      goal_value: { type: string }
+                      lookback_days: { type: integer, minimum: 1, maximum: 90 }
+                      lookback_coverage:
+                        type: string
+                        enum: [full, history_gap]
+                        description: 从窗口起点向前回溯指定天数后的完整性。仅回溯期缺失时保留转化总数，逐位访客判定来源。
+                      total_conversions: { type: integer }
+                      unknown_conversions:
+                        type: integer
+                        description: 转化已知但缺少历史触点而无法确认渠道的访客数。
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          required: [channel, source_status, conversions, share]
+                          properties:
+                            channel: { type: string }
+                            source_status:
+                              type: string
+                              enum: [known, direct, unknown]
+                              description: known 表示可确认的渠道，direct 表示完整回溯内无来源，unknown 表示无法确认。按状态区分同名用户渠道。
+                            conversions: { type: integer }
+                            share: { type: number }
   /v1/analytics/report/me/{website_id}/goals:
     post:
       operationId: runGoalsReport
@@ -670,6 +725,26 @@ paths:
       responses:
         "200":
           description: 转化目标达成结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/DetailReport"
+                  - type: object
+                    required: [total_visitors, goals]
+                    properties:
+                      total_visitors: { type: integer }
+                      goals:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            name: { type: string }
+                            type: { type: string, enum: [event, path] }
+                            value: { type: string }
+                            completions: { type: integer }
+                            visitors: { type: integer }
+                            conversion_rate: { type: number }
   /v1/analytics/report/me/{website_id}/journey:
     post:
       operationId: runJourneyReport
@@ -684,6 +759,37 @@ paths:
       responses:
         "200":
           description: 用户路径流向结果
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/DetailReport"
+                  - type: object
+                    required: [steps, total_visits, paths, transitions]
+                    properties:
+                      steps: { type: integer }
+                      start_path: { type: string }
+                      end_path: { type: string }
+                      total_visits: { type: integer }
+                      paths:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            steps: { type: array, items: { type: string } }
+                            visits: { type: integer }
+                            visitors: { type: integer }
+                            share_rate: { type: number }
+                      transitions:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            step_index: { type: integer }
+                            from: { type: string }
+                            to: { type: string }
+                            visits: { type: integer }
+                            visitors: { type: integer }
   /api/me:
     get:
       operationId: compatGetMe
@@ -1074,6 +1180,19 @@ paths:
           description: 会话已清理
 components:
   schemas:
+    DetailReport:
+      type: object
+      required: [website_id, coverage]
+      properties:
+        website_id: { type: string, format: uuid }
+        coverage:
+          type: string
+          enum: [full, history_gap]
+          description: 统计窗口明细完整性。history_gap 表示历史不足，此时返回空数组，计数字段的零值不能解释为没有访问或转化。
+        detail_available_since:
+          type: string
+          format: date-time
+          description: 已知的完整明细起点，包含该时刻。
     OverviewStats:
       type: object
       required: [website_id, timezone, route_used, pageviews, events, visitors, visits, bounces, total_duration_sec]

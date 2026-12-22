@@ -70,7 +70,8 @@ import {
 import { DateRangeSelector } from "../../../shared/DateRangeSelector";
 import { EditIcon, PlusIcon } from "../../../shared/icons";
 import { BoardGridSkeleton, ChartSkeleton, MapSkeleton } from "../../../shared/PageSkeletons";
-import { RetentionHistoryNotice } from "../../../shared/RetentionHistoryNotice";
+import { ReportHistoryNotice } from "../../../shared/ReportHistoryNotice";
+import { channelLabel } from "../../../shared/reportCoverage";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
 import {
   CATALOG_CATEGORIES,
@@ -255,6 +256,7 @@ export function BoardBuilder({
       );
     }
     if (types.has("funnel_summary")) {
+      setFunnel(null);
       tasks.push(
         runFunnelReport(token, selectedWebsiteId, {
           start_at: startAt,
@@ -265,7 +267,9 @@ export function BoardBuilder({
             { type: "path", value: "/pricing" },
           ],
         })
-          .then(setFunnel)
+          .then((result) => {
+            if (!signal.aborted) setFunnel(result);
+          })
           .catch(() => {}),
       );
     }
@@ -280,6 +284,7 @@ export function BoardBuilder({
       );
     }
     if (types.has("attribution_model")) {
+      setAttribution(null);
       tasks.push(
         runAttributionReport(token, selectedWebsiteId, {
           start_at: startAt,
@@ -290,7 +295,9 @@ export function BoardBuilder({
           goal_value: "/pricing",
           lookback_days: 30,
         })
-          .then(setAttribution)
+          .then((result) => {
+            if (!signal.aborted) setAttribution(result);
+          })
           .catch(() => {}),
       );
     }
@@ -637,6 +644,7 @@ export function BoardBuilder({
         );
 
       case "funnel_summary":
+        if (funnel?.coverage === "history_gap") return <ReportHistoryNotice label="转化漏斗" result={funnel} timezone={timezone} />;
         return (
           <div className="flex flex-col gap-2.5 text-xs">
             {(funnel?.steps ?? []).map((st) => (
@@ -669,7 +677,7 @@ export function BoardBuilder({
         );
 
       case "retention_cohort": {
-        if (retention?.coverage === "history_gap") return <RetentionHistoryNotice result={retention} />;
+        if (retention?.coverage === "history_gap") return <ReportHistoryNotice label="留存" result={retention} timezone={retention.timezone} />;
         const rows = (retention?.rows ?? []).filter((r) => r.cohort_size > 0).slice(-4);
         return (
           <div className="flex flex-col gap-2 text-xs tabular-nums">
@@ -696,11 +704,13 @@ export function BoardBuilder({
       }
 
       case "attribution_model":
+        if (attribution?.coverage === "history_gap") return <ReportHistoryNotice label="渠道归因" result={attribution} timezone={timezone} />;
         return (
           <div className="flex flex-col gap-2 text-xs tabular-nums">
+            {attribution && <ReportHistoryNotice label="渠道归因" result={attribution} timezone={timezone} />}
             {(attribution?.items ?? []).slice(0, 5).map((item) => (
-              <div key={item.channel} className="flex items-center justify-between gap-2">
-                <span className="truncate text-foreground">{item.channel || "(直接访问)"}</span>
+              <div key={JSON.stringify([item.source_status, item.channel])} className="flex items-center justify-between gap-2">
+                <span className="truncate text-foreground">{channelLabel(item)}</span>
                 <span className="shrink-0 text-muted">
                   <strong className="text-foreground">{formatExactNumber(item.conversions)}</strong> ({formatPercent(item.share)})
                 </span>

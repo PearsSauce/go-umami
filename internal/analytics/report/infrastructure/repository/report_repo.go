@@ -246,7 +246,7 @@ func (r *ReportRepo) LoadAttributionEvents(
 		WHERE website_id = $1
 		  AND created_at >= $2
 		  AND created_at < $3
-		ORDER BY session_seq ASC, created_at ASC
+		ORDER BY session_seq ASC, created_at ASC, event_id ASC
 	`, websiteID, lookbackStart.UTC(), end.UTC())
 	if err != nil {
 		return nil, fmt.Errorf("query attribution events: %w", err)

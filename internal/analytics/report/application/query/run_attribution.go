@@ -66,7 +66,13 @@ func (q *RunAttribution) Handle(ctx context.Context, in RunAttributionInput) (re
 
 	lookbackStart := in.Start.Add(-time.Duration(lookbackDays) * 24 * time.Hour)
 	var events []reportdomain.AttributionEvent
-	if err := database.RunReplicaReadTx(ctx, q.replicaTx, func(txCtx context.Context) error {
+	var coverage reportdomain.ReportCoverage
+	if err := database.RunReplicaReadTx(database.WithReplicaSnapshot(ctx), q.replicaTx, func(txCtx context.Context) error {
+		var coverageErr error
+		coverage, coverageErr = detailCoverage(txCtx, q.repo, scope, in.Start, in.End)
+		if coverageErr != nil || coverage.Coverage == reportdomain.CoverageHistoryGap {
+			return coverageErr
+		}
 		var loadErr error
 		events, loadErr = q.repo.LoadAttributionEvents(txCtx, scope.WebsiteID, lookbackStart, in.End)
 		return loadErr
@@ -74,5 +80,5 @@ func (q *RunAttribution) Handle(ctx context.Context, in RunAttributionInput) (re
 		return reportdomain.AttributionResult{}, err
 	}
 
-	return reportdomain.ComputeAttribution(scope.WebsiteID, model, channel, goal, in.Start, in.End, lookbackDays, events), nil
+	return reportdomain.ComputeAttributionWithCoverage(scope.WebsiteID, model, channel, goal, in.Start, in.End, lookbackDays, events, coverage), nil
 }

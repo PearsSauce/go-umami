@@ -34,6 +34,7 @@ type GoalMetric struct {
 
 // GoalsResult 承载多目标转化评估完整响应。
 type GoalsResult struct {
+	ReportCoverage
 	WebsiteID     uuid.UUID    `json:"website_id"`
 	TotalVisitors int64        `json:"total_visitors"`
 	Goals         []GoalMetric `json:"goals"`
@@ -115,8 +116,9 @@ func EvaluateGoals(websiteID uuid.UUID, totalVisitors int64, specs []GoalSpec, r
 		})
 	}
 	return GoalsResult{
-		WebsiteID:     websiteID,
-		TotalVisitors: totalVisitors,
-		Goals:         out,
+		ReportCoverage: ReportCoverage{Coverage: CoverageFull},
+		WebsiteID:      websiteID,
+		TotalVisitors:  totalVisitors,
+		Goals:          out,
 	}
 }

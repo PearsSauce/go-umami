@@ -36,6 +36,7 @@ type FunnelStepResult struct {
 
 // FunnelResult 为多步漏斗分析完整响应本体。
 type FunnelResult struct {
+	ReportCoverage
 	WebsiteID     uuid.UUID          `json:"website_id"`
 	WindowMinutes int                `json:"window_minutes"`
 	Steps         []FunnelStepResult `json:"steps"`
@@ -168,9 +169,10 @@ func EvaluateFunnel(websiteID uuid.UUID, steps []FunnelStep, window time.Duratio
 	}
 
 	return FunnelResult{
-		WebsiteID:     websiteID,
-		WindowMinutes: int(window / time.Minute),
-		Steps:         outSteps,
+		ReportCoverage: ReportCoverage{Coverage: CoverageFull},
+		WebsiteID:      websiteID,
+		WindowMinutes:  int(window / time.Minute),
+		Steps:          outSteps,
 	}
 }
 
