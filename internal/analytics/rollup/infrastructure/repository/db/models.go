@@ -147,6 +147,11 @@ type IngestBatchWatermark struct {
 	CreatedAt    time.Time     `json:"created_at"`
 }
 
+type IngestEventCoverage struct {
+	WebsiteID           uuid.UUID `json:"website_id"`
+	DetailCompleteSince time.Time `json:"detail_complete_since"`
+}
+
 type IngestSessionSeq struct {
 	SaltPeriod time.Time `json:"salt_period"`
 	WebsiteID  uuid.UUID `json:"website_id"`

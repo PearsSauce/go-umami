@@ -30,6 +30,7 @@ export const TIMEZONE_OPTIONS = [
   { id: "Asia/Shanghai", label: "Asia/Shanghai (UTC+8)" },
   { id: "Asia/Tokyo", label: "Asia/Tokyo (UTC+9)" },
   { id: "Asia/Kolkata", label: "Asia/Kolkata (UTC+5:30)" },
+  { id: "Asia/Kathmandu", label: "Asia/Kathmandu (UTC+5:45)" },
   { id: "Europe/London", label: "Europe/London (UK)" },
   { id: "America/New_York", label: "America/New_York (ET)" },
   { id: "UTC", label: "UTC (UTC+0)" },

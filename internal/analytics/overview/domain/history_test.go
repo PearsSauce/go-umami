@@ -43,6 +43,43 @@ func checkRoute(t *testing.T, in OverviewRouteInput, want QueryRoute) {
 	}
 }
 
+func TestCoverageUsesCommittedDetailCutoff(t *testing.T) {
+	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	cutoff := day.Add(12*time.Hour + 30*time.Minute)
+	remaining := day.Add(15 * time.Hour)
+	end := day.AddDate(0, 0, 1)
+	bounds := SiteDataBounds{EarliestDailyDay: &day, EarliestEventAt: &remaining}
+	if got := EvaluateDataCoverage(bounds, "UTC", day, end, false); got.DetailCoverage != "full" || got.HasArchivedHistory {
+		t.Fatalf("sparse day without any cleanup: %+v", got)
+	}
+	bounds.DetailCompleteSince = &cutoff
+	for _, tc := range []struct {
+		start, end time.Time
+		allTime    bool
+		want       string
+	}{
+		{day, end, false, "partial"},
+		{day, cutoff, false, "summary_only"},
+		{cutoff.Add(-time.Microsecond), cutoff.Add(time.Microsecond), false, "partial"},
+		{cutoff, end, false, "full"},
+		{cutoff, remaining, false, "full"},
+		{time.Time{}, time.Time{}, true, "partial"},
+	} {
+		got := EvaluateDataCoverage(bounds, "UTC", tc.start, tc.end, tc.allTime)
+		if got.DetailCoverage != tc.want || !got.HasArchivedHistory ||
+			got.DetailAvailableSince == nil || !got.DetailAvailableSince.Equal(cutoff) {
+			t.Errorf("range [%s, %s): got %+v, want %s since %s", tc.start, tc.end, got, tc.want, cutoff)
+		}
+	}
+	bounds.EarliestEventAt = nil
+	if got := EvaluateDataCoverage(bounds, "UTC", cutoff, end, false); got.DetailCoverage != "full" {
+		t.Fatalf("no activity in a fully retained window: %+v", got)
+	}
+	if got := EvaluateDataCoverage(bounds, "UTC", time.Time{}, time.Time{}, true); got.DetailCoverage != "summary_only" {
+		t.Fatalf("all events purged: %+v", got)
+	}
+}
+
 func TestDailyBackfillUsesRawEventsUntilComplete(t *testing.T) {
 	loc, err := time.LoadLocation("Asia/Kolkata")
 	if err != nil {
@@ -65,6 +102,18 @@ func TestDailyBackfillUsesRawEventsUntilComplete(t *testing.T) {
 	checkRoute(t, in, RouteSiteTZBitmap)
 	in.Start = in.Start.Add(time.Minute)
 	checkRoute(t, in, RouteHypercoreExact)
+}
+
+func TestCoverageRecognizesRemainingEventsAtPartialBatchBoundary(t *testing.T) {
+	event := time.Date(2026, 1, 1, 10, 15, 0, 0, time.UTC)
+	cutoff := event.Add(time.Microsecond)
+	bounds := SiteDataBounds{DetailCompleteSince: &cutoff, EarliestEventAt: &event}
+	if got := EvaluateDataCoverage(bounds, "UTC", event, cutoff, false); got.DetailCoverage != "partial" {
+		t.Fatalf("GC left another event at the same instant: %+v", got)
+	}
+	if got := EvaluateDataCoverage(bounds, "UTC", event.Add(-time.Minute), event, false); got.DetailCoverage != "summary_only" {
+		t.Fatalf("half-open range excludes the retained event: %+v", got)
+	}
 }
 
 func TestLegacyHourlyEvidenceRespectsSparseTraffic(t *testing.T) {

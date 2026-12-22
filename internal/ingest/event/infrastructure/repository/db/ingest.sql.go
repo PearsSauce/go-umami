@@ -13,6 +13,34 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const advanceEventCoverage = `-- name: AdvanceEventCoverage :exec
+WITH affected AS (
+    SELECT UNNEST($1::uuid[]) AS website_id, UNNEST($2::timestamptz[]) AS last_deleted
+)
+INSERT INTO ingest_event_coverage (website_id, detail_complete_since)
+SELECT a.website_id, CASE WHEN EXISTS (
+    SELECT 1 FROM ingest_website_events e
+    WHERE e.website_id = a.website_id AND e.created_at < $3::timestamptz
+) THEN a.last_deleted + INTERVAL '1 microsecond' ELSE $3::timestamptz END
+FROM affected a
+ORDER BY a.website_id
+ON CONFLICT (website_id) DO UPDATE
+SET detail_complete_since = EXCLUDED.detail_complete_since
+WHERE ingest_event_coverage.detail_complete_since < EXCLUDED.detail_complete_since
+`
+
+type AdvanceEventCoverageParams struct {
+	Column1 []uuid.UUID `json:"column_1"`
+	Column2 []time.Time `json:"column_2"`
+	Column3 time.Time   `json:"column_3"`
+}
+
+// 分批未完成时只能推进到确实删掉的最晚一条，最后一批才可推进到截止时刻。
+func (q *Queries) AdvanceEventCoverage(ctx context.Context, arg AdvanceEventCoverageParams) error {
+	_, err := q.db.Exec(ctx, advanceEventCoverage, arg.Column1, arg.Column2, arg.Column3)
+	return err
+}
+
 const allocateSiteSeqBlock = `-- name: AllocateSiteSeqBlock :one
 INSERT INTO ingest_site_seq_counter (website_id, last_seq)
 VALUES ($1, $2)
@@ -166,6 +194,15 @@ func (q *Queries) DeleteBatchWatermarksBySite(ctx context.Context, websiteID uui
 	return result.RowsAffected(), nil
 }
 
+const deleteEventCoverageBySite = `-- name: DeleteEventCoverageBySite :exec
+DELETE FROM ingest_event_coverage WHERE website_id = $1
+`
+
+func (q *Queries) DeleteEventCoverageBySite(ctx context.Context, websiteID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteEventCoverageBySite, websiteID)
+	return err
+}
+
 const deleteExpiredBatchWatermarks = `-- name: DeleteExpiredBatchWatermarks :execrows
 DELETE FROM ingest_batch_watermark
 WHERE processed = TRUE
@@ -193,15 +230,24 @@ func (q *Queries) DeleteExpiredSessionSeq(ctx context.Context, saltPeriod time.T
 	return result.RowsAffected(), nil
 }
 
-const deleteExpiredWebsiteEventsBatch = `-- name: DeleteExpiredWebsiteEventsBatch :execrows
-DELETE FROM ingest_website_events AS target
-WHERE (target.website_id, target.created_at, target.event_id) IN (
-    SELECT src.website_id, src.created_at, src.event_id
-    FROM ingest_website_events AS src
-    WHERE src.created_at < $1
-    ORDER BY src.created_at ASC
-    LIMIT $2
+const deleteExpiredWebsiteEventsBatch = `-- name: DeleteExpiredWebsiteEventsBatch :many
+WITH removed AS (
+    DELETE FROM ingest_website_events AS target
+    WHERE (target.website_id, target.created_at, target.event_id) IN (
+        SELECT src.website_id, src.created_at, src.event_id
+        FROM ingest_website_events AS src
+        WHERE src.created_at < $1
+          AND NOT EXISTS (
+              SELECT 1 FROM ingest_batch_watermark AS w
+              WHERE NOT w.processed AND w.batch_id = src.batch_id
+          )
+        ORDER BY src.created_at, src.website_id, src.event_id
+        LIMIT $2
+    )
+    RETURNING target.website_id, target.created_at
 )
+SELECT website_id, MAX(created_at)::timestamptz AS last_deleted, COUNT(*)::bigint AS deleted
+FROM removed GROUP BY website_id ORDER BY website_id
 `
 
 type DeleteExpiredWebsiteEventsBatchParams struct {
@@ -209,12 +255,31 @@ type DeleteExpiredWebsiteEventsBatchParams struct {
 	Limit     int32     `json:"limit"`
 }
 
-func (q *Queries) DeleteExpiredWebsiteEventsBatch(ctx context.Context, arg DeleteExpiredWebsiteEventsBatchParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteExpiredWebsiteEventsBatch, arg.CreatedAt, arg.Limit)
+type DeleteExpiredWebsiteEventsBatchRow struct {
+	WebsiteID   uuid.UUID `json:"website_id"`
+	LastDeleted time.Time `json:"last_deleted"`
+	Deleted     int64     `json:"deleted"`
+}
+
+// 删除与未汇总水位检查使用同一语句快照，防止本轮开始后到达的迟到批次被提前删除。
+func (q *Queries) DeleteExpiredWebsiteEventsBatch(ctx context.Context, arg DeleteExpiredWebsiteEventsBatchParams) ([]DeleteExpiredWebsiteEventsBatchRow, error) {
+	rows, err := q.db.Query(ctx, deleteExpiredWebsiteEventsBatch, arg.CreatedAt, arg.Limit)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	items := []DeleteExpiredWebsiteEventsBatchRow{}
+	for rows.Next() {
+		var i DeleteExpiredWebsiteEventsBatchRow
+		if err := rows.Scan(&i.WebsiteID, &i.LastDeleted, &i.Deleted); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const deleteSessionSeqBySite = `-- name: DeleteSessionSeqBySite :execrows
@@ -470,6 +535,42 @@ func (q *Queries) LookupSessionSeqBatch(ctx context.Context, arg LookupSessionSe
 		return nil, err
 	}
 	return items, nil
+}
+
+const markExpiredChunkCoverage = `-- name: MarkExpiredChunkCoverage :one
+WITH affected AS (
+    SELECT website_id, MAX(created_at) AS last_deleted, COUNT(*) AS deleted
+    FROM ingest_website_events
+    WHERE created_at < $1::timestamptz
+    GROUP BY website_id
+), advanced AS (
+    INSERT INTO ingest_event_coverage (website_id, detail_complete_since)
+    SELECT a.website_id, CASE WHEN EXISTS (
+        SELECT 1 FROM ingest_website_events e
+        WHERE e.website_id = a.website_id AND e.created_at >= $1::timestamptz
+          AND e.created_at < $2::timestamptz
+    ) THEN a.last_deleted + INTERVAL '1 microsecond' ELSE $2::timestamptz END
+    FROM affected a
+    ORDER BY a.website_id
+    ON CONFLICT (website_id) DO UPDATE
+    SET detail_complete_since = EXCLUDED.detail_complete_since
+    WHERE ingest_event_coverage.detail_complete_since < EXCLUDED.detail_complete_since
+    RETURNING website_id
+)
+SELECT COALESCE(SUM(deleted), 0)::bigint AS deleted FROM affected
+`
+
+type MarkExpiredChunkCoverageParams struct {
+	ChunkEnd time.Time `json:"chunk_end"`
+	Cutoff   time.Time `json:"cutoff"`
+}
+
+// 整块回收与逐行清理采用相同的站点边界。截止时间前仍有尾批时不提前声明整段已清理。
+func (q *Queries) MarkExpiredChunkCoverage(ctx context.Context, arg MarkExpiredChunkCoverageParams) (int64, error) {
+	row := q.db.QueryRow(ctx, markExpiredChunkCoverage, arg.ChunkEnd, arg.Cutoff)
+	var deleted int64
+	err := row.Scan(&deleted)
+	return deleted, err
 }
 
 const markWatermarksProcessed = `-- name: MarkWatermarksProcessed :exec

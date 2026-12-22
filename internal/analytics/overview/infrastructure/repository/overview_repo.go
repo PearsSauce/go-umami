@@ -47,6 +47,7 @@ func (r *OverviewRepo) QuerySiteDataBounds(ctx context.Context, websiteID uuid.U
 		DimCompleteSince:       row.DimCompleteSince,
 		DimEventsCompleteSince: row.DimEventsCompleteSince,
 		HourlyCompleteSince:    row.HourlyCompleteSince,
+		DetailCompleteSince:    row.DetailCompleteSince,
 		DailyBackfillPending:   row.DailyBackfillPending,
 		HistoryGap:             row.HistoryGap,
 	}

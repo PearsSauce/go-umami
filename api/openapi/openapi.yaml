@@ -390,6 +390,15 @@ paths:
       responses:
         "200":
           description: 公开分享只读概览结果（含永久总计 lifetime 与归档覆盖元数据）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  stats:
+                    $ref: "#/components/schemas/OverviewStats"
+                  lifetime:
+                    $ref: "#/components/schemas/SiteLifetimeTotals"
   /api/share/{slug}/totals:
     get:
       operationId: getSharedWebsiteTotals
@@ -403,6 +412,13 @@ paths:
       responses:
         "200":
           description: 公开分享站点永久总计与在线人数
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lifetime:
+                    $ref: "#/components/schemas/SiteLifetimeTotals"
   /v1/analytics/overview/me/{website_id}/stats:
     get:
       operationId: getOverviewStats
@@ -466,6 +482,10 @@ paths:
       responses:
         "200":
           description: 站点永久累计总指标
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SiteLifetimeTotals"
   /v1/analytics/overview/me/{website_id}/active:
     get:
       operationId: getActiveVisitors
@@ -1029,6 +1049,60 @@ components:
         route_used:
           type: string
           enum: [site_tz_bitmap, utc_hourly_splice, hypercore_exact]
+        pageviews:
+          type: integer
+        events:
+          type: integer
+        visitors:
+          type: integer
+        visits:
+          type: integer
+        bounces:
+          type: integer
+        total_duration_sec:
+          type: integer
+        detail_coverage:
+          type: string
+          enum: [full, partial, summary_only]
+          description: 查询时段的明细覆盖状态。筛选或回查原始事件时，仅统计实际可用的明细。
+        detail_available_since:
+          type: string
+          format: date-time
+          description: 明细完整覆盖起点（含）。旧版未记录清理时刻时根据现存明细推断。
+        history_gap:
+          type: boolean
+          description: 查询涉及无法从现存数据恢复的历史，累计值可能不完整。
+        summary_since:
+          type: string
+          format: date
+        archived_before:
+          type: string
+          format: date
+        timezone_fallback:
+          type: boolean
+    SiteLifetimeTotals:
+      type: object
+      required: [website_id, timezone, has_archived_history, pageviews, events, visitors, visits, bounces, total_duration_sec]
+      properties:
+        website_id:
+          type: string
+          format: uuid
+        timezone:
+          type: string
+        first_day:
+          type: string
+          format: date
+        archived_before:
+          type: string
+          format: date
+        detail_available_since:
+          type: string
+          format: date-time
+        has_archived_history:
+          type: boolean
+        history_gap:
+          type: boolean
+          description: 存在无法从现存数据恢复的历史，累计值可能不完整。
         pageviews:
           type: integer
         events:

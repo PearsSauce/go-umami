@@ -386,6 +386,9 @@ func (r *EventRepo) PurgeWebsiteEvents(ctx context.Context, websiteID uuid.UUID)
 	} else {
 		total += n
 	}
+	if err := q.DeleteEventCoverageBySite(ctx, websiteID); err != nil {
+		return 0, fmt.Errorf("reset event coverage: %w", err)
+	}
 	if n, err := q.DeleteBatchWatermarksBySite(ctx, websiteID); err != nil {
 		return 0, fmt.Errorf("delete batch watermarks by site: %w", err)
 	} else {
@@ -428,20 +431,63 @@ func (r *EventRepo) PurgeExpiredWebsiteEventsBatch(ctx context.Context, cutoff t
 	if err != nil {
 		return 0, err
 	}
-	if _, dropErr := database.DropHypertableChunks(ctx, tx, "ingest_website_events", cutoff.UTC()); dropErr != nil {
-		return 0, fmt.Errorf("drop expired website event chunks: %w", dropErr)
+	if _, err := tx.Exec(ctx, "SET LOCAL lock_timeout = '2s'"); err != nil {
+		return 0, err
+	}
+	end, err := database.ExpiredChunkEnd(ctx, tx, "ingest_website_events", cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("inspect expired event chunks: %w", err)
+	}
+	var deleted int64
+	if end != nil {
+		// 新事件在写明细前先登记水位。锁定登记窗口并复查最早待处理批次，
+		// 防止 GC 预检后新增的迟到事件随整个分片一起消失。
+		if _, err := tx.Exec(ctx, "LOCK TABLE ingest_batch_watermark IN SHARE MODE"); err != nil {
+			return 0, err
+		}
+		first, err := r.GetMinUnprocessedWatermarkCreatedAt(ctx)
+		if err != nil {
+			return 0, err
+		}
+		if first == nil || !first.Before(*end) {
+			deleted, err = q.MarkExpiredChunkCoverage(ctx, db.MarkExpiredChunkCoverageParams{ChunkEnd: *end, Cutoff: cutoff.UTC()})
+			if err != nil {
+				return 0, err
+			}
+			dropped, err := database.DropHypertableChunks(ctx, tx, "ingest_website_events", *end)
+			if err != nil {
+				return 0, fmt.Errorf("drop expired website event chunks: %w", err)
+			}
+			if dropped == 0 {
+				return 0, errors.New("expired event chunks changed during cleanup")
+			}
+		}
 	}
 	if batchLimit <= 0 {
 		batchLimit = 5000
 	}
-	n, err := q.DeleteExpiredWebsiteEventsBatch(ctx, db.DeleteExpiredWebsiteEventsBatchParams{
+	rows, err := q.DeleteExpiredWebsiteEventsBatch(ctx, db.DeleteExpiredWebsiteEventsBatchParams{
 		CreatedAt: cutoff.UTC(),
 		Limit:     batchLimit,
 	})
 	if err != nil {
 		return 0, fmt.Errorf("delete expired website events batch: %w", err)
 	}
-	return n, nil
+	if len(rows) == 0 {
+		return deleted, nil
+	}
+	ids := make([]uuid.UUID, len(rows))
+	times := make([]time.Time, len(rows))
+	for i, row := range rows {
+		ids[i], times[i] = row.WebsiteID, row.LastDeleted
+		deleted += row.Deleted
+	}
+	if err := q.AdvanceEventCoverage(ctx, db.AdvanceEventCoverageParams{
+		Column1: ids, Column2: times, Column3: cutoff.UTC(),
+	}); err != nil {
+		return 0, fmt.Errorf("advance event coverage: %w", err)
+	}
+	return deleted, nil
 }
 
 // PurgeExpiredWatermarksAndSessionSeq 清理已汇总的旧批次水位与过期月盐会话映射，严禁触碰 ingest_site_seq_counter。

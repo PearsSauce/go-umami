@@ -80,6 +80,7 @@ type SiteDataBounds struct {
 	EarliestDailyDay       *time.Time
 	EarliestEventAt        *time.Time
 	EarliestHourlyAt       *time.Time
+	DetailCompleteSince    *time.Time
 	DailyBackfillPending   bool
 	HistoryGap             bool
 	DimCompleteSince       *time.Time
@@ -135,19 +136,23 @@ func EvaluateDataCoverage(bounds SiteDataBounds, siteTZ string, start, end time.
 		out.ArchivedBefore = normalizeDayDate(*bounds.ArchivedBeforeDay).Format("2006-01-02")
 	}
 
+	// 新站点以实际提交的明细清理边界为准，首条剩余事件之前的无流量时段仍然完整。
 	// 旧站点仅在存在更早汇总或明确的历史缺口时才根据明细推断，小时桶须与事件所属整点比较。
 	olderHour := bounds.EarliestHourlyAt != nil && (bounds.EarliestEventAt == nil ||
 		bounds.EarliestHourlyAt.Before(bounds.EarliestEventAt.UTC().Truncate(time.Hour)))
 	// 回填任务首次运行前，还没有持久化缺口标记。已存在的更早小时行能证实部分历史无法恢复。
 	historyGap := bounds.HistoryGap || (bounds.DailyBackfillPending && olderHour)
-	out.HasArchivedHistory = bounds.HistoryGap ||
+	out.HasArchivedHistory = bounds.DetailCompleteSince != nil || bounds.HistoryGap ||
 		bounds.ArchivedBeforeDay != nil || olderHour ||
 		(earliestSummaryDay != nil && (earliestEventDay == nil || earliestSummaryDay.Before(*earliestEventDay)))
 	if !out.HasArchivedHistory {
 		return out
 	}
 
-	boundary := bounds.EarliestEventAt
+	boundary := bounds.DetailCompleteSince
+	if boundary == nil {
+		boundary = bounds.EarliestEventAt
+	}
 	if boundary == nil {
 		out.DetailCoverage = "summary_only"
 		out.HistoryGap = historyGap
@@ -158,7 +163,8 @@ func EvaluateDataCoverage(bounds SiteDataBounds, siteTZ string, start, end time.
 	out.DetailAvailableSince = &detailStart
 	if allTime || start.Before(detailStart) {
 		out.HistoryGap = historyGap
-		if !allTime && !end.After(detailStart) {
+		// 同一时刻的事件可能分批清理，完整边界之前仍有明细时不能标为仅汇总。
+		if bounds.EarliestEventAt == nil || (!allTime && !end.After(detailStart) && !bounds.EarliestEventAt.Before(end)) {
 			out.DetailCoverage = "summary_only"
 		} else {
 			out.DetailCoverage = "partial"

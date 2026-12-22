@@ -2,6 +2,7 @@ package golden_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	eventcmd "umami-go/internal/ingest/event/application/command"
 	eventdomain "umami-go/internal/ingest/event/domain"
 	eventrepo "umami-go/internal/ingest/event/infrastructure/repository"
+	eventdb "umami-go/internal/ingest/event/infrastructure/repository/db"
 	telerepo "umami-go/internal/ingest/telemetry/infrastructure/repository"
 	vitalsrepo "umami-go/internal/ingest/vitals/infrastructure/repository"
 	settingsdomain "umami-go/internal/platform/settings/domain"
@@ -289,4 +291,128 @@ func TestPhase7UpgradeBackfillPG18(t *testing.T) {
 		t.Fatalf("repeat %+v err=%v", rep, err)
 	}
 	f.checkTotals(t, 4, 4)
+}
+
+func TestPhase7CoverageCommitAndResetPG18(t *testing.T) {
+	f := newHistoryFixture(t, "UTC")
+	ctx := t.Context()
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, h := range []int{9, 10, 15} {
+		f.add(t, start.Add(time.Duration(h)*time.Hour), uuid.New())
+	}
+	f.roll(t)
+	cutoff := start.Add(12*time.Hour + 30*time.Minute)
+	rollback := errors.New("test rollback")
+	doBatch := func(c context.Context) error {
+		n, err := f.events.PurgeExpiredWebsiteEventsBatch(c, cutoff, 1)
+		if err != nil {
+			return err
+		}
+		if n != 1 {
+			t.Fatalf("deleted=%d", n)
+		}
+		return nil
+	}
+	if err := database.RunTx(ctx, f.tx, func(c context.Context) error {
+		if err := doBatch(c); err != nil {
+			return err
+		}
+		return rollback
+	}); !errors.Is(err, rollback) {
+		t.Fatal(err)
+	}
+	overflow := false
+	check := func(from, to time.Time, want string) {
+		t.Helper()
+		filter := []overviewdomain.FilterClause{{Column: "city", Op: overviewdomain.OpEq, Value: "Pune"}}
+		out, err := f.overview.Handle(ctx, overviewquery.GetOverviewInput{PrincipalID: f.uid, WebsiteID: f.site, Start: from, End: to, Filters: filter})
+		if err != nil {
+			t.Fatal(err)
+		}
+		share, err := f.share.Handle(ctx, overviewquery.GetSharedOverviewInput{ShareID: "history-test", Start: from, End: to, Filters: filter})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, st := range []overviewdomain.OverviewStats{out.Stats, share.Stats} {
+			if overflow && (st.RouteUsed != overviewdomain.RouteHypercoreExact || st.Pageviews != 1 || st.Visitors != 1) {
+				t.Fatalf("overflow must use remaining detail: %+v", st)
+			}
+			if st.DetailCoverage != want {
+				t.Fatalf("want %s: %+v", want, st)
+			}
+		}
+	}
+	end := start.AddDate(0, 0, 1)
+	check(start, end, "full")
+	if err := database.RunTx(ctx, f.tx, doBatch); err != nil {
+		t.Fatal(err)
+	}
+	check(start, end, "partial")
+	check(start.Add(10*time.Hour), end, "full")
+	if err := database.RunTx(ctx, f.tx, doBatch); err != nil {
+		t.Fatal(err)
+	}
+	var boundary time.Time
+	if err := f.pool.QueryRow(ctx, "SELECT detail_complete_since FROM ingest_event_coverage WHERE website_id=$1", f.site).Scan(&boundary); err != nil || !boundary.Equal(cutoff) {
+		t.Fatalf("boundary %v, err=%v", boundary, err)
+	}
+	check(start, cutoff, "summary_only")
+	check(cutoff, end, "full")
+	check(start, end, "partial")
+	f.checkTotals(t, 3, 3)
+	if _, err := f.pool.Exec(ctx, "INSERT INTO analytics_dim_hourly_overflow (website_id, utc_hour, dim_type) VALUES ($1,$2,10)", f.site, start.Add(15*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	overflow = true
+	check(start, end, "partial")
+	overflow = false
+	if err := database.RunTx(ctx, f.tx, func(c context.Context) error {
+		if _, err := f.rollups.PurgeWebsiteRollups(c, f.site); err != nil {
+			return err
+		}
+		_, err := f.events.PurgeWebsiteEvents(c, f.site)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	check(start, end, "full")
+}
+
+// 无需扩展即可验证整块回收前的站点统计、等待尾批以及同事务回滚。
+// 真正的 drop_chunks 由启用 TimescaleDB 的环境运行跨日清理用例覆盖。
+func TestPhase7ChunkCoverageAccountingPG18(t *testing.T) {
+	f := newHistoryFixture(t, "UTC")
+	ctx := t.Context()
+	end := time.Date(2026, 2, 2, 0, 0, 0, 0, time.UTC)
+	last := end.Add(-time.Hour)
+	f.add(t, last.Add(-time.Hour), uuid.New())
+	f.add(t, last, uuid.New())
+	f.add(t, end.Add(time.Hour), uuid.New())
+	f.roll(t)
+	for _, tc := range []struct{ cutoff, want time.Time }{
+		{end.Add(30 * time.Minute), end.Add(30 * time.Minute)},
+		{end.Add(90 * time.Minute), last.Add(time.Microsecond)},
+	} {
+		tx, err := f.pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n, err := eventdb.New(tx).MarkExpiredChunkCoverage(ctx, eventdb.MarkExpiredChunkCoverageParams{ChunkEnd: end, Cutoff: tc.cutoff})
+		if err != nil || n != 2 {
+			_ = tx.Rollback(ctx)
+			t.Fatalf("affected rows=%d err=%v", n, err)
+		}
+		var got time.Time
+		err = tx.QueryRow(ctx, "SELECT detail_complete_since FROM ingest_event_coverage WHERE website_id=$1", f.site).Scan(&got)
+		if rollbackErr := tx.Rollback(ctx); rollbackErr != nil {
+			t.Fatal(rollbackErr)
+		}
+		if err != nil || !got.Equal(tc.want) {
+			t.Fatalf("boundary=%s want=%s err=%v", got, tc.want, err)
+		}
+	}
+	var count int
+	if err := f.pool.QueryRow(ctx, "SELECT COUNT(*) FROM ingest_event_coverage").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("rollback left %d coverage rows, err=%v", count, err)
+	}
 }

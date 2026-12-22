@@ -1,12 +1,15 @@
 -- name: GetSiteDataBounds :one
+-- 同一快照读取明细和清理边界，防止并发 GC 造成两次读取分别落在提交前后。
 SELECT a.first_day, a.archived_before_day,
        d.local_day, h.utc_hour, e.created_at,
        c.dim_complete_since, c.dim_events_complete_since, c.hourly_complete_since,
+       ec.detail_complete_since,
        COALESCE(b.pending, FALSE)::boolean AS daily_backfill_pending,
        COALESCE(b.history_gap, FALSE)::boolean AS history_gap
 FROM (SELECT sqlc.arg(website_id)::uuid AS id) AS site
 LEFT JOIN analytics_site_archive_totals a ON a.website_id = site.id
 LEFT JOIN analytics_rollup_coverage c ON c.id = 1
+LEFT JOIN ingest_event_coverage ec ON ec.website_id = site.id
 LEFT JOIN analytics_daily_backfill b ON b.website_id = site.id
 LEFT JOIN LATERAL (
     SELECT ad.local_day FROM analytics_site_tz_uv_daily ad

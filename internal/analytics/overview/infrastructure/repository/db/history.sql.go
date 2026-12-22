@@ -17,11 +17,13 @@ const GetSiteDataBounds = `-- name: GetSiteDataBounds :one
 SELECT a.first_day, a.archived_before_day,
        d.local_day, h.utc_hour, e.created_at,
        c.dim_complete_since, c.dim_events_complete_since, c.hourly_complete_since,
+       ec.detail_complete_since,
        COALESCE(b.pending, FALSE)::boolean AS daily_backfill_pending,
        COALESCE(b.history_gap, FALSE)::boolean AS history_gap
 FROM (SELECT $1::uuid AS id) AS site
 LEFT JOIN analytics_site_archive_totals a ON a.website_id = site.id
 LEFT JOIN analytics_rollup_coverage c ON c.id = 1
+LEFT JOIN ingest_event_coverage ec ON ec.website_id = site.id
 LEFT JOIN analytics_daily_backfill b ON b.website_id = site.id
 LEFT JOIN LATERAL (
     SELECT ad.local_day FROM analytics_site_tz_uv_daily ad
@@ -46,10 +48,12 @@ type GetSiteDataBoundsRow struct {
 	DimCompleteSince       *time.Time         `json:"dim_complete_since"`
 	DimEventsCompleteSince *time.Time         `json:"dim_events_complete_since"`
 	HourlyCompleteSince    *time.Time         `json:"hourly_complete_since"`
+	DetailCompleteSince    *time.Time         `json:"detail_complete_since"`
 	DailyBackfillPending   bool               `json:"daily_backfill_pending"`
 	HistoryGap             bool               `json:"history_gap"`
 }
 
+// 同一快照读取明细和清理边界，防止并发 GC 造成两次读取分别落在提交前后。
 func (q *Queries) GetSiteDataBounds(ctx context.Context, websiteID uuid.UUID) (GetSiteDataBoundsRow, error) {
 	row := q.db.QueryRow(ctx, GetSiteDataBounds, websiteID)
 	var i GetSiteDataBoundsRow
@@ -62,6 +66,7 @@ func (q *Queries) GetSiteDataBounds(ctx context.Context, websiteID uuid.UUID) (G
 		&i.DimCompleteSince,
 		&i.DimEventsCompleteSince,
 		&i.HourlyCompleteSince,
+		&i.DetailCompleteSince,
 		&i.DailyBackfillPending,
 		&i.HistoryGap,
 	)

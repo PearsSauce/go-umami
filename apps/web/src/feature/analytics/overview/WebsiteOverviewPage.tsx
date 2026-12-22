@@ -41,7 +41,6 @@ import {
   buildPreviousDateWindow,
   type CustomDateRange,
   type DateRangePreset,
-  formatDate,
   formatDateWindowLabel,
   formatDurationSeconds,
   formatExactNumber,
@@ -53,6 +52,7 @@ import { DateRangeSelector } from "../../../shared/DateRangeSelector";
 import { DownloadIcon, GlobeIcon, RefreshIcon } from "../../../shared/icons";
 import { MapSkeleton, OverviewKpiSkeleton } from "../../../shared/PageSkeletons";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
+import { formatCoverageNotice } from "./coverageNotice";
 import { MetricsDetailDrawer } from "./MetricsDetailDrawer";
 import {
   FILTER_LABELS,
@@ -287,6 +287,7 @@ export function WebsiteOverviewPage({
   };
 
   const activeFilterEntries = Object.entries(filters).filter(([, v]) => Boolean(v)) as [FilterKey, string][];
+  const coverageNotice = formatCoverageNotice(stats, timezone, activeFilterEntries.length > 0);
 
   // 访问次数、跳出率与平均停留时长由后端按 visit_id 精确聚合返回，筛选态与高流量站点均零失真。
   const sessionMetrics = useMemo(() => {
@@ -337,14 +338,14 @@ export function WebsiteOverviewPage({
                     onPress={() => onDatePresetChange("all_time")}
                     className="h-6 min-w-0 gap-1.5 rounded-full px-2.5 text-[11px] font-medium text-muted tabular-nums"
                   >
-                    <span>开站累计</span>
+                    <span>{lifetime.history_gap ? "部分累计" : "开站累计"}</span>
                     <span className="font-semibold text-foreground">{formatShortNumber(lifetime.pageviews)} PV</span>
                     <span>·</span>
                     <span className="font-semibold text-foreground">{formatShortNumber(lifetime.visitors)} UV</span>
                   </Button>
                   <Tooltip.Content>
                     <p>
-                      开站至今总浏览量 {formatExactNumber(lifetime.pageviews)} · 精确总访客{" "}
+                      {lifetime.history_gap ? "历史有缺失，已知浏览量" : "开站至今总浏览量"} {formatExactNumber(lifetime.pageviews)} · 访客数{" "}
                       {formatExactNumber(lifetime.visitors)}
                       {lifetime.first_day ? `（自 ${lifetime.first_day} 起）` : ""}
                     </p>
@@ -528,23 +529,12 @@ export function WebsiteOverviewPage({
         </Alert>
       )}
 
-      {stats && (stats.detail_coverage === "partial" || stats.detail_coverage === "summary_only") && (
+      {coverageNotice && (
         <Alert status="accent">
           <Alert.Indicator />
           <Alert.Content>
             <Alert.Description className="text-xs leading-relaxed">
-              {stats.detail_coverage === "summary_only"
-                ? `所选区间的详细访问记录已按数据保留策略归档，当前完整展示总体 PV、精确 UV 与 6 项核心指标${
-                    stats.detail_available_since
-                      ? `；维度排行、地图与会话明细自 ${formatDate(stats.detail_available_since, timezone)} 起可用`
-                      : ""
-                  }。`
-                : `所选区间包含已归档历史：上方 KPI 与趋势图覆盖完整周期${
-                    stats.detail_available_since
-                      ? `，下方维度排行、地理地图与会话明细统计自 ${formatDate(stats.detail_available_since, timezone)} 起`
-                      : ""
-                  }。`}
-              {stats.timezone_fallback ? ` 已自动按站点主时区（${stats.timezone}）呈现归档汇总。` : ""}
+              {coverageNotice}
             </Alert.Description>
           </Alert.Content>
         </Alert>

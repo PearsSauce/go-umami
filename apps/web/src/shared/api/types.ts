@@ -338,6 +338,7 @@ export interface SiteLifetimeTotals {
   first_day?: string;
   archived_before?: string;
   detail_available_since?: string;
+  history_gap?: boolean;
   has_archived_history: boolean;
   pageviews: number;
   events: number;
@@ -380,6 +381,7 @@ export interface OverviewStats {
   detail_coverage?: "full" | "partial" | "summary_only";
   summary_since?: string;
   detail_available_since?: string;
+  history_gap?: boolean;
   archived_before?: string;
   timezone_fallback?: boolean;
 }

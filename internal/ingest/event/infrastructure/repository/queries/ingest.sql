@@ -112,15 +112,67 @@ SELECT COUNT(*)::bigint
 FROM ingest_session_seq
 WHERE salt_period < $1;
 
--- name: DeleteExpiredWebsiteEventsBatch :execrows
-DELETE FROM ingest_website_events AS target
-WHERE (target.website_id, target.created_at, target.event_id) IN (
-    SELECT src.website_id, src.created_at, src.event_id
-    FROM ingest_website_events AS src
-    WHERE src.created_at < $1
-    ORDER BY src.created_at ASC
-    LIMIT $2
-);
+-- name: DeleteExpiredWebsiteEventsBatch :many
+-- 删除与未汇总水位检查使用同一语句快照，防止本轮开始后到达的迟到批次被提前删除。
+WITH removed AS (
+    DELETE FROM ingest_website_events AS target
+    WHERE (target.website_id, target.created_at, target.event_id) IN (
+        SELECT src.website_id, src.created_at, src.event_id
+        FROM ingest_website_events AS src
+        WHERE src.created_at < $1
+          AND NOT EXISTS (
+              SELECT 1 FROM ingest_batch_watermark AS w
+              WHERE NOT w.processed AND w.batch_id = src.batch_id
+          )
+        ORDER BY src.created_at, src.website_id, src.event_id
+        LIMIT $2
+    )
+    RETURNING target.website_id, target.created_at
+)
+SELECT website_id, MAX(created_at)::timestamptz AS last_deleted, COUNT(*)::bigint AS deleted
+FROM removed GROUP BY website_id ORDER BY website_id;
+
+-- name: AdvanceEventCoverage :exec
+-- 分批未完成时只能推进到确实删掉的最晚一条，最后一批才可推进到截止时刻。
+WITH affected AS (
+    SELECT UNNEST($1::uuid[]) AS website_id, UNNEST($2::timestamptz[]) AS last_deleted
+)
+INSERT INTO ingest_event_coverage (website_id, detail_complete_since)
+SELECT a.website_id, CASE WHEN EXISTS (
+    SELECT 1 FROM ingest_website_events e
+    WHERE e.website_id = a.website_id AND e.created_at < $3::timestamptz
+) THEN a.last_deleted + INTERVAL '1 microsecond' ELSE $3::timestamptz END
+FROM affected a
+ORDER BY a.website_id
+ON CONFLICT (website_id) DO UPDATE
+SET detail_complete_since = EXCLUDED.detail_complete_since
+WHERE ingest_event_coverage.detail_complete_since < EXCLUDED.detail_complete_since;
+
+-- name: MarkExpiredChunkCoverage :one
+-- 整块回收与逐行清理采用相同的站点边界。截止时间前仍有尾批时不提前声明整段已清理。
+WITH affected AS (
+    SELECT website_id, MAX(created_at) AS last_deleted, COUNT(*) AS deleted
+    FROM ingest_website_events
+    WHERE created_at < sqlc.arg(chunk_end)::timestamptz
+    GROUP BY website_id
+), advanced AS (
+    INSERT INTO ingest_event_coverage (website_id, detail_complete_since)
+    SELECT a.website_id, CASE WHEN EXISTS (
+        SELECT 1 FROM ingest_website_events e
+        WHERE e.website_id = a.website_id AND e.created_at >= sqlc.arg(chunk_end)::timestamptz
+          AND e.created_at < sqlc.arg(cutoff)::timestamptz
+    ) THEN a.last_deleted + INTERVAL '1 microsecond' ELSE sqlc.arg(cutoff)::timestamptz END
+    FROM affected a
+    ORDER BY a.website_id
+    ON CONFLICT (website_id) DO UPDATE
+    SET detail_complete_since = EXCLUDED.detail_complete_since
+    WHERE ingest_event_coverage.detail_complete_since < EXCLUDED.detail_complete_since
+    RETURNING website_id
+)
+SELECT COALESCE(SUM(deleted), 0)::bigint AS deleted FROM affected;
+
+-- name: DeleteEventCoverageBySite :exec
+DELETE FROM ingest_event_coverage WHERE website_id = $1;
 
 -- name: DeleteExpiredBatchWatermarks :execrows
 DELETE FROM ingest_batch_watermark

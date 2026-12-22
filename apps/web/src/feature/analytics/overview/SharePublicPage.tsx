@@ -32,7 +32,6 @@ import {
   buildDateWindow,
   DATE_RANGE_OPTIONS,
   type DateRangePreset,
-  formatDate,
   formatDateWindowLabel,
   formatExactNumber,
   formatPercent,
@@ -45,6 +44,7 @@ import { BrandLogo, ComplianceFooter } from "../../../shared/SiteBrand";
 import type { ThemeMode } from "../../../shared/theme";
 import { ThemeSwitcher } from "../../../shared/ThemeSwitcher";
 import { TrafficBarChart } from "../../../shared/TrafficBarChart";
+import { formatCoverageNotice } from "./coverageNotice";
 
 const VisitorGeoMap = lazy(() =>
   import("../../../shared/VisitorGeoMap").then((m) => ({ default: m.VisitorGeoMap })),
@@ -217,6 +217,7 @@ export function SharePublicPage({
     }
     return entries;
   }, [geoFilters]);
+  const coverageNotice = formatCoverageNotice(data?.stats, activeTZ, activeFilterEntries.length > 0);
 
   return (
     <div className="min-h-screen bg-background text-foreground">
@@ -276,14 +277,14 @@ export function SharePublicPage({
                           onPress={() => setDatePreset("all_time")}
                           className="h-6 min-w-0 gap-1.5 rounded-full px-2.5 text-[11px] font-medium text-muted tabular-nums"
                         >
-                          <span>开站累计</span>
+                          <span>{data.lifetime.history_gap ? "部分累计" : "开站累计"}</span>
                           <span className="font-semibold text-foreground">{formatShortNumber(data.lifetime.pageviews)} PV</span>
                           <span>·</span>
                           <span className="font-semibold text-foreground">{formatShortNumber(data.lifetime.visitors)} UV</span>
                         </Button>
                         <Tooltip.Content>
                           <p>
-                            开站至今总浏览量 {formatExactNumber(data.lifetime.pageviews)} · 精确总访客{" "}
+                            {data.lifetime.history_gap ? "历史有缺失，已知浏览量" : "开站至今总浏览量"} {formatExactNumber(data.lifetime.pageviews)} · 访客数{" "}
                             {formatExactNumber(data.lifetime.visitors)}
                             {data.lifetime.first_day ? `（自 ${data.lifetime.first_day} 起）` : ""}
                           </p>
@@ -397,22 +398,12 @@ export function SharePublicPage({
               </div>
             )}
 
-            {(data.stats.detail_coverage === "partial" || data.stats.detail_coverage === "summary_only") && (
+            {coverageNotice && (
               <Alert status="accent">
                 <Alert.Indicator />
                 <Alert.Content>
                   <Alert.Description className="text-xs leading-relaxed">
-                    {data.stats.detail_coverage === "summary_only"
-                      ? `所选区间的详细访问记录已按数据保留策略归档，当前完整展示总体 PV 与精确 UV 汇总${
-                          data.stats.detail_available_since
-                            ? `；页面排行与地理分布自 ${formatDate(data.stats.detail_available_since, activeTZ)} 起可用`
-                            : ""
-                        }。`
-                      : `所选区间包含已归档历史：上方总体指标与趋势图覆盖完整周期${
-                          data.stats.detail_available_since
-                            ? `，下方页面排行与地理地图基于 ${formatDate(data.stats.detail_available_since, activeTZ)} 起的保留明细统计`
-                            : ""
-                        }。`}
+                    {coverageNotice}
                   </Alert.Description>
                 </Alert.Content>
               </Alert>
