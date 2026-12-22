@@ -168,17 +168,6 @@ func (r *LinkRepo) IncrementLinkHitCountBy(ctx context.Context, linkID uuid.UUID
 	})
 }
 
-func (r *LinkRepo) ListExistingLinkIDs(ctx context.Context, linkIDs []uuid.UUID) ([]uuid.UUID, error) {
-	tx, err := inTx(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(linkIDs) == 0 {
-		return []uuid.UUID{}, nil
-	}
-	return db.New(tx).ListExistingLinkIDs(ctx, linkIDs)
-}
-
 func (r *LinkRepo) InsertLinkHit(ctx context.Context, hit linkdomain.LinkHit) error {
 	tx, err := inTx(ctx)
 	if err != nil {
@@ -194,28 +183,35 @@ func (r *LinkRepo) InsertLinkHit(ctx context.Context, hit linkdomain.LinkHit) er
 	})
 }
 
-// CopyLinkHits 在单事务内以 pgx CopyFrom 批量写入短链与像素访问留痕。
+func (r *LinkRepo) RecordLinkHits(ctx context.Context, hits []linkdomain.LinkHit) (int64, error) {
+	tx, err := inTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return db.New(tx).InsertLinkHitsBatch(ctx, linkHitsBatch(hits, true))
+}
+
+// CopyLinkHits 仅导入明细，已有累计计数的历史数据不应再次递增。
 func (r *LinkRepo) CopyLinkHits(ctx context.Context, hits []linkdomain.LinkHit) (int64, error) {
 	tx, err := inTx(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if len(hits) == 0 {
-		return 0, nil
+	return db.New(tx).InsertLinkHitsBatch(ctx, linkHitsBatch(hits, false))
+}
+
+func linkHitsBatch(hits []linkdomain.LinkHit, increment bool) db.InsertLinkHitsBatchParams {
+	n := len(hits)
+	rows := db.InsertLinkHitsBatchParams{
+		IncrementCounts: increment,
+		Ids:             make([]uuid.UUID, n), WebsiteIds: make([]uuid.UUID, n), LinkIds: make([]uuid.UUID, n),
+		Referrers: make([]string, n), UserAgents: make([]string, n), CreatedAt: make([]time.Time, n),
 	}
-	rows := make([][]any, 0, len(hits))
-	for _, h := range hits {
-		rows = append(rows, []any{
-			h.ID,
-			h.LinkID,
-			h.WebsiteID,
-			h.ReferrerDomain,
-			h.UserAgent,
-			h.CreatedAt.UTC(),
-		})
+	for i, h := range hits {
+		rows.Ids[i], rows.WebsiteIds[i], rows.LinkIds[i] = h.ID, h.WebsiteID, h.LinkID
+		rows.Referrers[i], rows.UserAgents[i], rows.CreatedAt[i] = h.ReferrerDomain, h.UserAgent, h.CreatedAt.UTC()
 	}
-	cols := []string{"id", "link_id", "website_id", "referrer_domain", "user_agent", "created_at"}
-	return tx.CopyFrom(ctx, pgx.Identifier{"workspace_link_hits"}, cols, pgx.CopyFromRows(rows))
+	return rows
 }
 
 func (r *LinkRepo) ListLinkHits(ctx context.Context, websiteID, linkID uuid.UUID, limit int32) ([]linkdomain.LinkHit, error) {

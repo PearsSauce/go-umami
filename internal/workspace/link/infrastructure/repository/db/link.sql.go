@@ -235,30 +235,61 @@ func (q *Queries) InsertLinkHit(ctx context.Context, arg InsertLinkHitParams) er
 	return err
 }
 
-const listExistingLinkIDs = `-- name: ListExistingLinkIDs :many
-SELECT id
-FROM workspace_links
-WHERE id = ANY($1::uuid[])
+const insertLinkHitsBatch = `-- name: InsertLinkHitsBatch :one
+WITH locked AS MATERIALIZED (
+    SELECT id, website_id FROM workspace_links
+    WHERE id = ANY($1::uuid[])
+    ORDER BY id FOR NO KEY UPDATE
+), fresh AS (
+    INSERT INTO workspace_link_hits (id, link_id, website_id, referrer_domain, user_agent, created_at)
+    SELECT src.id, src.link_id, src.website_id, src.referrer_domain, src.user_agent, src.created_at
+    FROM (
+        SELECT UNNEST($2::uuid[]) AS id,
+               UNNEST($1::uuid[]) AS link_id,
+               UNNEST($3::uuid[]) AS website_id,
+               UNNEST($4::text[]) AS referrer_domain,
+               UNNEST($5::text[]) AS user_agent,
+               UNNEST($6::timestamptz[]) AS created_at
+    ) src
+    JOIN locked ON locked.id = src.link_id AND locked.website_id = src.website_id
+    ORDER BY src.id
+    ON CONFLICT (id) DO NOTHING
+    RETURNING link_id
+), changes AS (
+    SELECT link_id, COUNT(*) AS delta
+    FROM fresh GROUP BY link_id
+), counted AS (
+    UPDATE workspace_links AS l SET hit_count = l.hit_count + c.delta
+    FROM changes c
+    WHERE $7::boolean AND l.id = c.link_id
+)
+SELECT COUNT(*)::bigint AS inserted FROM fresh
 `
 
-func (q *Queries) ListExistingLinkIDs(ctx context.Context, dollar_1 []uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, listExistingLinkIDs, dollar_1)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	items := []uuid.UUID{}
-	for rows.Next() {
-		var id uuid.UUID
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		items = append(items, id)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
+type InsertLinkHitsBatchParams struct {
+	LinkIds         []uuid.UUID `json:"link_ids"`
+	Ids             []uuid.UUID `json:"ids"`
+	WebsiteIds      []uuid.UUID `json:"website_ids"`
+	Referrers       []string    `json:"referrers"`
+	UserAgents      []string    `json:"user_agents"`
+	CreatedAt       []time.Time `json:"created_at"`
+	IncrementCounts bool        `json:"increment_counts"`
+}
+
+// 按固定顺序锁定仍存在的链接，防止写入期间删链。只有新增的明细才可累计。
+func (q *Queries) InsertLinkHitsBatch(ctx context.Context, arg InsertLinkHitsBatchParams) (int64, error) {
+	row := q.db.QueryRow(ctx, insertLinkHitsBatch,
+		arg.LinkIds,
+		arg.Ids,
+		arg.WebsiteIds,
+		arg.Referrers,
+		arg.UserAgents,
+		arg.CreatedAt,
+		arg.IncrementCounts,
+	)
+	var inserted int64
+	err := row.Scan(&inserted)
+	return inserted, err
 }
 
 const listLinkHits = `-- name: ListLinkHits :many

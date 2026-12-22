@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	"umami-go/internal/ingest/vitals/infrastructure/repository/db"
@@ -24,40 +23,28 @@ func inTx(ctx context.Context) (database.Transaction, error) {
 	return database.MustTx(ctx)
 }
 
-// InsertVitalBatch 在单事务内以 pgx CopyFrom 批量写入 Core Web Vitals 样本，消除逐行 INSERT 的 N+1 往返。
-func (r *VitalsRepo) InsertVitalBatch(ctx context.Context, records []vitalsdomain.VitalRecord) error {
+func (r *VitalsRepo) InsertVitalBatch(ctx context.Context, records []vitalsdomain.VitalRecord) (int64, error) {
 	tx, err := inTx(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	if len(records) == 0 {
-		return nil
+	n := len(records)
+	if n == 0 {
+		return 0, nil
 	}
-	rows := make([][]any, 0, len(records))
-	for _, rec := range records {
-		rows = append(rows, []any{
-			rec.ID,
-			rec.WebsiteID,
-			rec.SessionID,
-			rec.URLPath,
-			rec.MetricName,
-			rec.MetricValue,
-			rec.Rating,
-			rec.NavigationType,
-			rec.Device,
-			rec.Browser,
-			rec.CreatedAt.UTC(),
-		})
+	rows := db.InsertWebVitalsBatchParams{
+		Ids: make([]uuid.UUID, n), WebsiteIds: make([]uuid.UUID, n), SessionIds: make([]uuid.UUID, n),
+		Paths: make([]string, n), Metrics: make([]string, n), MetricValues: make([]float64, n),
+		Ratings: make([]string, n), NavigationTypes: make([]string, n), Devices: make([]string, n),
+		Browsers: make([]string, n), CreatedAt: make([]time.Time, n),
 	}
-	cols := []string{
-		"id", "website_id", "session_id", "url_path", "metric_name",
-		"metric_value", "rating", "navigation_type", "device", "browser", "created_at",
+	for i, v := range records {
+		rows.Ids[i], rows.WebsiteIds[i], rows.SessionIds[i] = v.ID, v.WebsiteID, v.SessionID
+		rows.Paths[i], rows.Metrics[i], rows.MetricValues[i] = v.URLPath, v.MetricName, v.MetricValue
+		rows.Ratings[i], rows.NavigationTypes[i] = v.Rating, v.NavigationType
+		rows.Devices[i], rows.Browsers[i], rows.CreatedAt[i] = v.Device, v.Browser, v.CreatedAt.UTC()
 	}
-	_, err = tx.CopyFrom(ctx, pgx.Identifier{"ingest_web_vitals"}, cols, pgx.CopyFromRows(rows))
-	if err != nil {
-		return fmt.Errorf("copy ingest_web_vitals: %w", err)
-	}
-	return nil
+	return db.New(tx).InsertWebVitalsBatch(ctx, rows)
 }
 
 // PurgeWebsiteVitals 在事务内清空指定站点的 Core Web Vitals 样本。

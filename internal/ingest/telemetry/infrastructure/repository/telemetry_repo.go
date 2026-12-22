@@ -11,6 +11,7 @@ import (
 
 	teledomain "umami-go/internal/ingest/telemetry/domain"
 	"umami-go/internal/ingest/telemetry/infrastructure/repository/db"
+	"umami-go/shared/common/idgen"
 	"umami-go/shared/infrastructure/database"
 )
 
@@ -25,98 +26,73 @@ func inTx(ctx context.Context) (database.Transaction, error) {
 	return database.MustTx(ctx)
 }
 
-func (r *TelemetryRepo) UpsertErrorIssue(ctx context.Context, in teledomain.UpsertIssueInput) (teledomain.ErrorIssue, error) {
-	tx, err := inTx(ctx)
-	if err != nil {
-		return teledomain.ErrorIssue{}, err
-	}
-	row, err := db.New(tx).UpsertErrorIssue(ctx, db.UpsertErrorIssueParams{
-		ID:              in.ID,
-		WebsiteID:       in.WebsiteID,
-		Fingerprint:     in.Fingerprint,
-		Name:            in.Name,
-		Message:         in.Message,
-		NormalizedStack: in.NormalizedStack,
-		Occurrences:     in.Occurrences,
-		FirstSeenAt:     in.FirstSeenAt.UTC(),
-		LastSeenAt:      in.LastSeenAt.UTC(),
-		LastUrlPath:     in.LastURLPath,
-		LastRelease:     in.LastRelease,
-	})
-	if err != nil {
-		return teledomain.ErrorIssue{}, err
-	}
-	return toDomainIssue(row), nil
+type issueKey struct {
+	websiteID   uuid.UUID
+	fingerprint string
 }
 
-func (r *TelemetryRepo) InsertErrorEvent(ctx context.Context, issueID uuid.UUID, rec teledomain.ErrorRecord) error {
-	tx, err := inTx(ctx)
-	if err != nil {
-		return err
-	}
-	return db.New(tx).InsertErrorEvent(ctx, db.InsertErrorEventParams{
-		ID:          rec.ID,
-		IssueID:     issueID,
-		WebsiteID:   rec.WebsiteID,
-		SessionID:   rec.SessionID,
-		UrlPath:     rec.URLPath,
-		Name:        rec.Name,
-		Message:     rec.Message,
-		RawStack:    rec.RawStack,
-		Release:     rec.Release,
-		Environment: rec.Environment,
-		Browser:     rec.Browser,
-		Os:          rec.OS,
-		Device:      rec.Device,
-		Metadata:    rec.Metadata,
-		OccurredAt:  rec.OccurredAt.UTC(),
-	})
-}
-
-// CopyErrorEvents 在单事务内以 pgx CopyFrom 批量写入错误样本，消除批刷循环内逐行 INSERT 的 N+1 往返。
-func (r *TelemetryRepo) CopyErrorEvents(ctx context.Context, items []teledomain.ErrorEventBatchItem) (int64, error) {
+func (r *TelemetryRepo) RecordErrorBatch(ctx context.Context, records []teledomain.ErrorRecord) (int64, error) {
 	tx, err := inTx(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if len(items) == 0 {
+	n := len(records)
+	if n == 0 {
 		return 0, nil
 	}
-	rows := make([][]any, 0, len(items))
-	for _, it := range items {
-		rec := it.Record
-		meta := []byte("{}")
-		if len(rec.Metadata) > 0 {
-			meta = []byte(rec.Metadata)
+
+	q := db.New(tx)
+	keys := make(map[issueKey]uuid.UUID, n)
+	var issues db.EnsureErrorIssuesParams
+	for _, rec := range records {
+		k := issueKey{rec.WebsiteID, rec.Fingerprint}
+		if _, ok := keys[k]; ok {
+			continue
 		}
-		rows = append(rows, []any{
-			rec.ID,
-			it.IssueID,
-			rec.WebsiteID,
-			rec.SessionID,
-			rec.URLPath,
-			rec.Name,
-			rec.Message,
-			rec.RawStack,
-			rec.Release,
-			rec.Environment,
-			rec.Browser,
-			rec.OS,
-			rec.Device,
-			meta,
-			rec.OccurredAt.UTC(),
-		})
+		keys[k] = uuid.Nil
+		issues.Ids = append(issues.Ids, idgen.MustNewV7())
+		issues.WebsiteIds = append(issues.WebsiteIds, rec.WebsiteID)
+		issues.Fingerprints = append(issues.Fingerprints, rec.Fingerprint)
+		issues.Names = append(issues.Names, rec.Name)
+		issues.Messages = append(issues.Messages, rec.Message)
+		issues.Stacks = append(issues.Stacks, rec.NormalizedStack)
+		issues.SeenAt = append(issues.SeenAt, rec.OccurredAt.UTC())
 	}
-	cols := []string{
-		"id", "issue_id", "website_id", "session_id", "url_path",
-		"name", "message", "raw_stack", "release", "environment",
-		"browser", "os", "device", "metadata", "occurred_at",
-	}
-	n, err := tx.CopyFrom(ctx, pgx.Identifier{"ingest_error_events"}, cols, pgx.CopyFromRows(rows))
+	created, err := q.EnsureErrorIssues(ctx, issues)
 	if err != nil {
-		return 0, fmt.Errorf("copy ingest_error_events: %w", err)
+		return 0, fmt.Errorf("ensure error issues: %w", err)
 	}
-	return n, nil
+	locked, err := q.LockErrorIssues(ctx, db.LockErrorIssuesParams{WebsiteIds: issues.WebsiteIds, Fingerprints: issues.Fingerprints})
+	if err != nil {
+		return 0, fmt.Errorf("lock error issues: %w", err)
+	}
+	// 两条语句间若问题被清理，整批交回队列重试，避免静默遗漏样本。
+	if len(locked) != len(keys) {
+		return 0, teledomain.ErrIssueNotFound
+	}
+	for _, row := range locked {
+		keys[issueKey{row.WebsiteID, row.Fingerprint}] = row.ID
+	}
+
+	events := db.RecordErrorEventsParams{
+		Ids: make([]uuid.UUID, n), IssueIds: make([]uuid.UUID, n), WebsiteIds: make([]uuid.UUID, n), SessionIds: make([]uuid.UUID, n),
+		Paths: make([]string, n), Names: make([]string, n), Messages: make([]string, n), Stacks: make([]string, n),
+		Releases: make([]string, n), Environments: make([]string, n), Browsers: make([]string, n), Systems: make([]string, n),
+		Devices: make([]string, n), Metadata: make([]string, n), OccurredAt: make([]time.Time, n), CreatedIds: created,
+	}
+	for i, rec := range records {
+		events.Ids[i], events.WebsiteIds[i], events.SessionIds[i] = rec.ID, rec.WebsiteID, rec.SessionID
+		events.IssueIds[i] = keys[issueKey{rec.WebsiteID, rec.Fingerprint}]
+		events.Paths[i], events.Names[i], events.Messages[i] = rec.URLPath, rec.Name, rec.Message
+		events.Stacks[i], events.Releases[i], events.Environments[i] = rec.RawStack, rec.Release, rec.Environment
+		events.Browsers[i], events.Systems[i], events.Devices[i] = rec.Browser, rec.OS, rec.Device
+		events.OccurredAt[i] = rec.OccurredAt.UTC()
+		events.Metadata[i] = string(rec.Metadata)
+		if len(rec.Metadata) == 0 {
+			events.Metadata[i] = "{}"
+		}
+	}
+	return q.RecordErrorEvents(ctx, events)
 }
 
 func (r *TelemetryRepo) UpdateErrorIssueStatus(ctx context.Context, websiteID, issueID uuid.UUID, status string) (teledomain.ErrorIssue, error) {

@@ -51,43 +51,52 @@ func (q *Queries) DeleteWebVitalsBySite(ctx context.Context, websiteID uuid.UUID
 	return result.RowsAffected(), nil
 }
 
-const insertWebVital = `-- name: InsertWebVital :exec
+const insertWebVitalsBatch = `-- name: InsertWebVitalsBatch :execrows
 INSERT INTO ingest_web_vitals (
     id, website_id, session_id, url_path, metric_name, metric_value,
     rating, navigation_type, device, browser, created_at
-) VALUES (
-    $1, $2, $3, $4, $5, $6,
-    $7, $8, $9, $10, $11
 )
+SELECT UNNEST($1::uuid[]), UNNEST($2::uuid[]),
+       UNNEST($3::uuid[]), UNNEST($4::text[]),
+       UNNEST($5::text[]), UNNEST($6::float8[]),
+       UNNEST($7::text[]), UNNEST($8::text[]),
+       UNNEST($9::text[]), UNNEST($10::text[]),
+       UNNEST($11::timestamptz[])
+ORDER BY 2, 11, 1
+ON CONFLICT (website_id, created_at, id) DO NOTHING
 `
 
-type InsertWebVitalParams struct {
-	ID             uuid.UUID `json:"id"`
-	WebsiteID      uuid.UUID `json:"website_id"`
-	SessionID      uuid.UUID `json:"session_id"`
-	UrlPath        string    `json:"url_path"`
-	MetricName     string    `json:"metric_name"`
-	MetricValue    float64   `json:"metric_value"`
-	Rating         string    `json:"rating"`
-	NavigationType string    `json:"navigation_type"`
-	Device         string    `json:"device"`
-	Browser        string    `json:"browser"`
-	CreatedAt      time.Time `json:"created_at"`
+type InsertWebVitalsBatchParams struct {
+	Ids             []uuid.UUID `json:"ids"`
+	WebsiteIds      []uuid.UUID `json:"website_ids"`
+	SessionIds      []uuid.UUID `json:"session_ids"`
+	Paths           []string    `json:"paths"`
+	Metrics         []string    `json:"metrics"`
+	MetricValues    []float64   `json:"metric_values"`
+	Ratings         []string    `json:"ratings"`
+	NavigationTypes []string    `json:"navigation_types"`
+	Devices         []string    `json:"devices"`
+	Browsers        []string    `json:"browsers"`
+	CreatedAt       []time.Time `json:"created_at"`
 }
 
-func (q *Queries) InsertWebVital(ctx context.Context, arg InsertWebVitalParams) error {
-	_, err := q.db.Exec(ctx, insertWebVital,
-		arg.ID,
-		arg.WebsiteID,
-		arg.SessionID,
-		arg.UrlPath,
-		arg.MetricName,
-		arg.MetricValue,
-		arg.Rating,
-		arg.NavigationType,
-		arg.Device,
-		arg.Browser,
+// 用入队时的事件时间和 ID 重放超表唯一键，提交结果不确定时不写入重复样本。
+func (q *Queries) InsertWebVitalsBatch(ctx context.Context, arg InsertWebVitalsBatchParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertWebVitalsBatch,
+		arg.Ids,
+		arg.WebsiteIds,
+		arg.SessionIds,
+		arg.Paths,
+		arg.Metrics,
+		arg.MetricValues,
+		arg.Ratings,
+		arg.NavigationTypes,
+		arg.Devices,
+		arg.Browsers,
 		arg.CreatedAt,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

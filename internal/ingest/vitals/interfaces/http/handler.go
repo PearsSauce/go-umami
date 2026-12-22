@@ -184,14 +184,10 @@ func (h *Handler) ReportVitals(c *echo.Context) error {
 		records = append(records, rec)
 	}
 
-	accepted := 0
-	for _, rec := range records {
-		if !h.spool.Enqueue(rec) {
-			return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, nil))
-		}
-		accepted++
+	if !h.spool.EnqueueBatch(records) {
+		return response.FailErr(c, apperr.New(apperr.CodeServiceUnavailable, nil))
 	}
 	return response.Success(c, map[string]any{
-		"accepted": accepted,
+		"accepted": len(records),
 	})
 }

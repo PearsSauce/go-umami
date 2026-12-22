@@ -17,7 +17,7 @@ type Repository interface {
 	DeleteLink(ctx context.Context, websiteID, linkID uuid.UUID) (int64, error)
 	IncrementLinkHitCount(ctx context.Context, linkID uuid.UUID) error
 	IncrementLinkHitCountBy(ctx context.Context, linkID uuid.UUID, delta int64) error
-	ListExistingLinkIDs(ctx context.Context, linkIDs []uuid.UUID) ([]uuid.UUID, error)
+	RecordLinkHits(ctx context.Context, hits []LinkHit) (int64, error)
 	InsertLinkHit(ctx context.Context, hit LinkHit) error
 	CopyLinkHits(ctx context.Context, hits []LinkHit) (int64, error)
 	ListLinkHits(ctx context.Context, websiteID, linkID uuid.UUID, limit int32) ([]LinkHit, error)

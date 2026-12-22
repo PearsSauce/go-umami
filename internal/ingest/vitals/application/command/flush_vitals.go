@@ -21,10 +21,13 @@ func (c *FlushVitals) Handle(ctx context.Context, batch []vitalsdomain.VitalReco
 	if len(batch) == 0 {
 		return 0, nil
 	}
+	var written int64
 	if err := database.RunTx(ctx, c.tx, func(txCtx context.Context) error {
-		return c.repo.InsertVitalBatch(txCtx, batch)
+		var err error
+		written, err = c.repo.InsertVitalBatch(txCtx, batch)
+		return err
 	}); err != nil {
 		return 0, err
 	}
-	return len(batch), nil
+	return int(written), nil
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 
+	vitalsdomain "umami-go/internal/ingest/vitals/domain"
 	vitalsratelimit "umami-go/internal/ingest/vitals/infrastructure/ratelimit"
 	vitalsworker "umami-go/internal/ingest/vitals/interfaces/worker"
 )
@@ -58,5 +59,20 @@ func TestReportVitalsEnforcesSiteRateLimiter(t *testing.T) {
 	}
 	if sites.calls != 1 {
 		t.Fatalf("rate-limited request must not invoke website lookup, got calls=%d", sites.calls)
+	}
+}
+
+func TestReportVitalsRejectsWholeRequestOnQueueCapacity(t *testing.T) {
+	spool := vitalsworker.NewSpool(nil, time.Hour)
+	if !spool.EnqueueBatch(make([]vitalsdomain.VitalRecord, 4095)) {
+		t.Fatal("cannot prime queue")
+	}
+	e := echo.New()
+	NewHandler(&stubVitalsSites{}, spool).RegisterRoutes(e)
+	body := `{"website":"` + uuid.NewString() + `","url":"/home","metrics":[{"metric":"LCP","value":1800},{"metric":"CLS","value":0.05}]}`
+	rec := httptest.NewRecorder()
+	e.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/vitals", bytes.NewBufferString(body)))
+	if rec.Code != http.StatusServiceUnavailable || spool.PendingCount() != 4095 {
+		t.Fatalf("expected 503 with both items rejected, got status=%d pending=%d", rec.Code, spool.PendingCount())
 	}
 }

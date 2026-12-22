@@ -77,53 +77,180 @@ func (q *Queries) DeleteExpiredErrorIssues(ctx context.Context, lastSeenAt time.
 	return result.RowsAffected(), nil
 }
 
-const insertErrorEvent = `-- name: InsertErrorEvent :exec
-INSERT INTO ingest_error_events (
-    id, issue_id, website_id, session_id, url_path, name, message,
-    raw_stack, release, environment, browser, os, device, metadata, occurred_at
-) VALUES (
-    $1, $2, $3, $4, $5, $6, $7,
-    $8, $9, $10, $11, $12, $13, $14, $15
+const ensureErrorIssues = `-- name: EnsureErrorIssues :many
+INSERT INTO ingest_error_issues (
+    id, website_id, fingerprint, name, message, normalized_stack, first_seen_at, last_seen_at
 )
+SELECT UNNEST($1::uuid[]), UNNEST($2::uuid[]),
+       UNNEST($3::text[]), UNNEST($4::text[]),
+       UNNEST($5::text[]), UNNEST($6::text[]),
+       UNNEST($7::timestamptz[]), UNNEST($7::timestamptz[])
+ORDER BY 2, 3
+ON CONFLICT (website_id, fingerprint) DO NOTHING
+RETURNING id
 `
 
-type InsertErrorEventParams struct {
-	ID          uuid.UUID `json:"id"`
-	IssueID     uuid.UUID `json:"issue_id"`
-	WebsiteID   uuid.UUID `json:"website_id"`
-	SessionID   uuid.UUID `json:"session_id"`
-	UrlPath     string    `json:"url_path"`
-	Name        string    `json:"name"`
-	Message     string    `json:"message"`
-	RawStack    string    `json:"raw_stack"`
-	Release     string    `json:"release"`
-	Environment string    `json:"environment"`
-	Browser     string    `json:"browser"`
-	Os          string    `json:"os"`
-	Device      string    `json:"device"`
-	Metadata    []byte    `json:"metadata"`
-	OccurredAt  time.Time `json:"occurred_at"`
+type EnsureErrorIssuesParams struct {
+	Ids          []uuid.UUID `json:"ids"`
+	WebsiteIds   []uuid.UUID `json:"website_ids"`
+	Fingerprints []string    `json:"fingerprints"`
+	Names        []string    `json:"names"`
+	Messages     []string    `json:"messages"`
+	Stacks       []string    `json:"stacks"`
+	SeenAt       []time.Time `json:"seen_at"`
 }
 
-func (q *Queries) InsertErrorEvent(ctx context.Context, arg InsertErrorEventParams) error {
-	_, err := q.db.Exec(ctx, insertErrorEvent,
-		arg.ID,
-		arg.IssueID,
-		arg.WebsiteID,
-		arg.SessionID,
-		arg.UrlPath,
-		arg.Name,
-		arg.Message,
-		arg.RawStack,
-		arg.Release,
-		arg.Environment,
-		arg.Browser,
-		arg.Os,
-		arg.Device,
+// 新问题先占用唯一键以满足明细外键约束，首次计数在同一事务按实际新增样本覆盖。
+func (q *Queries) EnsureErrorIssues(ctx context.Context, arg EnsureErrorIssuesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, ensureErrorIssues,
+		arg.Ids,
+		arg.WebsiteIds,
+		arg.Fingerprints,
+		arg.Names,
+		arg.Messages,
+		arg.Stacks,
+		arg.SeenAt,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockErrorIssues = `-- name: LockErrorIssues :many
+SELECT i.id, i.website_id, i.fingerprint
+FROM ingest_error_issues i
+JOIN (
+    SELECT UNNEST($1::uuid[]) AS website_id,
+           UNNEST($2::text[]) AS fingerprint
+) src ON i.website_id = src.website_id AND i.fingerprint = src.fingerprint
+ORDER BY i.website_id, i.fingerprint
+FOR NO KEY UPDATE OF i
+`
+
+type LockErrorIssuesParams struct {
+	WebsiteIds   []uuid.UUID `json:"website_ids"`
+	Fingerprints []string    `json:"fingerprints"`
+}
+
+type LockErrorIssuesRow struct {
+	ID          uuid.UUID `json:"id"`
+	WebsiteID   uuid.UUID `json:"website_id"`
+	Fingerprint string    `json:"fingerprint"`
+}
+
+// 冲突插入可能等待另一事务提交，必须在新语句快照内读取所属问题，按固定顺序加锁。
+func (q *Queries) LockErrorIssues(ctx context.Context, arg LockErrorIssuesParams) ([]LockErrorIssuesRow, error) {
+	rows, err := q.db.Query(ctx, lockErrorIssues, arg.WebsiteIds, arg.Fingerprints)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []LockErrorIssuesRow{}
+	for rows.Next() {
+		var i LockErrorIssuesRow
+		if err := rows.Scan(&i.ID, &i.WebsiteID, &i.Fingerprint); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const recordErrorEvents = `-- name: RecordErrorEvents :one
+WITH fresh AS (
+    INSERT INTO ingest_error_events (
+        id, issue_id, website_id, session_id, url_path, name, message,
+        raw_stack, release, environment, browser, os, device, metadata, occurred_at
+    )
+    SELECT UNNEST($1::uuid[]), UNNEST($2::uuid[]),
+           UNNEST($3::uuid[]), UNNEST($4::uuid[]),
+           UNNEST($5::text[]), UNNEST($6::text[]),
+           UNNEST($7::text[]), UNNEST($8::text[]),
+           UNNEST($9::text[]), UNNEST($10::text[]),
+           UNNEST($11::text[]), UNNEST($12::text[]),
+           UNNEST($13::text[]), UNNEST($14::text[])::jsonb,
+           UNNEST($15::timestamptz[])
+    ORDER BY 3, 15, 1
+    ON CONFLICT (website_id, occurred_at, id) DO NOTHING
+    RETURNING issue_id, id, occurred_at, url_path, release
+), changes AS (
+    SELECT issue_id, COUNT(*) AS delta, MIN(occurred_at) AS first_seen, MAX(occurred_at) AS last_seen,
+           (ARRAY_AGG(url_path ORDER BY occurred_at DESC, id DESC))[1] AS last_path,
+           (ARRAY_AGG(release ORDER BY occurred_at DESC, id DESC) FILTER (WHERE release <> ''))[1] AS last_release
+    FROM fresh
+    GROUP BY issue_id
+), counted AS (
+    UPDATE ingest_error_issues i SET
+        occurrences = CASE WHEN i.id = ANY($16::uuid[]) THEN c.delta ELSE i.occurrences + c.delta END,
+        first_seen_at = LEAST(i.first_seen_at, c.first_seen),
+        last_seen_at = GREATEST(i.last_seen_at, c.last_seen),
+        last_url_path = CASE WHEN c.last_seen >= i.last_seen_at THEN c.last_path ELSE i.last_url_path END,
+        last_release = CASE WHEN c.last_seen >= i.last_seen_at THEN COALESCE(c.last_release, i.last_release) ELSE i.last_release END,
+        status = CASE WHEN i.status = 'resolved' THEN 'open' ELSE i.status END
+    FROM changes c WHERE i.id = c.issue_id
+    RETURNING i.id
+)
+SELECT COUNT(*)::bigint AS inserted FROM fresh
+`
+
+type RecordErrorEventsParams struct {
+	Ids          []uuid.UUID `json:"ids"`
+	IssueIds     []uuid.UUID `json:"issue_ids"`
+	WebsiteIds   []uuid.UUID `json:"website_ids"`
+	SessionIds   []uuid.UUID `json:"session_ids"`
+	Paths        []string    `json:"paths"`
+	Names        []string    `json:"names"`
+	Messages     []string    `json:"messages"`
+	Stacks       []string    `json:"stacks"`
+	Releases     []string    `json:"releases"`
+	Environments []string    `json:"environments"`
+	Browsers     []string    `json:"browsers"`
+	Systems      []string    `json:"systems"`
+	Devices      []string    `json:"devices"`
+	Metadata     []string    `json:"metadata"`
+	OccurredAt   []time.Time `json:"occurred_at"`
+	CreatedIds   []uuid.UUID `json:"created_ids"`
+}
+
+// 已解决的问题只在收到新样本时重新打开。重放不能改写状态、次数与最近一次发生的上下文。
+func (q *Queries) RecordErrorEvents(ctx context.Context, arg RecordErrorEventsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, recordErrorEvents,
+		arg.Ids,
+		arg.IssueIds,
+		arg.WebsiteIds,
+		arg.SessionIds,
+		arg.Paths,
+		arg.Names,
+		arg.Messages,
+		arg.Stacks,
+		arg.Releases,
+		arg.Environments,
+		arg.Browsers,
+		arg.Systems,
+		arg.Devices,
 		arg.Metadata,
 		arg.OccurredAt,
+		arg.CreatedIds,
 	)
-	return err
+	var inserted int64
+	err := row.Scan(&inserted)
+	return inserted, err
 }
 
 const updateErrorIssueStatus = `-- name: UpdateErrorIssueStatus :one
@@ -141,75 +268,6 @@ type UpdateErrorIssueStatusParams struct {
 
 func (q *Queries) UpdateErrorIssueStatus(ctx context.Context, arg UpdateErrorIssueStatusParams) (IngestErrorIssue, error) {
 	row := q.db.QueryRow(ctx, updateErrorIssueStatus, arg.WebsiteID, arg.ID, arg.Status)
-	var i IngestErrorIssue
-	err := row.Scan(
-		&i.ID,
-		&i.WebsiteID,
-		&i.Fingerprint,
-		&i.Name,
-		&i.Message,
-		&i.NormalizedStack,
-		&i.Status,
-		&i.Occurrences,
-		&i.FirstSeenAt,
-		&i.LastSeenAt,
-		&i.LastUrlPath,
-		&i.LastRelease,
-	)
-	return i, err
-}
-
-const upsertErrorIssue = `-- name: UpsertErrorIssue :one
-INSERT INTO ingest_error_issues (
-    id, website_id, fingerprint, name, message, normalized_stack,
-    status, occurrences, first_seen_at, last_seen_at, last_url_path, last_release
-) VALUES (
-    $1, $2, $3, $4, $5, $6,
-    'open', $7, $8, $9, $10, $11
-)
-ON CONFLICT (website_id, fingerprint) DO UPDATE SET
-    occurrences = ingest_error_issues.occurrences + EXCLUDED.occurrences,
-    last_seen_at = GREATEST(ingest_error_issues.last_seen_at, EXCLUDED.last_seen_at),
-    last_url_path = EXCLUDED.last_url_path,
-    last_release = CASE
-        WHEN EXCLUDED.last_release <> '' THEN EXCLUDED.last_release
-        ELSE ingest_error_issues.last_release
-    END,
-    status = CASE
-        WHEN ingest_error_issues.status = 'resolved' THEN 'open'
-        ELSE ingest_error_issues.status
-    END
-RETURNING id, website_id, fingerprint, name, message, normalized_stack, status, occurrences, first_seen_at, last_seen_at, last_url_path, last_release
-`
-
-type UpsertErrorIssueParams struct {
-	ID              uuid.UUID `json:"id"`
-	WebsiteID       uuid.UUID `json:"website_id"`
-	Fingerprint     string    `json:"fingerprint"`
-	Name            string    `json:"name"`
-	Message         string    `json:"message"`
-	NormalizedStack string    `json:"normalized_stack"`
-	Occurrences     int64     `json:"occurrences"`
-	FirstSeenAt     time.Time `json:"first_seen_at"`
-	LastSeenAt      time.Time `json:"last_seen_at"`
-	LastUrlPath     string    `json:"last_url_path"`
-	LastRelease     string    `json:"last_release"`
-}
-
-func (q *Queries) UpsertErrorIssue(ctx context.Context, arg UpsertErrorIssueParams) (IngestErrorIssue, error) {
-	row := q.db.QueryRow(ctx, upsertErrorIssue,
-		arg.ID,
-		arg.WebsiteID,
-		arg.Fingerprint,
-		arg.Name,
-		arg.Message,
-		arg.NormalizedStack,
-		arg.Occurrences,
-		arg.FirstSeenAt,
-		arg.LastSeenAt,
-		arg.LastUrlPath,
-		arg.LastRelease,
-	)
 	var i IngestErrorIssue
 	err := row.Scan(
 		&i.ID,
